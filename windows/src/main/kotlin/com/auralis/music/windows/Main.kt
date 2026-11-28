@@ -44,6 +44,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 private const val TAG = "AuralisWindows"
+/** Run by the MSI after its files are in place (scripts/add-msi-overlay-step.ps1). */
+internal const val PREPARE_LIBVLC_ARGUMENT = "--prepare-libvlc"
 private val isMacPlatform = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
 
 private data class ReadyComponents(
@@ -113,6 +115,18 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.setupFromInstaller())
     if (args.contains(com.auralis.music.windows.media.GameOverlayOptOut.ARGUMENT))
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.applyElevated())
+    // The installer's last step, also in silent updates (scripts/add-msi-overlay-step.ps1): libVLC's
+    // plugin cache stores each plugin's file time, which installing changes, so the first start after
+    // every install or update rebuilt it before the window appeared (20.6s after the 1.0.2 update,
+    // 2026-11-28). Built here instead, while the installer is still running.
+    if (args.contains(PREPARE_LIBVLC_ARGUMENT)) {
+        val started = System.currentTimeMillis()
+        val vlc = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") }
+        runCatching { com.auralis.music.desktop.playback.VlcAudioPlayer.createOrNull(vlc)?.release() }
+            .onFailure { Log.w(TAG, "libVLC cache not prepared: ${it.message}") }
+        Log.i(TAG, "Installer step: libVLC plugin cache ready in ${System.currentTimeMillis() - started}ms")
+        kotlin.system.exitProcess(0)
+    }
     val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test")
     var singleInstanceLock = if (!allowMultiple) SingleInstanceApp.tryAcquire(dataDir) else null
     if (!allowMultiple && singleInstanceLock == null) {
