@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
 import coil3.compose.AsyncImage
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.desktop.playback.DesktopPlaybackController
@@ -304,7 +305,7 @@ internal fun PlayerScreen(
         }
         Row(Modifier.padding(12.dp).align(Alignment.TopEnd)) {
             if (canvasStage && track != null && canvasPrefs.spotifyCanvas) {
-                SongVisualMenu(track, songVisual)
+                SongVisualMenu(track, songVisual, spotifyCanvasId, canvasPrefs)
             }
             IconButton(onClick = onImmersive) {
                 Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White, modifier = Modifier.size(28.dp))
@@ -317,8 +318,23 @@ internal fun PlayerScreen(
 }
 
 @Composable
-private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected: StageVisual?) {
+private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected: StageVisual?,
+    spotifyCanvasId: String?, prefs: CanvasPrefs) {
     var open by remember(track.id) { mutableStateOf(false) }
+    // Which visuals this song really has, looked up when the menu opens (both lookups are cached).
+    // A choice the song doesn't have used to be offered anyway: picking "animated cover" for an
+    // album without one left only the still cover.
+    val available by androidx.compose.runtime.produceState<Pair<Boolean, Boolean>?>(null, track.id, spotifyCanvasId, open) {
+        if (!open) return@produceState
+        value = kotlinx.coroutines.coroutineScope {
+            val album = async { runCatching { CanvasLookup.find(track, prefs.source) != null }.getOrDefault(false) }
+            val spotify = async {
+                runCatching { TrackCanvasLookup.find(track, spotifyCanvasId, matchRelease = false)
+                    ?.takeUnless { CoverOnlyCanvas.verdict(it.spotifyId) == true } != null }.getOrDefault(false)
+            }
+            spotify.await() to album.await()
+        }
+    }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Rounded.MoreVert, contentDescription = desktopText("Visual for this song"), tint = Color.White)
@@ -326,8 +342,24 @@ private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for ((visual, label) in listOf(null to "Use Appearance setting",
                 StageVisual.SPOTIFY to "Use Spotify Canvas", StageVisual.ALBUM to "Use animated cover")) {
+                val has = when (visual) {
+                    StageVisual.SPOTIFY -> available?.first
+                    StageVisual.ALBUM -> available?.second
+                    else -> true
+                }
                 DropdownMenuItem(
-                    text = { Text(desktopText(label), fontWeight = if (selected == visual) FontWeight.Bold else FontWeight.Normal) },
+                    text = {
+                        Column {
+                            Text(desktopText(label), fontWeight = if (selected == visual) FontWeight.Bold else FontWeight.Normal)
+                            when (has) {
+                                false -> Text(desktopText("Not available for this song"), fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = .5f))
+                                null -> Text(desktopText("Checking…"), fontSize = 12.sp, color = Color.White.copy(alpha = .5f))
+                                else -> Unit
+                            }
+                        }
+                    },
+                    enabled = has != false,
                     onClick = {
                         CanvasSettings.setSongVisual(track, visual)
                         open = false

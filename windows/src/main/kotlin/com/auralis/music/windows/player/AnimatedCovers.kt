@@ -434,8 +434,12 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
         }
     }
     LaunchedEffect(trackKey, prefs, lookupHint, stage, enabled, songVisual, stageChoice) {
-        val spotifyAllowed = stage && prefs.spotifyCanvas && songVisual != StageVisual.ALBUM
-        val allowed = enabled && (prefs.enabled || spotifyAllowed)
+        // A song set to its animated cover still falls back to its Canvas when it has no animated
+        // cover (Graduation has none: picking it used to leave only the still cover), and looks for
+        // the animated cover even when Appearance turns animated covers off.
+        val albumChosen = songVisual == StageVisual.ALBUM
+        val spotifyAllowed = stage && prefs.spotifyCanvas
+        val allowed = enabled && (prefs.enabled || spotifyAllowed || (stage && albumChosen))
         if (track != null && allowed && !com.auralis.music.windows.dev.PerfFlags.off("animatedcover")) coroutineScope {
             val engineAvailable = async(Dispatchers.IO) {
                 com.auralis.music.desktop.playback.CanvasVideoEngine.available
@@ -443,7 +447,7 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
             if (stage) {
                 val album = async {
                     // Use the original album motion artwork. Apple's tall rendition can contain a cover tile.
-                    if (prefs.enabled) CanvasLookup.find(track, prefs.source)
+                    if (prefs.enabled || albumChosen) CanvasLookup.find(track, prefs.source)
                         ?.let { StageVideo(CanvasLookup.playable(it)) } else null
                 }
                 val cachedSpotify = async(Dispatchers.IO) {
@@ -463,7 +467,7 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
                     val committed = stageChoice?.current(prefs, songVisual)
                     val (first, alternate) = when {
                         committed != null -> committed to if (committed.spotifyId == null) spotify else album
-                        !spotifyAllowed || visual == StageVisual.ALBUM -> preferredStageSource(album, spotify)
+                        albumChosen || !spotifyAllowed || visual == StageVisual.ALBUM -> preferredStageSource(album, spotify)
                         !prefs.enabled || visual == StageVisual.SPOTIFY -> preferredStageSource(spotify, album)
                         else -> chooseAutoStageSource(cachedSpotify, spotify, album)
                     }
