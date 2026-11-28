@@ -42,6 +42,11 @@ internal object StartupSampler {
      * hidden to the tray or shown, and how many it drew while minimised (a black flash on restore).
      */
     fun windowEventIfRequested(dataDir: File, label: String) {
+        // trace-page: a page change also samples the UI thread for a second (pauses the app a little),
+        // to see what the 200-400ms gaps between frames right after a change are spent on.
+        if ((label == "page" || label == "browse") && File(dataDir, "trace-page").isFile && sampling.compareAndSet(false, true)) {
+            Thread({ try { run(1000L, label) } finally { sampling.set(false) } }, "page-sampler").apply { isDaemon = true; start() }
+        }
         if (!File(dataDir, "trace-frames").isFile) return
         val at = System.nanoTime()
         val during = if (label == "restored" && minimisedAt >= 0) " (${FrameLog.total() - minimisedAt} drawn while minimised)" else ""
