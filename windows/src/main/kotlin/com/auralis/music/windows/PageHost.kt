@@ -48,12 +48,7 @@ internal fun <T : Any> PageHost(
     onChange: () -> Unit = {},
     content: @Composable (T) -> Unit
 ) {
-    class Slot(var page: T, initialAlpha: Float) {
-        val alpha = Animatable(initialAlpha)
-        val offset = Animatable(0f)
-        val scale = Animatable(1f)
-    }
-    val slots = remember { LinkedHashMap<Any, Slot>() }
+    val slots = remember { LinkedHashMap<Any, PageSlot<T>>() }
     val targetKey = keyOf(target)
     // The page left last, shown while it fades out; null once the motion is over.
     var leaving by remember { mutableStateOf<Any?>(null) }
@@ -62,7 +57,7 @@ internal fun <T : Any> PageHost(
     var composed by remember { mutableStateOf(listOf<Any>()) }
     val first = slots.isEmpty()
     // The very first page shows at once; later ones start transparent and fade in.
-    val slot = slots.getOrPut(targetKey) { Slot(target, if (first) 1f else 0f) }
+    val slot = slots.getOrPut(targetKey) { PageSlot(target, if (first) 1f else 0f) }
     slot.page = target
     val currentMotion by rememberUpdatedState(motion)
     val currentKeepAlive by rememberUpdatedState(keepAlive)
@@ -112,7 +107,8 @@ internal fun <T : Any> PageHost(
         val outgoing = leaving ?: previous?.takeIf { it != targetKey }
         val keys = (composed + listOfNotNull(outgoing)).distinct().filter { it != targetKey && it in slots } + targetKey
         for (k in keys) key(k) {
-            val s = slots[k] ?: return@key
+            // No `return@key` here: a non-local return inside key() compiled to an illegal method.
+            val s = slots.getValue(k)
             val shown = k == targetKey || k == outgoing
             Box(
                 Modifier.fillMaxSize()
@@ -130,4 +126,14 @@ internal fun <T : Any> PageHost(
             }
         }
     }
+}
+
+/**
+ * One page's animation state in [PageHost]. Top level on purpose: a class local to the generic
+ * composable compiled to an illegal method name ("<anonymous>") and the app crashed on start.
+ */
+private class PageSlot<T>(var page: T, initialAlpha: Float) {
+    val alpha = Animatable(initialAlpha)
+    val offset = Animatable(0f)
+    val scale = Animatable(1f)
 }
