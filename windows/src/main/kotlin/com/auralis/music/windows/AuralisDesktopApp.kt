@@ -970,17 +970,20 @@ fun AuralisDesktopApp(
                         // Pages fade up into place (and the old one fades out) instead of swapping on one frame.
                         // Each page reads the page it animates to, never the live destination, so a page
                         // leaving never redraws as the one arriving.
-                        androidx.compose.animation.AnimatedContent(
-                            targetState = if (browse.top != null) BrowseRoute else destination,
-                            transitionSpec = {
-                                pageTransform(when {
-                                    navigation.goingBack -> PageMotion.Back
-                                    targetState == BrowseRoute -> PageMotion.Forward
-                                    else -> PageMotion.Switch
-                                }, pageShiftPx, reducedMotion)
-                            },
-                            label = "page",
-                            modifier = Modifier.fillMaxSize()
+                        PageHost(
+                            target = if (browse.top != null) BrowseRoute else destination,
+                            motion = { _, to -> when {
+                                navigation.goingBack -> PageMotion.Back
+                                to == BrowseRoute -> PageMotion.Forward
+                                else -> PageMotion.Switch
+                            } },
+                            shiftPx = pageShiftPx,
+                            reduced = reducedMotion,
+                            modifier = Modifier.fillMaxSize(),
+                            // Home stays composed while another page shows: Back to it is instant.
+                            keepAlive = { it == DesktopDestination.HOME },
+                            onChange = { com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(
+                                com.auralis.music.util.desktopAppDataDir(), "page") }
                         ) { page ->
                         // Each page keeps its saved state (scroll included) while another is shown,
                         // so Back returns exactly where the page was left.
