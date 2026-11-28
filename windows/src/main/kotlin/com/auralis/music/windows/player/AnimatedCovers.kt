@@ -139,7 +139,9 @@ internal object CanvasLookup {
     suspend fun find(track: Track, source: CanvasSource, preferTall: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (track.title.isBlank() || track.artist.isBlank()) return@withContext null
         // v3: version tags and the album count; v4 (preferTall) drops 3:4 / square assets from the stage.
-        val version = if (preferTall) "v4" else "v3"
+        // v5/v6: featured artists no longer have to be in Apple's artist name, plus an album search
+        // (misses cached under the old keys, e.g. "Flashing Lights" by Kanye West, Dwele, are retried).
+        val version = if (preferTall) "v6" else "v5"
         val key = "$version|${source.name}|${titleKey(track.title)}|${norm(track.artist)}|${albumKey(track.album.orEmpty())}|tall=$preferTall"
         found[key]?.let { return@withContext it.ifBlank { null } }
         lookupLocks[key.hashCode().ushr(1) % lookupLocks.size].withLock {
@@ -235,10 +237,17 @@ internal object CanvasLookup {
         .replace(Regex("""[^\p{L}\p{Nd}]+"""), "")
     private val artistSplit = Regex("""\s*(?:,|&|\s×\s|\sx\s|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*""", RegexOption.IGNORE_CASE)
     private fun artists(s: String) = s.split(artistSplit).map(::norm).filter { it.isNotBlank() }
-    /** Every artist the song credits is among the result's artists. */
-    private fun artistMatch(requested: String, returned: List<String>): Boolean {
-        val want = artists(requested); val have = returned.flatMap(::artists).toSet()
-        return want.isNotEmpty() && want.all { it in have }
+    /**
+     * The song's main artist is among the result's artists. Featured artists may be only in the
+     * result's title ("Flashing Lights (feat. Dwele)" by Kanye West) or not credited at all; requiring
+     * every credited artist in the artist name missed those songs' animated covers.
+     */
+    private fun artistMatch(requested: String, returned: List<String>, returnedTitle: String = ""): Boolean {
+        val want = artists(requested)
+        val featured = Regex("""(?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)""", RegexOption.IGNORE_CASE)
+            .findAll(returnedTitle).flatMap { artists(it.groupValues[1]) }
+        val have = (returned.flatMap(::artists) + featured).toSet()
+        return want.isNotEmpty() && want.first() in have
     }
     /**
      * A title with its bracketed and " - " parts: tags that don't change the recording (remaster,
@@ -297,7 +306,8 @@ internal object CanvasLookup {
         for (i in 0 until songs.length()) {
             val song = songs.optJSONObject(i) ?: continue
             val attrs = song.optJSONObject("attributes") ?: continue
-            if (!titleMatch(track.title, attrs.optString("name")) || !artistMatch(track.artist, listOf(attrs.optString("artistName")))) continue
+            if (!titleMatch(track.title, attrs.optString("name")) ||
+                !artistMatch(track.artist, listOf(attrs.optString("artistName")), attrs.optString("name"))) continue
             if (!albumMatch(track, attrs.optString("albumName"))) continue
             val albumId = song.optJSONObject("relationships")?.optJSONObject("albums")?.optJSONArray("data")?.optJSONObject(0)?.optString("id")
                 ?.takeIf { it.isNotBlank() }
@@ -308,6 +318,27 @@ internal object CanvasLookup {
             // A DJ mix or various-artists compilation's video is that compilation's, not this song's.
             if (albumAttrs.optBoolean("isCompilation") && albumKey(track.album.orEmpty()) != albumKey(albumAttrs.optString("name"))) continue
             val video = albumAttrs.optJSONObject("editorialVideo") ?: continue
+            for (asset in appleAssetKeys(preferTall)) {
+                video.optJSONObject(asset)?.optString("video")?.takeIf { it.startsWith("http") }?.let { return it }
+            }
+        }
+        return appleAlbum(track, preferTall, auth)
+    }
+
+    /**
+     * The song's album found by its name when the song search matched nothing (titles that differ
+     * between catalogues): every song of an album shares its motion artwork.
+     */
+    private fun appleAlbum(track: Track, preferTall: Boolean, auth: Map<String, String>): String? {
+        val albumName = track.album?.takeIf { it.isNotBlank() } ?: return null
+        val search = get("https://amp-api.music.apple.com/v1/catalog/us/search?term=${enc("${primaryArtist(track)} $albumName")}" +
+            "&types=albums&limit=10&extend=editorialVideo", auth) ?: return null
+        val albums = JSONObject(search).optJSONObject("results")?.optJSONObject("albums")?.optJSONArray("data") ?: return null
+        for (i in 0 until albums.length()) {
+            val attrs = albums.optJSONObject(i)?.optJSONObject("attributes") ?: continue
+            if (albumKey(attrs.optString("name")) != albumKey(albumName)) continue
+            if (!artistMatch(primaryArtist(track), listOf(attrs.optString("artistName")))) continue
+            val video = attrs.optJSONObject("editorialVideo") ?: continue
             for (asset in appleAssetKeys(preferTall)) {
                 video.optJSONObject(asset)?.optString("video")?.takeIf { it.startsWith("http") }?.let { return it }
             }

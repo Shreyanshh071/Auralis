@@ -339,7 +339,8 @@ private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected
         IconButton(onClick = { open = true }) {
             Icon(Icons.Rounded.MoreVert, contentDescription = desktopText("Visual for this song"), tint = Color.White)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        // The same liquid-glass menu as the rest of the app (Device Sync's popup, the account menu).
+        com.auralis.music.windows.GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for ((visual, label) in listOf(null to "Use Appearance setting",
                 StageVisual.SPOTIFY to "Use Spotify Canvas", StageVisual.ALBUM to "Use animated cover")) {
                 val has = when (visual) {
@@ -347,7 +348,8 @@ private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected
                     StageVisual.ALBUM -> available?.second
                     else -> true
                 }
-                DropdownMenuItem(
+                com.auralis.music.windows.GlassDropdownMenuItem(
+                    selected = selected == visual,
                     text = {
                         Column {
                             Text(desktopText(label), fontWeight = if (selected == visual) FontWeight.Bold else FontWeight.Normal)
