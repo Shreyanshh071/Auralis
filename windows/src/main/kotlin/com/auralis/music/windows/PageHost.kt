@@ -19,8 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.background
 import androidx.compose.ui.layout.layout
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -31,8 +29,8 @@ import kotlinx.coroutines.launch
  *
  * Why not AnimatedContent: a page change composed the whole new page in the frame the animation
  * started (Home alone is ~500ms+ to compose), so the clock jumped past most of the motion and it
- * looked like a stutter, whatever the curve. Here the new page is composed and drawn twice under
- * the old one first, and the motion starts after; the fade is a scrim, not page transparency.
+ * looked like a stutter, whatever the curve. Here the new page is composed and drawn twice, nearly
+ * invisible, first; the motion starts after. Fades use ModulateAlpha (no offscreen page layers).
  *
  * Pages for which [keepAlive] is true stay composed after they are left (not measured, placed or
  * drawn, and with playback visuals off), so going back to them shows them at once instead of
@@ -65,14 +63,6 @@ internal fun <T : Any> PageHost(
     val currentKeepAlive by rememberUpdatedState(keepAlive)
     val currentOnChange by rememberUpdatedState(onChange)
 
-    // The fade is a scrim of the panel's colour drawn over the pages, not page alpha: a fading page
-    // made Skia render the whole page (blurs, glass, artwork) into an offscreen layer every frame,
-    // which on top of the new page's first draw gave 185-400ms frames right after each change
-    // (trace-frames G gaps, 2026-11-28).
-    val scrim = remember { Animatable(0f) }
-    // The new page is placed under the old one (which draws on an opaque backing) for two frames
-    // before anything moves, so its first, slow draw happens while the screen is still.
-
     LaunchedEffect(targetKey) {
         val from = previous
         previous = targetKey
@@ -86,23 +76,29 @@ internal fun <T : Any> PageHost(
         val m = out?.let { currentMotion(it.page, target) } ?: PageMotion.Switch
         val sign = when (m) { PageMotion.Forward -> 1f; PageMotion.Back -> -1f; PageMotion.Switch -> 0f }
         leaving = from
-        slot.alpha.snapTo(1f)
-        slot.offset.snapTo(if (reduced) 0f else sign * shiftPx)
-        slot.scale.snapTo(if (reduced || m != PageMotion.Switch) 1f else .98f)
-        out?.let { it.offset.snapTo(0f); it.alpha.snapTo(1f) }
-        withFrameNanos { }
-        withFrameNanos { }
+        // Barely visible (not 0, which skips drawing) for two frames: the new page's first, slow draw
+        // happens before anything moves, without showing through the old page.
+        // Switching back mid-motion to a page still on screen carries on from where it is.
+        val alreadyShowing = slot.alpha.value > .3f
+        if (!alreadyShowing) {
+            slot.alpha.snapTo(WARM_ALPHA)
+            slot.offset.snapTo(if (reduced) 0f else sign * shiftPx)
+            slot.scale.snapTo(if (reduced || m != PageMotion.Switch) 1f else .98f)
+            out?.let { it.offset.snapTo(0f) }
+            withFrameNanos { }
+            withFrameNanos { }
+        }
         coroutineScope {
-            // Out: the old page slides a little and the scrim covers it (90ms) ...
-            if (out != null && !reduced && sign != 0f) launch { out.offset.animateTo(-sign * shiftPx * .3f, tween(90, easing = FastOutLinearInEasing)) }
+            if (out != null) {
+                launch { out.alpha.animateTo(0f, tween(90, easing = FastOutLinearInEasing)) }
+                if (!reduced && sign != 0f) launch { out.offset.animateTo(-sign * shiftPx * .3f, tween(90, easing = FastOutLinearInEasing)) }
+            }
+            launch { delay(90); slot.alpha.animateTo(1f, tween(210, easing = LinearOutSlowInEasing)) }
             launch { slot.offset.animateTo(0f, tween(300, easing = FastOutSlowInEasing)) }
             launch { slot.scale.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
-            scrim.animateTo(1f, tween(90, easing = FastOutLinearInEasing))
-            // ... then only the new page is shown, uncovered as it settles (210ms).
-            leaving = null
-            scrim.animateTo(0f, tween(210, easing = LinearOutSlowInEasing))
         }
-        out?.let { it.offset.snapTo(0f) }
+        leaving = null
+        out?.let { it.offset.snapTo(0f); it.alpha.snapTo(0f) }
         // Forget pages that aren't kept alive (their saved state stays with the caller).
         val keep = slots.filter { (k, s) -> k == targetKey || currentKeepAlive(s.page) }.keys
         slots.keys.retainAll(keep)
@@ -110,32 +106,29 @@ internal fun <T : Any> PageHost(
     }
 
     val activeVisuals = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-    val backing = androidx.compose.material3.MaterialTheme.colorScheme.surface
-    Box(modifier.drawWithContent {
-        drawContent()
-        val a = scrim.value
-        if (a > 0f) drawRect(backing, alpha = a)
-    }) {
+    Box(modifier) {
         // Until the change's effect runs, the page being left is still `previous`: keep showing it,
         // so the first frame of a change never shows neither page.
         val outgoing = leaving ?: previous?.takeIf { it != targetKey }
-        // The page leaving draws on top (on an opaque backing) until it is hidden.
-        val keys = (composed.filter { it != targetKey && it != outgoing && it in slots } + targetKey +
-            listOfNotNull(outgoing?.takeIf { it in slots && it != targetKey }))
+        val keys = (composed + listOfNotNull(outgoing)).distinct().filter { it != targetKey && it in slots } + targetKey
         for (k in keys) key(k) {
             // No `return@key` here: a non-local return inside key() compiled to an illegal method.
             val s = slots.getValue(k)
-            val isOutgoing = k == outgoing && k != targetKey
-            val shown = k == targetKey || isOutgoing
+            val shown = k == targetKey || k == outgoing
             Box(
                 Modifier.fillMaxSize()
                     .then(if (shown) Modifier else Modifier.layout { _, _ -> layout(0, 0) {} })
                     .graphicsLayer {
+                        // ModulateAlpha: each drawing is faded directly. The default (offscreen
+                        // layer) rendered the whole page, blurs and glass included, into a texture
+                        // every frame of the fade. A scrim can't do it either: the panel is
+                        // see-through over the aura, so a scrim tinted it and showed both pages.
+                        alpha = s.alpha.value
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         translationX = s.offset.value
                         scaleX = s.scale.value
                         scaleY = s.scale.value
                     }
-                    .then(if (isOutgoing) Modifier.background(backing) else Modifier)
             ) {
                 CompositionLocalProvider(
                     com.auralis.music.ui.player.LocalPlaybackVisualsActive provides (activeVisuals && shown)
@@ -144,6 +137,9 @@ internal fun <T : Any> PageHost(
         }
     }
 }
+
+/** The new page's alpha while it warms up (see PageHost): drawn, but invisible to the eye. */
+private const val WARM_ALPHA = 0.002f
 
 /**
  * One page's animation state in [PageHost]. Top level on purpose: a class local to the generic
