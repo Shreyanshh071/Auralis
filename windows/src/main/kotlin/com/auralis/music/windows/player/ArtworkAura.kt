@@ -37,6 +37,9 @@ internal enum class AuraPresentation(val brightness: Float, val saturation: Floa
     FULL_PLAYER(.65f, 2.5f), SIDEBAR(.6f, 2.65f), SHORTCUT(.78f, 1.7f)
 }
 
+/** The auras' shared update grid (30 a second), see [ArtworkAura]. */
+private const val AURA_TICK_MS = 33L
+
 private val auraTextureCache = java.util.Collections.synchronizedMap(
     object : java.util.LinkedHashMap<String, ImageBitmap>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
@@ -125,12 +128,15 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
         value = null
         if (visualsActive && !auraOff) value = DynamicArtworkAnalysis.find(spotifyTrackId, trackDurationSeconds)
     }
-    LaunchedEffect(visualsActive, auraOff, playbackClock) {
-        if (auraOff || !visualsActive) return@LaunchedEffect
+    val covered by com.auralis.music.windows.media.WindowOcclusion.covered
+    LaunchedEffect(visualsActive, auraOff, playbackClock, covered) {
+        if (auraOff || !visualsActive || covered) return@LaunchedEffect
         var previous = 0L
         while (true) {
-            // Slow colour drift needs 30 updates/s, even on a 120 Hz display.
-            kotlinx.coroutines.delay(25L)
+            // Slow colour drift needs 30 updates/s, even on a 120 Hz display. Every aura wakes on the
+            // same 33ms wall-clock grid, so all of them (sidebar, shortcuts, player) update in one
+            // frame: each waking on its own 25ms timer drew ~40 frames a second between them.
+            kotlinx.coroutines.delay(AURA_TICK_MS - System.currentTimeMillis() % AURA_TICK_MS)
             withFrameNanos { now ->
                 if (previous != 0L) {
                     val elapsed = (now - previous) / 1_000_000_000f

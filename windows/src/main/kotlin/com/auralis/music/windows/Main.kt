@@ -555,6 +555,21 @@ fun main(args: Array<String>) {
             kotlinx.coroutines.delay(15_000)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim() }
         }
+        // Covered entirely by the foreground window, the artwork auras stop (see WindowOcclusion).
+        LaunchedEffect(Unit) {
+            if (isMac) return@LaunchedEffect
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                val handle = (composeWindow as? androidx.compose.ui.awt.ComposeWindow)?.windowHandle ?: continue
+                val covered = windowVisible && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.auralis.music.windows.media.WindowOcclusion.isCovered(handle)
+                }
+                if (covered != com.auralis.music.windows.media.WindowOcclusion.covered.value) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = covered
+                    Log.i(TAG, "Window ${if (covered) "covered: auras paused" else "uncovered: auras running"}")
+                }
+            }
+        }
         // Open but behind other windows for a minute (the usual way music plays), memory goes back too:
         // 2026-11-28 the visible, unfocused app sat at 1071 MB with a 148 MB heap. Once per stretch
         // in the background; what it still uses comes straight back from memory.
