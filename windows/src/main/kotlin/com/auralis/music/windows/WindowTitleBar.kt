@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,10 @@ data class TitleBarActions(
     val openSettings: () -> Unit = {},
     val home: () -> Unit = {},
     val canRefresh: Boolean = true,
+    /** Bumped on each Refresh press: the icon turns once, so the press visibly registers. */
+    val refreshPulse: Int = 0,
+    /** The current page is still reloading after a Refresh: the icon keeps turning. */
+    val refreshing: Boolean = false,
     val accountAvatar: String? = null,
     val accountMenu: (@Composable () -> Unit)? = null,
     val openImport: () -> Unit = {},
@@ -100,8 +105,19 @@ fun WindowTitleBar(
             }
             ChromeButton(Icons.Outlined.ChevronLeft, "Back", actions.back, actions.canGoBack, 34)
             ChromeButton(Icons.Outlined.ChevronRight, "Forward", actions.forward, actions.canGoForward, 34)
+            val refreshSpin = remember { androidx.compose.animation.core.Animatable(0f) }
+            val stillRefreshing by rememberUpdatedState(actions.refreshing)
+            LaunchedEffect(actions.refreshPulse, actions.refreshing) {
+                if (actions.refreshPulse == 0 && !actions.refreshing) return@LaunchedEffect
+                do {
+                    refreshSpin.animateTo(refreshSpin.value + 360f,
+                        tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                } while (stillRefreshing)
+                refreshSpin.snapTo(refreshSpin.value % 360f)
+            }
             ChromeButton(Icons.Outlined.Refresh, "Refresh", actions.refresh, enabled = actions.canRefresh, width = 34,
-                modifier = Modifier.onGloballyPositioned { leftEnd = it.boundsInParent().right })
+                modifier = Modifier.onGloballyPositioned { leftEnd = it.boundsInParent().right },
+                iconRotation = { refreshSpin.value })
             dragArea(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { captionBounds(it.boundsInWindow()) }) {
                 Box(Modifier.fillMaxSize())
             }
@@ -223,12 +239,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCaptionGlyph(gl
 
 @Composable
 private fun ChromeButton(icon: ImageVector, label: String, click: () -> Unit, enabled: Boolean = true,
-    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier) =
-    ChromeButton(androidx.compose.ui.graphics.vector.rememberVectorPainter(icon), label, click, enabled, width, closeButton, modifier)
+    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier, iconRotation: (() -> Float)? = null) =
+    ChromeButton(androidx.compose.ui.graphics.vector.rememberVectorPainter(icon), label, click, enabled, width, closeButton, modifier, iconRotation)
 
 @Composable
 private fun ChromeButton(icon: Painter, label: String, click: () -> Unit, enabled: Boolean = true,
-    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier) {
+    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier, iconRotation: (() -> Float)? = null) {
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     val fill by animateColorAsState(
@@ -237,7 +253,8 @@ private fun ChromeButton(icon: Painter, label: String, click: () -> Unit, enable
     Box(modifier.width(width.dp).fillMaxHeight().background(fill).hoverable(interactions)
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, onClick = click),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(if (width == 46) 14.dp else 18.dp),
+        Icon(icon, label, Modifier.size(if (width == 46) 14.dp else 18.dp)
+            .then(if (iconRotation != null) Modifier.graphicsLayer { rotationZ = iconRotation() } else Modifier),
             tint = if (enabled) Color(0xFFBDB7C5) else Color(0xFF514C56))
     }
 }

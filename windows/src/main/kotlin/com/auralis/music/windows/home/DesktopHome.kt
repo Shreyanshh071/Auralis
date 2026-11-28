@@ -43,7 +43,11 @@ internal fun DesktopHome(
     familiarArtists: List<FamiliarArtist> = emptyList(),
     /** The listener's name for the greeting above Recents; null greets without one. */
     greetingName: String? = null,
-    greetingPalette: com.auralis.music.ui.theme.ArtworkPalette = com.auralis.music.ui.theme.DefaultArtworkPalette
+    greetingPalette: com.auralis.music.ui.theme.ArtworkPalette = com.auralis.music.ui.theme.DefaultArtworkPalette,
+    /** Bumped by the title bar's Refresh: reloads the YouTube Home feed and Home's own sections. */
+    refreshRequests: Int = 0,
+    /** Whether a refresh asked for here is still loading (the title bar's Refresh spins meanwhile). */
+    onRefreshingChange: (Boolean) -> Unit = {}
 ) {
     val savedArtists by library.getSavedArtists().collectAsState(emptyList())
     val savedArtistIds = remember(savedArtists) { savedArtists.map { it.id }.toSet() }
@@ -86,6 +90,10 @@ internal fun DesktopHome(
     val languageChanges by com.auralis.music.data.network.ContentSettingsSource.languageChanges.collectAsState()
     LaunchedEffect(youtubeSessionRevision) { remote.refresh() }
     LaunchedEffect(languageChanges) { if (languageChanges > 0) remote.refresh() }
+    // The title bar's Refresh used to rebuild the whole page; the YouTube feed (this page's own
+    // DesktopRemoteHome) is what a signed-in Home shows, so it is reloaded here, in place.
+    LaunchedEffect(refreshRequests) { if (refreshRequests > 0) remote.refresh() }
+    LaunchedEffect(remoteState.loading) { onRefreshingChange(remoteState.loading) }
     LaunchedEffect(youtubeSignedIn, youtubeAccount, familiarArtists.map { it.id }) { subscriptions.load(familiarArtists.map { it.id }) }
     val platform = LocalPlatformActions.current
     val preferences = remember { com.auralis.music.util.PropertiesFileKeyValueStore(

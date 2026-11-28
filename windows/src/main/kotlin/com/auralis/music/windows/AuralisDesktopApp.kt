@@ -186,6 +186,8 @@ fun AuralisDesktopApp(
         }
     }
     val navigation = remember { DesktopNavigation() }
+    val pageShiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.roundToPx() }
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val browsePages = browse.stack.toList()
     androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery) {
         navigation.record(DesktopRoute(destination, browsePages, if (destination == DesktopDestination.SEARCH) searchState.submittedQuery else null))
@@ -252,8 +254,11 @@ fun AuralisDesktopApp(
     var showSettings by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(openSettingsTrigger) { if (openSettingsTrigger > 0) showSettings = true }
     var showYouTubeAccounts by remember { mutableStateOf(false) }
-    // Bumped by the title bar's refresh: the current page is rebuilt, re-running all its loads.
+    // Bumped by the title bar's refresh. Home, Library, Search and browse pages reload their data in
+    // place; any other page is rebuilt (remountTick), re-running all its loads.
     var refreshTick by remember { mutableStateOf(0) }
+    var remountTick by remember { mutableStateOf(0) }
+    var homeRefreshing by remember { mutableStateOf(false) }
     /** Each main page's saved state (its scroll position, for one) while another page is shown. */
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var youtubePageAccount by remember { mutableStateOf<String?>(null) }
@@ -660,6 +665,7 @@ fun AuralisDesktopApp(
             )
         }
     com.auralis.music.windows.settings.DesktopThemeOverrides {
+    val homeViewRefreshing by remember(homeViewModel) { homeViewModel.uiState.map { it.isRefreshing }.distinctUntilChanged() }.collectAsState(false)
     val shortcutPinIds by remember(homeViewModel) { homeViewModel.uiState.map { it.pinnedSpeedDialIds }.distinctUntilChanged() }.collectAsState(emptySet())
     val popupGlass = rememberPopupGlassSource()
     // The device-wide shuffle switch every Shuffle button reads (the remote session's when this
@@ -804,9 +810,12 @@ fun AuralisDesktopApp(
                             }
                             null -> when (destination) {
                                 DesktopDestination.SEARCH -> if (searchState.query.isNotBlank()) searchState.search(searchState.query)
-                                DesktopDestination.LIBRARY -> scope.launch { libraryViewModel.refresh() }
+                                DesktopDestination.LIBRARY -> {
+                                    scope.launch { libraryViewModel.refresh() }
+                                    if (youtubeSignedIn) youtubeLibrary.refresh(force = true)
+                                }
                                 DesktopDestination.HOME -> homeViewModel.refresh()
-                                else -> Unit
+                                else -> remountTick++
                             }
                         }
                     },
@@ -845,7 +854,9 @@ fun AuralisDesktopApp(
                     openDiscord = { showDiscord = true },
                     openStats = { showPlayer = false; browse.clear(); destination = DesktopDestination.STATS },
                     home = { showPlayer = false; browse.clear(); destination = DesktopDestination.HOME },
-                    canRefresh = true
+                    canRefresh = true,
+                    refreshPulse = refreshTick,
+                    refreshing = browse.top == null && destination == DesktopDestination.HOME && (homeRefreshing || homeViewRefreshing)
                 ))
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (showYouTubeAccounts) Modifier.blur(18.dp) else Modifier)) {
@@ -955,13 +966,19 @@ fun AuralisDesktopApp(
                     else Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(MaterialTheme.colorScheme.surface).then(com.auralis.music.windows.dev.timedLayout("page")).then(com.auralis.music.windows.dev.perfSkip("page"))) {
                         DesktopPageSurface(Modifier.fillMaxSize()) {
-                        androidx.compose.runtime.key(refreshTick) {
+                        androidx.compose.runtime.key(remountTick) {
                         // Pages fade up into place (and the old one fades out) instead of swapping on one frame.
                         // Each page reads the page it animates to, never the live destination, so a page
                         // leaving never redraws as the one arriving.
                         androidx.compose.animation.AnimatedContent(
                             targetState = if (browse.top != null) BrowseRoute else destination,
-                            transitionSpec = { pageEnterTransition() togetherWith pageExitTransition() },
+                            transitionSpec = {
+                                pageTransform(when {
+                                    navigation.goingBack -> PageMotion.Back
+                                    targetState == BrowseRoute -> PageMotion.Forward
+                                    else -> PageMotion.Switch
+                                }, pageShiftPx, reducedMotion)
+                            },
                             label = "page",
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
@@ -987,6 +1004,8 @@ fun AuralisDesktopApp(
                                 onYouTubePlaylist = ::openYouTubePlaylist,
                                 onConnectYouTube = { showYouTubeAccounts = true },
                                 auralisSignedIn = accountState.profile != null,
+                                refreshRequests = refreshTick,
+                                onRefreshingChange = { homeRefreshing = it },
                                 listeningRecents = allListens.sortedByDescending { it.startedAt }.map { it.track }.distinctBy { it.id }.take(40),
                                 accountPresentation = homeAccountPresentation,
                                 tasteShelf = tasteShelf,
@@ -1120,7 +1139,7 @@ fun AuralisDesktopApp(
                         val closePanel = { sidePanel = com.auralis.music.windows.player.SidePanel.NOW_PLAYING }
                         androidx.compose.animation.AnimatedContent(
                             targetState = sidePanel,
-                            transitionSpec = { pageEnterTransition() togetherWith pageExitTransition() },
+                            transitionSpec = { pageTransform(PageMotion.Switch, pageShiftPx, reducedMotion) },
                             label = "sidePanel"
                         ) { panel ->
                         when (panel) {
@@ -1232,16 +1251,30 @@ private fun NotBuiltYet(title: String, detail: String) {
 /** The page key while an album, playlist or artist page is open (they animate among themselves). */
 private object BrowseRoute
 
-/** A page arriving: fades in while rising a few dp and settling from 98.5% scale. */
-internal fun pageEnterTransition(): androidx.compose.animation.EnterTransition =
-    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 60,
-        easing = androidx.compose.animation.core.LinearOutSlowInEasing)) +
-    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(300,
-        easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.985f) +
-    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(300,
-        easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 48 }
+/** How a page change moves: opening a page, going back, or switching between main pages. */
+internal enum class PageMotion { Forward, Back, Switch }
 
-/** A page leaving: a quick fade, so the next one isn't drawn over a full-strength old page. */
-internal fun pageExitTransition(): androidx.compose.animation.ExitTransition =
-    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120,
+/**
+ * Page-to-page motion (Material's shared axis, fade-through). The old page fades out in the first
+ * 90ms while the new one waits, then fades in over 210ms: the two pages are barely ever drawn on top
+ * of each other (the old crossfade blended two full pages for 300ms and stuttered on heavy ones), and
+ * the new page's slow first frame happens while it is still transparent. Opening slides the new page
+ * in from the right by [shiftPx] and Back mirrors it; switching main pages settles from 98% scale.
+ */
+internal fun pageTransform(motion: PageMotion, shiftPx: Int, reduced: Boolean = false): androidx.compose.animation.ContentTransform {
+    val outFade = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90,
         easing = androidx.compose.animation.core.FastOutLinearInEasing))
+    val inFade = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90,
+        easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+    if (reduced) return inFade togetherWith outFade
+    val move = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300,
+        easing = androidx.compose.animation.core.FastOutSlowInEasing)
+    return when (motion) {
+        PageMotion.Forward -> (inFade + androidx.compose.animation.slideInHorizontally(move) { shiftPx }) togetherWith
+            (outFade + androidx.compose.animation.slideOutHorizontally(move) { -shiftPx })
+        PageMotion.Back -> (inFade + androidx.compose.animation.slideInHorizontally(move) { -shiftPx }) togetherWith
+            (outFade + androidx.compose.animation.slideOutHorizontally(move) { shiftPx })
+        PageMotion.Switch -> (inFade + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(300,
+            easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.98f)) togetherWith outFade
+    }
+}

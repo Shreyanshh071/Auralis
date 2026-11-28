@@ -57,10 +57,8 @@ fun BrowsePages(
     val startRadio: (com.auralis.music.domain.model.Track) -> Unit = { track ->
         playback?.playSingle(track)
     }
-    val forwardEnter = com.auralis.music.ui.theme.auralisDetailForwardEnter()
-    val forwardExit = com.auralis.music.ui.theme.auralisDetailForwardExit()
-    val backwardEnter = com.auralis.music.ui.theme.auralisDetailBackwardEnter()
-    val backwardExit = com.auralis.music.ui.theme.auralisDetailBackwardExit()
+    val shiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.roundToPx() }
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // A page left by Back is gone: opening it again later starts from the top.
     val depthNow = browse.stack.size
@@ -74,8 +72,9 @@ fun BrowsePages(
             targetState = browse.stack.size to top,
             // Opening slides the page in from the right; Back reverses it (Library's detail motion).
             transitionSpec = {
-                if (targetState.first >= initialState.first) forwardEnter togetherWith forwardExit
-                else backwardEnter togetherWith backwardExit
+                com.auralis.music.windows.pageTransform(
+                    if (targetState.first >= initialState.first) com.auralis.music.windows.PageMotion.Forward
+                    else com.auralis.music.windows.PageMotion.Back, shiftPx, reducedMotion)
             },
             contentKey = { it.first },
             label = "browsePage",
