@@ -56,6 +56,8 @@ private data class DownloadFolderItem(
     val worthRetrying: Boolean = true,
     val jobId: String? = null,
     val coverUrl: String? = null,
+    /** The library playlist this folder downloads, so its card shows that playlist's own cover. */
+    val playlist: Playlist? = null,
     val isAllSongs: Boolean = false,
     val isIndividualSongs: Boolean = false
 )
@@ -113,7 +115,7 @@ fun DownloadedHubView(
             val allTracks = PlaylistDownloadCoordinator.tracks(job)
             val membership = downloadedFolderMembership(
                 allTracks.map { it.id }, PlaylistDownloadCoordinator.results(job),
-                downloadedIds, individualIds, job.status == "DOWNLOADING"
+                downloadedIds, individualIds, job.status == "DOWNLOADING" || job.status == PlaylistDownloadCoordinator.PAUSED
             )
             val downloadedForJob = allTracks.filter { track ->
                 track.id in membership.downloadedIds
@@ -140,6 +142,7 @@ fun DownloadedHubView(
                         title = job.playlistName,
                         subtitle = when (job.status) {
                             "DOWNLOADING" -> str(R.string.downloading_x_of_x_songs, job.completedCount, allTracks.size)
+                            PlaylistDownloadCoordinator.PAUSED -> str(R.string.paused_x_of_x_songs, job.completedCount, allTracks.size)
                             "PARTIAL_FAILURE" -> when {
                                 notOnYouTube == 0 -> str(R.string.x_of_x_downloaded_x_failed, downloadedForJob.size, allTracks.size, job.failedCount)
                                 notOnYouTube >= job.failedCount -> str(R.string.x_of_x_downloaded_x_not_on_youtube, downloadedForJob.size, allTracks.size, notOnYouTube)
@@ -155,7 +158,8 @@ fun DownloadedHubView(
                         failedCount = job.failedCount,
                         worthRetrying = job.failedCount > notOnYouTube,
                         jobId = job.jobId,
-                        coverUrl = resolvedCoverUrl
+                        coverUrl = resolvedCoverUrl,
+                        playlist = originalPlaylist
                     )
                 )
             }
@@ -196,10 +200,16 @@ fun DownloadedHubView(
         }
     }
 
+    // Like the other pages, it paints its own colour behind the status bar: left to the strip,
+    // that showed whichever page drew last, a lighter band above this one.
+    com.auralis.music.ui.glass.OptionalGlassPage(
+        background = MaterialTheme.dynamicBackground,
+        accent = MaterialTheme.dynamicPrimary,
+        modifier = modifier.fillMaxSize().background(MaterialTheme.dynamicBackground)
+    ) {
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.dynamicBackground)
             .statusBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -234,6 +244,20 @@ fun DownloadedHubView(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
+                        // Every playlist download at once: Pause while any runs, Resume while any waits.
+                        val anyRunning = downloadedJobs.any { it.status == "DOWNLOADING" && !it.cancelRequested }
+                        val anyPaused = downloadedJobs.any { it.status == PlaylistDownloadCoordinator.PAUSED }
+                        if (anyRunning || anyPaused) {
+                            DropdownMenuItem(
+                                text = { Text(str(if (anyRunning) R.string.pause_downloads else R.string.resume_downloads)) },
+                                leadingIcon = { Icon(if (anyRunning) Icons.Default.Pause else Icons.Default.Download, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    if (anyRunning) PlaylistDownloadCoordinator.pauseAll(appContext)
+                                    else PlaylistDownloadCoordinator.resumeAll(appContext)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(str(R.string.clear_all_downloads), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {
@@ -272,7 +296,7 @@ fun DownloadedHubView(
             }
 
             // ── EMPTY STATE ──
-            if (downloadedTracks.isEmpty() && downloadedJobs.none { it.status == "DOWNLOADING" }) {
+            if (downloadedTracks.isEmpty() && downloadedJobs.none { it.status == "DOWNLOADING" || it.status == PlaylistDownloadCoordinator.PAUSED }) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -388,7 +412,9 @@ fun DownloadedHubView(
                                 },
                                 onDelete = {
                                     folder.jobId?.let { jobToDelete = it }
-                                }
+                                },
+                                onPause = { folder.jobId?.let { PlaylistDownloadCoordinator.pause(appContext, it) } },
+                                onResume = { folder.jobId?.let { PlaylistDownloadCoordinator.retry(appContext, it) } }
                             )
                         }
                     }
@@ -397,12 +423,16 @@ fun DownloadedHubView(
         }
     }
 
+    }
+
     // ── CLEAR ALL DOWNLOADS DIALOG ──
     if (showClearDialog) {
+        val anyRunning = downloadedJobs.any { it.status == "DOWNLOADING" }
         com.auralis.music.ui.components.AuralisConfirmDialog(
-            title = str(R.string.clear_all_downloads_2),
-            message = str(R.string.this_will_remove_all_downloaded_offline),
-            confirmLabel = str(R.string.clear_all),
+            title = if (anyRunning) str(R.string.playlist_still_downloading) else str(R.string.clear_all_downloads_2),
+            message = if (anyRunning) str(R.string.stop_all_or_keep_downloading) else str(R.string.this_will_remove_all_downloaded_offline),
+            confirmLabel = if (anyRunning) str(R.string.stop_and_delete) else str(R.string.clear_all),
+            dismissLabel = if (anyRunning) str(R.string.keep_downloading) else null,
             onDismiss = { showClearDialog = false },
             onConfirm = {
                         showClearDialog = false
@@ -413,10 +443,13 @@ fun DownloadedHubView(
 
     // ── DELETE SINGLE PLAYLIST FOLDER DIALOG ──
     jobToDelete?.let { jobId ->
+        // Still downloading: say so, and name the two outcomes instead of Delete / Cancel.
+        val running = downloadedJobs.firstOrNull { it.jobId == jobId }?.status == "DOWNLOADING"
         com.auralis.music.ui.components.AuralisConfirmDialog(
-            title = str(R.string.delete_playlist_downloads),
-            message = str(R.string.remove_downloaded_tracks_for_this_playli),
-            confirmLabel = str(R.string.delete),
+            title = if (running) str(R.string.playlist_still_downloading) else str(R.string.delete_playlist_downloads),
+            message = if (running) str(R.string.stop_or_keep_downloading) else str(R.string.remove_downloaded_tracks_for_this_playli),
+            confirmLabel = if (running) str(R.string.stop_and_delete) else str(R.string.delete),
+            dismissLabel = if (running) str(R.string.keep_downloading) else null,
             onDismiss = { jobToDelete = null },
             onConfirm = {
                         onDeleteJob(jobId)
@@ -533,10 +566,13 @@ private fun FolderCardItem(
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     onRetry: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val isDownloading = folder.status == "DOWNLOADING"
+    val isPaused = folder.status == PlaylistDownloadCoordinator.PAUSED
     val isFailedOrPartial = folder.status in setOf("PARTIAL_FAILURE", "FAILED")
 
     val infiniteTransition = rememberInfiniteTransition(label = "downloadingSpin")
@@ -592,8 +628,12 @@ private fun FolderCardItem(
                     ) {
                         val displayArt = folder.coverUrl
                             ?: folder.downloadedTracks.firstOrNull { it.thumbnail.isNotBlank() && it.thumbnail != com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN }?.thumbnail
-                        if (!displayArt.isNullOrBlank()) {
-                            ArtworkCard(
+                        // A playlist's folder wears the playlist's cover from the first moment, as its
+                        // page shows it, not the art of whichever songs have finished so far.
+                        if (folder.playlist != null || !displayArt.isNullOrBlank()) {
+                            if (folder.playlist != null) {
+                                PlaylistCoverArt(folder.playlist, savedAlbums = emptyList(), cornerRadius = 10.dp)
+                            } else ArtworkCard(
                                 url = displayArt,
                                 contentDescription = folder.title,
                                 modifier = Modifier.fillMaxSize()
@@ -702,6 +742,26 @@ private fun FolderCardItem(
                                     onShuffle()
                                 }
                             )
+                            if (isDownloading && folder.jobId != null) {
+                                DropdownMenuItem(
+                                    text = { Text(str(R.string.pause_download)) },
+                                    leadingIcon = { Icon(Icons.Default.Pause, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onPause()
+                                    }
+                                )
+                            }
+                            if (isPaused && folder.jobId != null) {
+                                DropdownMenuItem(
+                                    text = { Text(str(R.string.resume_download)) },
+                                    leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onResume()
+                                    }
+                                )
+                            }
                             if (isFailedOrPartial && folder.jobId != null) {
                                 DropdownMenuItem(
                                     text = { Text(str(R.string.retry_download)) },
@@ -727,7 +787,7 @@ private fun FolderCardItem(
                 }
 
                 // ── LIVE PROGRESS BAR (if currently downloading) ──
-                if (isDownloading && folder.totalCount > 0) {
+                if ((isDownloading || isPaused) && folder.totalCount > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
                     val progress = (folder.completedCount.toFloat() / folder.totalCount.toFloat()).coerceIn(0.02f, 1f)
                     LinearProgressIndicator(

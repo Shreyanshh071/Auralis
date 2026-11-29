@@ -3,6 +3,8 @@ package com.auralis.music.data.download
 import android.content.Context
 import com.auralis.music.data.network.AudioStreamResolver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -42,7 +44,7 @@ class PlaylistDownloadExecutor(private val context: Context) {
                 forEachDownload(tracks.withIndex().toList()) { (index, track) ->
                     val shouldDownload = progressLock.withLock {
                         job = requireNotNull(repository.get(jobId))
-                        if (job.cancelRequested) throw CancellationException("Playlist download cancelled")
+                        if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
                         val previous = results[track.id]
                         if (previous != null && previous.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES &&
                             AuralisDownloadManager.isDownloaded(track.id) && publicFiles.verify(previous.contentUri)) {
@@ -65,7 +67,14 @@ class PlaylistDownloadExecutor(private val context: Context) {
                             AudioStreamResolver.invalidateStream(track.id)
                             delay(1200L * attempt)
                         }
-                        val base = AuralisDownloadManager.downloadTrackAwait(track)
+                        val base = try {
+                            AuralisDownloadManager.downloadTrackAwait(track)
+                        } catch (e: CancellationException) {
+                            // Only this playlist's own cancel stops it; a song transfer cancelled
+                            // elsewhere (its single download removed, say) is a failed attempt.
+                            currentCoroutineContext().ensureActive()
+                            TrackDownloadResult(track.id, DownloadOutcome.FAILURE, "download", "Download was interrupted")
+                        }
                         if (base.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES) {
                             val source = AuralisDownloadManager.getDownloadedFile(track.id)
                             if (source == null) {
@@ -96,7 +105,7 @@ class PlaylistDownloadExecutor(private val context: Context) {
                         results[track.id] = finalResult
                         activeTracks.remove(track.id)
                         job = requireNotNull(repository.get(jobId))
-                        if (job.cancelRequested) throw CancellationException("Playlist download cancelled")
+                        if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
                         job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, activeTracks.firstOrNull(), false)
                         onProgress(job)
                     }
@@ -125,10 +134,14 @@ class PlaylistDownloadExecutor(private val context: Context) {
                 onProgress(job)
                 job
             } catch (e: CancellationException) {
-                val latest = repository.get(jobId) ?: job
-                if (latest.cancelRequested) {
-                    job = repository.update(latest, results.values.toList(), PlaylistDownloadStatus.CANCELLED, null, false)
-                    onProgress(job)
+                // A stopped job's coroutine is already cancelled, so the database writes must not be.
+                withContext(NonCancellable) {
+                    val latest = repository.get(jobId) ?: job
+                    if (latest.cancelRequested) {
+                        job = repository.update(latest, results.values.toList(), PlaylistDownloadStatus.CANCELLED, null, false)
+                    } else if (latest.status == PlaylistDownloadCoordinator.PAUSED || PlaylistDownloadCoordinator.isPausing(jobId)) {
+                        job = repository.markPaused(latest, tracks.mapNotNull { results[it.id] })
+                    }
                 }
                 throw e
             } finally {

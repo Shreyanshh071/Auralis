@@ -21,6 +21,8 @@ object PlaylistDownloadCoordinator {
     const val LEGACY_STORAGE_PERMISSION_REQUEST = 104
     const val BACKEND_UIDT = "UIDT"
     const val BACKEND_WORK_MANAGER = "WORK_MANAGER"
+    /** Stored status of a download the user paused. Not in the shared status enum, which Windows also uses. */
+    const val PAUSED = "PAUSED"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
     private val _jobs = MutableStateFlow<Map<String, PlaylistDownloadJobEntity>>(emptyMap())
@@ -29,6 +31,10 @@ object PlaylistDownloadCoordinator {
     private var observer: Job? = null
     @Volatile private var pendingLegacyEnqueue: PendingEnqueue? = null
     @Volatile private var pendingLegacyRetry: String? = null
+    /** Jobs paused in this process: a stopping download's last write must not turn them back to downloading. */
+    private val pausing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    internal fun isPausing(jobId: String) = jobId in pausing
 
     private data class PendingEnqueue(val playlistId: String, val playlistName: String, val tracks: List<Track>)
 
@@ -60,7 +66,9 @@ object PlaylistDownloadCoordinator {
     ) {
         init(context)
         val existing = _jobs.value[playlistId]
-        val inProgress = existing?.status == PlaylistDownloadStatus.DOWNLOADING.name && !existing.cancelRequested
+        // A paused download resumes with the metadata it started with, so it asks nothing either.
+        val inProgress = (existing?.status == PlaylistDownloadStatus.DOWNLOADING.name || existing?.status == PAUSED) &&
+            !existing.cancelRequested
         val alreadyDone = existing?.status == PlaylistDownloadStatus.COMPLETE.name && matchesTrackSnapshot(existing, tracks.map { it.id })
         when {
             inProgress || alreadyDone -> {
@@ -96,7 +104,11 @@ object PlaylistDownloadCoordinator {
             val backend = backendForApi(Build.VERSION.SDK_INT)
             val repository = PlaylistDownloadRepository(context)
             val existing = repository.getForPlaylist(playlistId)
-            if (existing?.status == PlaylistDownloadStatus.DOWNLOADING.name && !existing.cancelRequested) return@launch
+            existing?.let { pausing.remove(it.jobId) }
+            // "Downloading" counts only while its background work is really there: work stopped from
+            // Android's Task Manager, or that died, left the row downloading and a new tap did nothing.
+            if (existing?.status == PlaylistDownloadStatus.DOWNLOADING.name && !existing.cancelRequested &&
+                isWorkScheduled(context, existing.jobId)) return@launch
             val job = repository.createOrUpdate(playlistId, playlistName, tracks, backend)
             if (job.status == PlaylistDownloadStatus.COMPLETE.name) {
                 withContext(Dispatchers.Main) {
@@ -114,6 +126,7 @@ object PlaylistDownloadCoordinator {
 
     fun retry(context: Context, jobId: String) {
         init(context)
+        pausing.remove(jobId)
         if (!hasLegacyStoragePermission(context)) {
             pendingLegacyRetry = jobId
             requestLegacyStoragePermission(context)
@@ -158,12 +171,67 @@ object PlaylistDownloadCoordinator {
 
     fun cancel(context: Context, jobId: String) {
         init(context)
+        pausing.remove(jobId)
         scope.launch {
             PlaylistDownloadRepository(context).requestCancel(jobId)
-            if (Build.VERSION.SDK_INT >= 34) {
-                context.getSystemService(JobScheduler::class.java).cancel(PlaylistDownloadRepository.platformJobId(jobId))
+            cancelScheduledWork(context, jobId)
+            // A stopped job leaves its notification behind, and a paused one has no job to clear it.
+            delay(STOP_SETTLE_MS)
+            context.getSystemService(android.app.NotificationManager::class.java).cancel(PlaylistDownloadNotifications.id(jobId))
+        }
+    }
+
+    /**
+     * For Clear all downloads: stops every playlist download and forgets them. Their background
+     * jobs ran on after the files were wiped and downloaded the rest of the playlist again.
+     */
+    suspend fun clearAllJobs(context: Context) {
+        init(context)
+        val repository = PlaylistDownloadRepository(context)
+        val jobs = repository.getAll()
+        pausing.clear()
+        jobs.forEach { repository.requestCancel(it.jobId); cancelScheduledWork(context, it.jobId) }
+        if (jobs.isEmpty()) return
+        delay(STOP_SETTLE_MS)
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        jobs.forEach { job ->
+            repository.delete(job.jobId)
+            PlaylistDownloadMetadata.remove(context, job.playlistId)
+            notifications.cancel(PlaylistDownloadNotifications.id(job.jobId))
+        }
+        _jobs.value = emptyMap()
+    }
+
+    /** Pauses every playlist that is downloading. */
+    fun pauseAll(context: Context) {
+        _jobs.value.values.filter { it.status == PlaylistDownloadStatus.DOWNLOADING.name && !it.cancelRequested }
+            .forEach { pause(context, it.jobId) }
+    }
+
+    /** Resumes every paused playlist download. */
+    fun resumeAll(context: Context) {
+        _jobs.value.values.filter { it.status == PAUSED }.forEach { retry(context, it.jobId) }
+    }
+
+    /** Stops a running download, keeping the songs it finished; [retry] resumes it. */
+    fun pause(context: Context, jobId: String) {
+        init(context)
+        pausing.add(jobId)
+        scope.launch {
+            val repository = PlaylistDownloadRepository(context)
+            if (!repository.requestPause(jobId)) {
+                pausing.remove(jobId)
+                return@launch
             }
-            WorkManager.getInstance(context).cancelUniqueWork(workName(jobId))
+            cancelScheduledWork(context, jobId)
+            delay(STOP_SETTLE_MS)
+            val latest = repository.get(jobId) ?: return@launch
+            if (jobId !in pausing || latest.cancelRequested) return@launch
+            val paused = if (latest.status == PAUSED) latest else repository.markPaused(latest, repository.results(latest))
+            context.getSystemService(android.app.NotificationManager::class.java).notify(
+                PlaylistDownloadNotifications.id(jobId),
+                PlaylistDownloadNotifications.paused(context, paused, repository.tracks(paused).size)
+            )
         }
     }
 
@@ -272,6 +340,7 @@ object PlaylistDownloadCoordinator {
         scope.launch {
             val repository = PlaylistDownloadRepository(context)
             val job = repository.get(jobId) ?: return@launch
+            pausing.remove(jobId)
             repository.requestCancel(jobId)
             cancelScheduledWork(context, jobId)
             delay(250)
@@ -377,4 +446,18 @@ object PlaylistDownloadCoordinator {
     }
 
     private fun workName(jobId: String) = "playlist_download_$jobId"
+
+    /** How long a cancelled job takes to stop and drop its notification. */
+    private const val STOP_SETTLE_MS = 700L
+
+    /** Whether this playlist's download is queued or running in JobScheduler or WorkManager. */
+    private fun isWorkScheduled(context: Context, jobId: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 34 && runCatching {
+                context.getSystemService(JobScheduler::class.java).getPendingJob(PlaylistDownloadRepository.platformJobId(jobId)) != null
+            }.getOrDefault(true)) return true
+        return runCatching {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName(jobId)).get(2, TimeUnit.SECONDS)
+                .any { !it.state.isFinished }
+        }.getOrDefault(true)
+    }
 }

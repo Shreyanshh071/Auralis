@@ -79,6 +79,7 @@ import com.auralis.music.ui.components.LiquidGlassPageTitle
 import com.auralis.music.ui.components.rememberPageHeaderGlass
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Pause
 import com.auralis.music.ui.glass.LiquidGlassContext
 import com.auralis.music.ui.glass.liquidGlass
 import com.auralis.music.ui.glass.liquidGlassDialog
@@ -3113,6 +3114,23 @@ internal fun PlaylistOptionsBottomSheet(
             tracks = playlist.tracks
         )
     }
+    // A playlist downloading or paused offers Pause / Resume in place of Download, in both menus.
+    val downloadJobs by com.auralis.music.data.download.PlaylistDownloadCoordinator.jobs.collectAsState()
+    val downloadJob = downloadJobs[playlist.id]
+    val downloadRunning = downloadJob?.status == "DOWNLOADING" && !downloadJob.cancelRequested
+    val downloadPaused = downloadJob?.status == com.auralis.music.data.download.PlaylistDownloadCoordinator.PAUSED
+    val anyDownloadRunning = downloadJobs.values.any { it.status == "DOWNLOADING" && !it.cancelRequested }
+    val anyDownloadPaused = downloadJobs.values.any { it.status == com.auralis.music.data.download.PlaylistDownloadCoordinator.PAUSED }
+    // The Downloaded collection's menu pauses or resumes every playlist download at once.
+    fun pauseOrResumeAllDownloads() {
+        if (anyDownloadRunning) com.auralis.music.data.download.PlaylistDownloadCoordinator.pauseAll(context)
+        else com.auralis.music.data.download.PlaylistDownloadCoordinator.resumeAll(context)
+    }
+    fun pauseOrResumeDownload() {
+        val job = downloadJob ?: return
+        if (downloadRunning) com.auralis.music.data.download.PlaylistDownloadCoordinator.pause(context, job.jobId)
+        else com.auralis.music.data.download.PlaylistDownloadCoordinator.retry(context, job.jobId)
+    }
 
     // Long-pressed in liquid glass mode: a small glass menu pops from the playlist instead.
     val glassAnchor = com.auralis.music.ui.components.rememberContextMenuAnchor()
@@ -3142,7 +3160,12 @@ internal fun PlaylistOptionsBottomSheet(
             add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.export_playlist), Icons.Default.Share, dismisses = false) {
                 activeDialog = PlaylistDialogType.EXPORT
             })
-            if (playlist.id != "smart_downloaded") {
+            if (playlist.id != "smart_downloaded" && (downloadRunning || downloadPaused)) {
+                add(com.auralis.music.ui.components.GlassMenuItem(
+                    str(if (downloadRunning) R.string.pause_download else R.string.resume_download),
+                    if (downloadRunning) Icons.Default.Pause else Icons.Default.Download
+                ) { pauseOrResumeDownload() })
+            } else if (playlist.id != "smart_downloaded") {
                 add(com.auralis.music.ui.components.GlassMenuItem(
                     if (isAllDownloaded) str(R.string.downloaded) else str(R.string.download_playlist),
                     if (isAllDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
@@ -3150,6 +3173,12 @@ internal fun PlaylistOptionsBottomSheet(
                 ) { downloadPlaylist() })
             }
             add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.share), Icons.Default.Share) { sharePlaylist() })
+            if (playlist.id == "smart_downloaded" && (anyDownloadRunning || anyDownloadPaused)) {
+                add(com.auralis.music.ui.components.GlassMenuItem(
+                    str(if (anyDownloadRunning) R.string.pause_downloads else R.string.resume_downloads),
+                    if (anyDownloadRunning) Icons.Default.Pause else Icons.Default.Download
+                ) { pauseOrResumeAllDownloads() })
+            }
             if (playlist.id == "smart_downloaded") {
                 add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.delete_all_downloads), Icons.Default.Delete, tint = Color(0xFFFF5252), dismisses = false) {
                     activeDialog = PlaylistDialogType.DELETE_ALL_DOWNLOADS
@@ -3404,7 +3433,18 @@ internal fun PlaylistOptionsBottomSheet(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
                         ) {
-                            PlaylistActionRow(
+                            if (downloadRunning || downloadPaused) PlaylistActionRow(
+                                icon = if (downloadRunning) Icons.Default.Pause else Icons.Default.Download,
+                                title = str(if (downloadRunning) R.string.pause_download else R.string.resume_download),
+                                subtitle = str(if (downloadRunning) R.string.downloading_x_of_x_songs else R.string.paused_x_of_x_songs,
+                                    downloadJob?.completedCount ?: 0, playlist.tracks.size),
+                                iconTint = Color.White.copy(alpha = 0.9f),
+                                titleColor = Color.White,
+                                onClick = {
+                                    onDismiss()
+                                    pauseOrResumeDownload()
+                                }
+                            ) else PlaylistActionRow(
                                 icon = if (isAllDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
                                 title = if (isAllDownloaded) str(R.string.downloaded) else str(R.string.download_playlist),
                                 subtitle = if (isAllDownloaded) str(R.string.all_x_songs_are_available_offline, playlist.tracks.size) else str(R.string.download_all_songs_for_offline_playback),
@@ -3418,6 +3458,28 @@ internal fun PlaylistOptionsBottomSheet(
                                         playlistName = playlist.title,
                                         tracks = playlist.tracks
                                     )
+                                }
+                            )
+                        }
+                    }
+
+                    // ── GROUP 2b: PAUSE / RESUME EVERY PLAYLIST DOWNLOAD ──
+                    if (playlist.id == "smart_downloaded" && (anyDownloadRunning || anyDownloadPaused)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                        ) {
+                            PlaylistActionRow(
+                                icon = if (anyDownloadRunning) Icons.Default.Pause else Icons.Default.Download,
+                                title = str(if (anyDownloadRunning) R.string.pause_downloads else R.string.resume_downloads),
+                                subtitle = str(if (anyDownloadRunning) R.string.pause_downloads_subtitle else R.string.resume_downloads_subtitle),
+                                iconTint = Color.White.copy(alpha = 0.9f),
+                                titleColor = Color.White,
+                                onClick = {
+                                    onDismiss()
+                                    pauseOrResumeAllDownloads()
                                 }
                             )
                         }
@@ -3796,9 +3858,11 @@ internal fun PlaylistOptionsBottomSheet(
         }
         PlaylistDialogType.DELETE_ALL_DOWNLOADS -> {
             com.auralis.music.ui.components.AuralisConfirmDialog(
-                title = str(R.string.delete_all_downloads_2),
-                message = str(R.string.are_you_sure_you_want_to_delete_all_x_do, playlist.tracks.size),
-                confirmLabel = str(R.string.delete_all),
+                title = if (anyDownloadRunning) str(R.string.playlist_still_downloading) else str(R.string.delete_all_downloads_2),
+                message = if (anyDownloadRunning) str(R.string.stop_all_or_keep_downloading)
+                    else str(R.string.are_you_sure_you_want_to_delete_all_x_do, playlist.tracks.size),
+                confirmLabel = if (anyDownloadRunning) str(R.string.stop_and_delete) else str(R.string.delete_all),
+                dismissLabel = if (anyDownloadRunning) str(R.string.keep_downloading) else null,
                 onConfirm = {
                     activeDialog = null
                     onDismiss()
