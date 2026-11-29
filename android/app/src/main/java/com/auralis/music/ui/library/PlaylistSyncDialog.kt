@@ -80,6 +80,7 @@ fun PlaylistSyncDialog(playlist: Playlist, engine: PlaylistSyncEngine, onDismiss
                 PlaylistSyncStatus(message, problem = link?.interrupted == true ||
                     listOf("review", "fail", "error", "paused", "no longer", "isn't", "can't", "cannot", "expired", "rate-limit")
                         .any { message.contains(it, ignoreCase = true) })
+                PlaylistSyncAuralisOnly(playlist, link)
             }
             // Turned itself off because the linked playlist is gone: the switch is off, the reason stays.
             else stopped[playlist.id]?.let { PlaylistSyncStatus(it, problem = true) }
@@ -87,6 +88,24 @@ fun PlaylistSyncDialog(playlist: Playlist, engine: PlaylistSyncEngine, onDismiss
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }, confirmButton = { Button(onClick = onDismiss, enabled = !busy,
             modifier = Modifier.fillMaxWidth()) { Text("Done") } })
+}
+
+/** The songs this link keeps in Auralis only, each with why the service had no match. */
+@Composable
+private fun PlaylistSyncAuralisOnly(playlist: Playlist, link: PlaylistSyncLink) {
+    val songs = playlist.tracks.filter { it.id in link.unmatchedIds }.distinctBy { it.id }
+    if (songs.isEmpty()) return
+    PlaylistSyncSection {
+        Text("Kept in Auralis only · ${songs.size}", style = MaterialTheme.typography.titleSmall)
+        Text("Not uploaded to ${link.service.label}. They stay in this playlist here.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (song in songs) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("${song.title} · ${song.artist}", style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(link.unmatchedReasons[song.id] ?: "Checking why…",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

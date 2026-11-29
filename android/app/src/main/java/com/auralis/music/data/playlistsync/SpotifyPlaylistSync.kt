@@ -224,7 +224,26 @@ class SpotifyPlaylistSync(
             val song = decodeTrack(data) ?: return@mapNotNull null
             song.id.removePrefix("sp_") to song
         }
-        return accepted(candidates)?.let { SyncMatch.Matched(it) } ?: SyncMatch.NotFound
+        return accepted(candidates)?.let { SyncMatch.Matched(it) } ?: SyncMatch.NotFound(missReason(track, wanted, candidates))
+    }
+
+    /** Explains a miss with the closest search result: same song in another length or version,
+     *  another artist's credit, or nothing with this title at all. */
+    private fun missReason(track: Track, wanted: LyricsSearchQuery, candidates: List<Pair<String, Track>>): String {
+        fun clock(seconds: Long) = "%d:%02d".format(seconds / 60, seconds % 60)
+        if (track.duration <= 0) return "Its length is unknown, so Spotify's copy can't be confirmed"
+        val closest = candidates.mapNotNull { (id, song) ->
+            SpicyRecordingMatcher.mismatch(wanted, SpicyRecording(id, song.title, song.artist, song.duration * 1000, song.album))
+                ?.let { it to song }
+        }.maxByOrNull { it.first.ordinal } ?: return "Not found on Spotify"
+        val song = closest.second
+        return when (closest.first) {
+            SpicyRecordingMatcher.Mismatch.DURATION ->
+                "Spotify's version is ${clock(song.duration)}, this one is ${clock(track.duration)} (a different cut or a video)"
+            SpicyRecordingMatcher.Mismatch.VERSION -> "Spotify only has a different version: “${song.title}”"
+            SpicyRecordingMatcher.Mismatch.ARTIST -> "Spotify credits it to ${song.artist}, not ${track.artist}"
+            SpicyRecordingMatcher.Mismatch.TITLE -> "Not found on Spotify"
+        }
     }
 
     override suspend fun write(before: RemoteSyncPlaylist, target: SyncSnapshot) {

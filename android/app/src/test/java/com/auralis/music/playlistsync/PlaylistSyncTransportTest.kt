@@ -178,7 +178,7 @@ class PlaylistSyncTransportTest {
         spotify.search = JSONArray().put(result(20, "My Love Mine All Mine", "Mitski", 137))
             .put(result(21, "My Love Mine All Mine", "Mitski", 125))
         val cover = song("ytCoverVid1", "my love mine all mine by mitski - cover", 125).copy(artist = "Jian Ross")
-        assertEquals(SyncMatch.NotFound, spotify.api.match(cover))
+        assertTrue(spotify.api.match(cover) is SyncMatch.NotFound)
         assertEquals(SyncMatch.Matched(bare(track(20))), spotify.api.match(song("ytOrigVid01", "My Love Mine All Mine", 137).copy(artist = "Mitski")))
     }
 
@@ -191,7 +191,21 @@ class PlaylistSyncTransportTest {
             if (op == "searchDesktop") JSONObject().put("data", JSONObject()) else spotify.pathfinder("", op, v) })
         assertFailsWith<IllegalStateException> { broken.match(song("ytVideoId06", "Song 06", 180)) }
         // A clean, empty answer is the only "not found".
-        assertEquals(SyncMatch.NotFound, spotify.api.match(song("ytVideoId07", "Song 07", 180)))
+        assertEquals(SyncMatch.NotFound("Not found on Spotify"), spotify.api.match(song("ytVideoId07", "Song 07", 180)))
+    }
+
+    @Test fun spotifyMissesSayWhyFromTheClosestResult() = runBlocking<Unit> {
+        val spotify = FakeSpotify()
+        spotify.search = JSONArray().put(result(30, "Blue Hair", "TV Girl", 217))
+        // The video is longer than the album recording.
+        assertEquals(SyncMatch.NotFound("Spotify's version is 3:37, this one is 4:05 (a different cut or a video)"),
+            spotify.api.match(song("ytBlueHair1", "Blue Hair", 245).copy(artist = "TV Girl")))
+        spotify.search = JSONArray().put(result(31, "Blue Hair - Remastered", "TV Girl", 217))
+        assertEquals(SyncMatch.NotFound("Spotify only has a different version: “Blue Hair - Remastered”"),
+            spotify.api.match(song("ytBlueHair2", "Blue Hair", 217).copy(artist = "TV Girl")))
+        spotify.search = JSONArray().put(result(32, "Blue Hair", "Someone Else", 217))
+        assertEquals(SyncMatch.NotFound("Spotify credits it to Someone Else, not TV Girl"),
+            spotify.api.match(song("ytBlueHair3", "Blue Hair", 217).copy(artist = "TV Girl")))
     }
 
     @Test fun spotifySpacesOutConsecutiveSearches() = runBlocking<Unit> {
