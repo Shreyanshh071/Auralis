@@ -172,7 +172,10 @@ internal fun PlaylistFastScroller(
             val base = listTopInRoot() - info.viewportStartOffset
             val rows = info.visibleItemsInfo.filter { it.index >= firstSongIndex && it.index < firstSongIndex + songCount }
                 .map { Triple(it.index - firstSongIndex, base + it.offset, base + it.offset + it.size) }
-            fastScrollRowAt(scrollerTopInRoot + handleTop + handlePx / 2f, rows)?.let { row ->
+            // At the bottom of the track the last song is the one you land on, even while rows
+            // under the player and dock are still level with the handle.
+            val atEnd = dragFraction >= 1f
+            (if (atEnd) songCount - 1 else fastScrollRowAt(scrollerTopInRoot + handleTop + handlePx / 2f, rows))?.let { row ->
                 rows.firstOrNull { it.first == row }?.let { (_, top, bottom) -> rowCenter = (top + bottom) / 2f - scrollerTopInRoot }
                 LaunchedEffect(row) {
                     val step = (songCount / 30).coerceAtLeast(1)
@@ -214,6 +217,7 @@ internal fun PlaylistFastScroller(
                         var moved = 0f
                         var visible = 1
                         var top = 0
+                        var atEnd = false
                         detectVerticalDragGestures(
                             onDragStart = {
                                 // Start from where the handle is now, with the page's real song count on screen.
@@ -221,6 +225,7 @@ internal fun PlaylistFastScroller(
                                 start = currentFraction * trackPx; moved = 0f
                                 dragFraction = currentFraction; dragging = true; rowCenter = Float.NaN
                                 top = fastScrollTarget(dragFraction, songCount, visible)
+                                atEnd = dragFraction >= 1f
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
                             onDragEnd = { dragging = false },
@@ -230,10 +235,17 @@ internal fun PlaylistFastScroller(
                                 moved += amount
                                 dragFraction = ((start + moved) / trackPx).coerceIn(0f, 1f)
                                 val nextTop = fastScrollTarget(dragFraction, songCount, visible)
-                                if (nextTop != top) {
+                                val nextAtEnd = dragFraction >= 1f
+                                // The rows counted as visible include ones hidden under the player and dock,
+                                // so the top row alone stopped 2-3 songs short. The end goes to the end.
+                                if (nextAtEnd && !atEnd) {
+                                    top = nextTop
+                                    scope.launch { state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+                                } else if (!nextAtEnd && (nextTop != top || atEnd)) {
                                     top = nextTop
                                     scope.launch { state.scrollToItem(firstSongIndex + nextTop) }
                                 }
+                                atEnd = nextAtEnd
                             }
                         )
                     },
