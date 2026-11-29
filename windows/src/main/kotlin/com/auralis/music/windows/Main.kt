@@ -435,7 +435,7 @@ fun main(args: Array<String>) {
         }
         var playerFullscreen by remember { mutableStateOf(false) }
         var nativeFrame by remember { mutableStateOf<NativeWindowFrame?>(null) }
-        var previousGeometry by remember { mutableStateOf<WindowGeometry?>(null) }
+        var previousGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         var macPreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
         var macImmersivePreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
         var composeWindow by remember { mutableStateOf<java.awt.Window?>(null) }
@@ -449,7 +449,7 @@ fun main(args: Array<String>) {
         val embeddedImmersive = immersive.trigger != null && embeddedDisplay != null
         // The window's key filter can outlive a recomposition; read the live value at key time.
         val embeddedImmersiveNow by rememberUpdatedState(embeddedImmersive)
-        var immersiveGeometry by remember { mutableStateOf<WindowGeometry?>(null) }
+        var immersiveGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         val embeddedCoverActive = embeddedImmersive || immersiveGeometry != null
         val retainedAppConstraints = remember { java.util.concurrent.atomic.AtomicReference<androidx.compose.ui.unit.Constraints>() }
         val mainWindowShown = windowVisible && immersive.trigger == null
@@ -538,9 +538,9 @@ fun main(args: Array<String>) {
             if (enabled) {
                 val bounds = composeWindow?.graphicsConfiguration?.bounds
                     ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
-                previousGeometry = windowState.enterBorderlessFullscreen(bounds)
+                previousGeometry = windowState.enterBorderlessFullscreen(composeWindow, bounds)
             } else {
-                previousGeometry?.restore(windowState)
+                previousGeometry?.restore(composeWindow, windowState)
                 previousGeometry = null
             }
         }
@@ -870,7 +870,7 @@ fun main(args: Array<String>) {
                             onSetPlacement = { windowState.placement = it }
                         )
                     } else {
-                        immersiveGeometry = windowState.enterBorderlessFullscreen(window.graphicsConfiguration.bounds)
+                        immersiveGeometry = windowState.enterBorderlessFullscreen(window, window.graphicsConfiguration.bounds)
                     }
                 } else {
                     nativeFrame?.fullscreen = playerFullscreen
@@ -886,7 +886,7 @@ fun main(args: Array<String>) {
                             macImmersivePreviousPlacement = null
                         }
                     } else immersiveGeometry?.let {
-                        it.restore(windowState)
+                        it.restore(window, windowState)
                         // Keep the screensaver over the resize until the restored viewport is presented.
                         repeat(2) { withFrameNanos { } }
                         immersiveGeometry = null
