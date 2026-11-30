@@ -1043,7 +1043,10 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                         }
                         nativeStreamPreparation = preparation
-                        directUrl = withTimeoutOrNull(250L) { preparation.await() }
+                        val losslessActive = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
+                            it.enabled && it.sources.any { s -> s.enabled }
+                        }
+                        directUrl = withTimeoutOrNull(if (losslessActive) 6_500L else 250L) { preparation.await() }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e

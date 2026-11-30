@@ -17,6 +17,7 @@ import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.PlayerSettings
 import com.auralis.music.ui.theme.CuratedPalettes
+import com.auralis.music.ui.theme.dynamicPrimary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -27,9 +28,53 @@ import kotlinx.coroutines.sync.withLock
 fun DesktopAudioSettings(onDismiss: () -> Unit) {
     val stores = LocalSettingsStores.current
     val settings by stores.settings.settingsFlow.collectAsState(PlayerSettings())
+    val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
     val scope = rememberCoroutineScope()
+    var showLossless by remember { mutableStateOf(false) }
+    if (showLossless) {
+        DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
+        return
+    }
     SettingsPage("Player & audio", onDismiss) {
         item { Choice("Streaming quality (next song)", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { choice -> scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(choice)) } } }
+        item {
+            val activeCount = lossless.sources.count { it.enabled }
+            val primaryColor = MaterialTheme.dynamicPrimary
+            SettingsHoverSurface(
+                onClick = { showLossless = true },
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(desktopText("Lossless Audio (FLAC)"), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            desktopText(
+                                if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
+                                else "Connect your own source or server • Setup Guide"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                        color = primaryColor.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, primaryColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            desktopText(if (lossless.enabled && activeCount > 0) "FLAC" else "Setup ›"),
+                            color = primaryColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
         item { Text(desktopText("Playback speed: %1\$s×", settings.playbackRate)); Slider(settings.playbackRate, { value -> scope.launch { stores.settings.setPlaybackRate(value) } }, valueRange = 0.5f..2f, steps = 5) }
         item { Toggle("Preload the next song's stream", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } } }
         item { Text(desktopText("Preloading reduces lookup time between tracks; VLC stream changes are not guaranteed to be gapless."), color = MaterialTheme.colorScheme.onSurfaceVariant) }

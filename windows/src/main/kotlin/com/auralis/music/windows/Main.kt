@@ -190,6 +190,9 @@ fun main(args: Array<String>) {
         }
 
         val stores = com.auralis.music.desktop.settings.DesktopDataStores(java.io.File(dataDir, "settings"))
+        com.auralis.music.data.datastore.LosslessSourcesManager.init(
+            com.auralis.music.windows.profile.ProtectedYouTubeStore(java.io.File(dataDir, "lossless-sources.properties"))
+        )
         com.auralis.music.windows.settings.DesktopCaches.install(512)
         com.auralis.music.data.datastore.ContentSettingsStore.init(stores.content)
         com.auralis.music.data.network.ContentSettingsSource.current = { com.auralis.music.data.datastore.ContentSettingsStore.value }

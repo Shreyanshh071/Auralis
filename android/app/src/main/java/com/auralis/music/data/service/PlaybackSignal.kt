@@ -2,8 +2,9 @@ package com.auralis.music.data.service
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import com.auralis.music.data.datastore.LosslessSourcesManager
 
-enum class SignalSource { NOT_STARTED, YOUTUBE, JIOSAAVN, DOWNLOAD, OTHER }
+enum class SignalSource { NOT_STARTED, YOUTUBE, JIOSAAVN, DOWNLOAD, LOSSLESS, OTHER }
 
 /**
  * What the player is really doing for the song on screen (Stats for nerds). Every figure comes from
@@ -35,6 +36,8 @@ internal object PlaybackSignals {
             lower.startsWith("file:") || lower.startsWith("content:") || lower.startsWith("/") -> SignalSource.DOWNLOAD
             "saavncdn.com" in lower -> SignalSource.JIOSAAVN
             "googlevideo.com" in lower -> SignalSource.YOUTUBE
+            LosslessSourcesManager.activeStream.value != null -> SignalSource.LOSSLESS
+            lower.contains(".flac") || lower.contains("/flac/") || lower.contains("workers.dev") -> SignalSource.LOSSLESS
             else -> SignalSource.OTHER
         }
     }
@@ -52,9 +55,14 @@ internal object PlaybackSignals {
     /** The first figure that is known, most direct first. JioSaavn names its rendition in the file. */
     fun bitrateOf(url: String, durationMs: Long?, fileBytes: Long?, reportedBitsPerSecond: Int): Int? {
         val bytes = fileBytes ?: urlNumber(url, "clen")
-        return durationMs?.let { duration -> bytes?.let { averageKbps(it, duration) } }
+        val calculated = durationMs?.let { duration -> bytes?.let { averageKbps(it, duration) } }
             ?: (reportedBitsPerSecond / 1000).takeIf { it > 0 }
             ?: if (sourceOf(url) == SignalSource.JIOSAAVN) SaavnBitrate.find(url)?.groupValues?.get(1)?.toIntOrNull() else null
+        if (calculated != null) return calculated
+        val lossless = LosslessSourcesManager.activeStream.value?.second
+        val kbps = lossless?.bitrateKbps
+        if (kbps != null && kbps > 0) return kbps
+        return null
     }
 
     fun codecName(mime: String?): String? = when (mime) {

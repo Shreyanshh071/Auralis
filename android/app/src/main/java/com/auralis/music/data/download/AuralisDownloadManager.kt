@@ -361,7 +361,8 @@ object AuralisDownloadManager {
                         quality = AudioQuality.HIGH,
                         context = ctx,
                         duration = track.duration,
-                        retryFailedExtraction = true
+                        retryFailedExtraction = true,
+                        allowLossless = false
                     )
                 },
                 // InnerTube /player API (bypasses NewPipe cipher issues); VISIONOS opens what NewPipe can't
