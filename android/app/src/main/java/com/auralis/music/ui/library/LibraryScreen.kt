@@ -2203,7 +2203,9 @@ private fun PlaylistDetailView(
         }
     }
     val barBackdrop = rememberLayerBackdrop(onDraw = barBackdropDraw)
-    val barGlass = com.auralis.music.ui.components.rememberPageHeaderGlass(barBackdrop)?.takeIf { heroMode }
+    // Stays on while searching: the search bar keeps the app's glass (or frost) look instead of
+    // snapping to a flat fill.
+    val barGlass = com.auralis.music.ui.components.rememberPageHeaderGlass(barBackdrop)
     val topBarButton: Modifier = if (barGlass != null) {
         Modifier.liquidGlass(barGlass, CircleShape, tint = com.auralis.music.ui.glass.glassBarTint(barGlass.isDark),
             blurRadius = com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR, vibrant = false)
@@ -2213,8 +2215,12 @@ private fun PlaylistDetailView(
     // Liquid glass: the bar always floats in the same place, so opening search never moves the
     // buttons. It fades in a solid page-coloured backing while searching, and the list makes room
     // under it with a gap that grows as the header folds away.
-    val searchBarBacking by animateFloatAsState(if (glassHero && isSearchActive) 1f else 0f, tween(260), label = "searchBarBacking")
-    val searchBarGap by animateDpAsState(if (glassHero && isSearchActive) 58.dp else 0.dp, tween(340, easing = FastOutSlowInEasing), label = "searchBarGap")
+    // Every part of the open / close (field, backing, gap, header fold) shares one duration and
+    // curve, so nothing finishes early and drags the rest.
+    val searchMotionMs = 420
+    val searchEasing = com.auralis.music.ui.theme.AuralisEasing.Standard
+    val searchBarBacking by animateFloatAsState(if (glassHero && isSearchActive) 1f else 0f, tween(searchMotionMs, easing = searchEasing), label = "searchBarBacking")
+    val searchBarGap by animateDpAsState(if (glassHero && isSearchActive) 58.dp else 0.dp, tween(searchMotionMs, easing = searchEasing), label = "searchBarGap")
     val pageColor = MaterialTheme.dynamicBackground
     // The page runs up behind the status bar so the cover continues under it (no band of page
     // colour above the artwork); the buttons and the search bar stay below it.
@@ -2230,7 +2236,21 @@ private fun PlaylistDetailView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind { if (searchBarBacking > 0f) drawRect(pageColor.copy(alpha = searchBarBacking)) }
+                .drawBehind {
+                    if (searchBarBacking <= 0f) return@drawBehind
+                    if (barGlass != null) {
+                        // Glass / frost: the list stays visible behind the floating field, fading
+                        // out only under the status bar so text never runs into the clock.
+                        val solidUntil = (statusBarInset.toPx() / size.height).coerceIn(0f, 1f)
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to pageColor.copy(alpha = searchBarBacking),
+                                solidUntil to pageColor.copy(alpha = searchBarBacking * 0.9f),
+                                1f to Color.Transparent
+                            )
+                        )
+                    } else drawRect(pageColor.copy(alpha = searchBarBacking))
+                }
                 .padding(top = if (glassHero) statusBarInset else 0.dp)
                 .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2243,16 +2263,24 @@ private fun PlaylistDetailView(
             // The search field grows out of the search button.
             AnimatedVisibility(
                 visible = isSearchActive,
-                enter = fadeIn(tween(180, delayMillis = 60)) +
-                    expandHorizontally(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.End),
-                exit = fadeOut(tween(120)) +
-                    shrinkHorizontally(tween(260, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End),
+                enter = fadeIn(tween(240, delayMillis = 40, easing = searchEasing)) +
+                    expandHorizontally(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.End, clip = false) +
+                    scaleIn(tween(searchMotionMs, easing = searchEasing), initialScale = 0.9f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
+                exit = fadeOut(tween(180, easing = searchEasing)) +
+                    shrinkHorizontally(tween(340, easing = searchEasing), shrinkTowards = Alignment.End, clip = false) +
+                    scaleOut(tween(340, easing = searchEasing), targetScale = 0.9f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             ) {
                 PlaylistSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    resultCount = if (searchQuery.isBlank()) null else displayedItems.size
+                    resultCount = if (searchQuery.isBlank()) null else displayedItems.size,
+                    glass = barGlass,
+                    // Keyboard comes up once the field has mostly grown, so the two don't fight
+                    // over the same frames.
+                    focusDelayMs = (searchMotionMs * 0.6f).toLong()
                 )
             }
             IconButton(
@@ -2262,12 +2290,15 @@ private fun PlaylistDetailView(
                 },
                 modifier = Modifier.size(46.dp).tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
-                Icon(
-                    imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
-                    contentDescription = str(R.string.search),
-                    tint = if (isSearchActive) LIME_TEXT else topBarIcon,
-                    modifier = Modifier.size(24.dp)
-                )
+                // The magnifier turns into the close mark instead of swapping in one frame.
+                Crossfade(isSearchActive, animationSpec = tween(260, easing = searchEasing), label = "searchIcon") { active ->
+                    Icon(
+                        imageVector = if (active) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = str(R.string.search),
+                        tint = if (active) LIME_TEXT else topBarIcon,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     }
@@ -2284,9 +2315,10 @@ private fun PlaylistDetailView(
         // ================================================================
         if (!glassHero) topBar()
 
-        // Opening search brings the list to the top, where the collapsed header was.
-        LaunchedEffect(isSearchActive) {
-            if (isSearchActive) playlistListState.animateScrollToItem(0)
+        // Opening search leaves the list where it is. Only typing jumps to the top, where the
+        // filtered results start (the row being looked at may have been filtered out).
+        LaunchedEffect(searchQuery) {
+            if (isSearchActive && searchQuery.isNotBlank()) playlistListState.scrollToItem(0)
         }
 
         // ================================================================
@@ -2320,11 +2352,11 @@ private fun PlaylistDetailView(
                         // the search bar; closing search unfolds them again.
                         AnimatedVisibility(
                             visible = !isSearchActive,
-                            enter = expandVertically(tween(380, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
-                                fadeIn(tween(260, delayMillis = 80)),
-                            exit = shrinkVertically(tween(340, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) +
-                                fadeOut(tween(180)) +
-                                scaleOut(tween(340, easing = FastOutSlowInEasing), targetScale = 0.92f,
+                            enter = expandVertically(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.Top) +
+                                fadeIn(tween(300, delayMillis = 60, easing = searchEasing)),
+                            exit = shrinkVertically(tween(searchMotionMs, easing = searchEasing), shrinkTowards = Alignment.Top) +
+                                fadeOut(tween(220, easing = searchEasing)) +
+                                scaleOut(tween(searchMotionMs, easing = searchEasing), targetScale = 0.92f,
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
                             // Spans the full screen width: the animation clips to its own bounds, and
                             // inside the page's 24dp padding it cut the edge-to-edge cover short,
@@ -4289,22 +4321,45 @@ private fun PlaylistSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     resultCount: Int?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Liquid glass or frost (the context carries which); null keeps the plain filled field. */
+    glass: LiquidGlassContext? = null,
+    focusDelayMs: Long = 0L
 ) {
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    val onBg = MaterialTheme.colorScheme.onBackground
+    LaunchedEffect(Unit) {
+        if (focusDelayMs > 0) kotlinx.coroutines.delay(focusDelayMs)
+        runCatching { focusRequester.requestFocus() }
+    }
+    val onBg = if (glass != null) com.auralis.music.ui.glass.glassContentColor(glass.isDark) else MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
-    val rim by animateColorAsState(if (focused) accent.copy(alpha = 0.75f) else onBg.copy(alpha = 0.10f), tween(200), label = "searchRim")
     val shape = RoundedCornerShape(50)
+    // Glass draws its own rim (specular on liquid glass, hairline on frost); focus adds a soft
+    // accent ring over it instead of replacing it.
+    val rim by animateColorAsState(
+        when {
+            focused -> accent.copy(alpha = if (glass != null) 0.55f else 0.75f)
+            glass != null -> Color.Transparent
+            else -> onBg.copy(alpha = 0.10f)
+        },
+        tween(240), label = "searchRim"
+    )
+    val surface: Modifier = if (glass != null) {
+        Modifier.liquidGlass(
+            glass, shape,
+            tint = com.auralis.music.ui.glass.glassBarTint(glass.isDark),
+            blurRadius = 14.dp,
+            vibrant = false
+        )
+    } else Modifier.clip(shape).background(onBg.copy(alpha = 0.08f))
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
+            .then(surface)
             .clip(shape)
-            .background(onBg.copy(alpha = 0.08f))
             .border(1.dp, rim, shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 runCatching { focusRequester.requestFocus() }
