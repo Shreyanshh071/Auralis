@@ -115,6 +115,7 @@ fun SettingsScreen(
             }
             item(key = "group_system", contentType = "group") {
                 SettingsGroup(str(R.string.system_about)) {
+                    SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings") { activeDialog = SettingsDialogType.BACKUP_RESTORE }
                     SettingsNavRow(Icons.Default.SystemUpdate, str(R.string.updater), str(R.string.settings_hint_updater)) { activeDialog = SettingsDialogType.UPDATER }
                     SettingsNavRow(Icons.Default.AppSettingsAlt, str(R.string.system_app_settings), str(R.string.settings_hint_system)) {
                         try {
@@ -140,8 +141,15 @@ fun SettingsScreen(
 
                     SettingsDialogType.PLAYER_AUDIO -> {
                         var showQualityPicker by remember { mutableStateOf(false) }
+                        var showLosslessSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                        val losslessPush = rememberPushProgress(showLosslessSources)
 
-                        SettingsPage(title = str(R.string.player_and_audio), onBack = { activeDialog = null }) {
+                        Box(Modifier.fillMaxSize()) {
+                            SettingsPage(
+                                title = str(R.string.player_and_audio),
+                                onBack = { activeDialog = null },
+                                modifier = Modifier.auralisPushParent(losslessPush)
+                            ) {
                             item(key = "group_player") {
                                 SettingsGroup(str(R.string.player)) {
                                     SettingsRow(
@@ -191,6 +199,32 @@ fun SettingsScreen(
                                                     if (isSel) Icon(Icons.Default.Check, null, tint = primaryColor, modifier = Modifier.size(20.dp))
                                                 }
                                             }
+                                        }
+                                    }
+                                    val losslessSettings by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
+                                    val losslessActiveCount = losslessSettings.sources.count { it.enabled }
+                                    SettingsRow(
+                                        icon = Icons.Default.HighQuality,
+                                        title = "Lossless Audio (FLAC)",
+                                        subtitle = if (losslessSettings.enabled && losslessActiveCount > 0) {
+                                            "Active • $losslessActiveCount source${if (losslessActiveCount == 1) "" else "s"} connected"
+                                        } else {
+                                            "Connect your own source or server • Setup Guide"
+                                        },
+                                        onClick = { showLosslessSources = true }
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = primaryColor.copy(alpha = 0.16f),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, primaryColor.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = if (losslessSettings.enabled && losslessActiveCount > 0) "FLAC" else "Setup",
+                                                color = primaryColor,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
                                         }
                                     }
                                     val deviceSync = com.auralis.music.data.connect.AuralisConnect
@@ -262,6 +296,11 @@ fun SettingsScreen(
                                 }
                             }
                         }
+
+                            AuralisPushedPage(page = if (showLosslessSources) Unit else null) {
+                                LosslessSourcesScreen(onDismiss = { showLosslessSources = false })
+                            }
+                        }
                     }
 
                     SettingsDialogType.STORAGE -> StorageSettingsScreen(onDismiss = { activeDialog = null })
@@ -284,6 +323,8 @@ fun SettingsScreen(
                         onDismiss = { activeDialog = null }
                     )
 
+                    SettingsDialogType.BACKUP_RESTORE -> BackupRestoreScreen(onDismiss = { activeDialog = null })
+
                     SettingsDialogType.UPDATER -> UpdaterScreen(onDismiss = { activeDialog = null })
                 }
             }
@@ -299,6 +340,7 @@ private enum class SettingsDialogType {
     PRIVACY,
     STORAGE,
     DOWNLOADS,
+    BACKUP_RESTORE,
     UPDATER,
     ABOUT
 }
@@ -312,6 +354,7 @@ private fun sectionStyle(section: SettingsDialogType): SettingsSection = when (s
     SettingsDialogType.PRIVACY -> SettingsSection(Icons.Default.Security, str(R.string.settings_hint_privacy))
     SettingsDialogType.STORAGE -> SettingsSection(Icons.Default.Storage, str(R.string.settings_hint_storage))
     SettingsDialogType.DOWNLOADS -> SettingsSection(Icons.Default.Download, str(R.string.settings_hint_downloads))
+    SettingsDialogType.BACKUP_RESTORE -> SettingsSection(Icons.Default.Backup, "Export or restore all Auralis settings")
     SettingsDialogType.UPDATER -> SettingsSection(Icons.Default.SystemUpdate, str(R.string.settings_hint_updater))
     // About leads with the app's own logo.
     SettingsDialogType.ABOUT -> SettingsSection(null, null)

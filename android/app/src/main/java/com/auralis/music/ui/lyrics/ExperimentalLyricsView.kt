@@ -1169,6 +1169,11 @@ fun ExperimentalLyricsView(
                                     }
                                 }
 
+                                val prevLineItem = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
+                                val nextLineItem = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
+                                val isPrevSelected = prevLineItem != null && selectedIndices.contains(prevLineItem.index)
+                                val isNextSelected = nextLineItem != null && selectedIndices.contains(nextLineItem.index)
+
                                 ExperimentalLyricsLine(
                                     index = index,
                                     line = line,
@@ -1176,6 +1181,8 @@ fun ExperimentalLyricsView(
                                     isActiveLine = isActiveLine,
                                     bgVisible = bgVisible,
                                     isSelected = selectedIndices.contains(index),
+                                    isPrevSelected = isPrevSelected,
+                                    isNextSelected = isNextSelected,
                                     isSelectionModeActive = isSelectionModeActive,
                                     currentPositionState = currentPositionState,
                                     lyricsTextSize = 34f * (appearance.lyricsTextSize / 22f).coerceIn(0.8f, 1.4f),
@@ -1345,7 +1352,9 @@ internal fun ExperimentalLyricsLine(
     onSizeChanged: (Int) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPrevSelected: Boolean = false,
+    isNextSelected: Boolean = false
 ) {
     // Speaker-aware MetroLyrics layout (7.7). Only lines the source attributed to a vocalist in
     // a multi-speaker song carry a side; every other line (and every line of a song without
@@ -1362,17 +1371,30 @@ internal fun ExperimentalLyricsLine(
         MetroSpeakerChangeGap
     } else 0.dp
 
+    val isLineSelected = isSelected && isSelectionModeActive
+    val selectionShape = RoundedCornerShape(
+        topStart = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
+        topEnd = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
+        bottomStart = if (isLineSelected && isNextSelected) 0.dp else 18.dp,
+        bottomEnd = if (isLineSelected && isNextSelected) 0.dp else 18.dp
+    )
+    val selectionBgAlpha by animateFloatAsState(
+        targetValue = if (isLineSelected) 0.16f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "expSelectionBg"
+    )
+
     val itemModifier = modifier
         .fillMaxWidth()
         .onSizeChanged { onSizeChanged(it.height) }
-        .then(if (isSpicyStyle) Modifier else Modifier.clip(RoundedCornerShape(8.dp)))
+        .then(if (isSpicyStyle && !isLineSelected) Modifier else Modifier.clip(selectionShape))
         .combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
         )
         .background(
-            if (isSelected && isSelectionModeActive) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-            RoundedCornerShape(16.dp)
+            if (selectionBgAlpha > 0.005f) Color.White.copy(alpha = selectionBgAlpha) else Color.Transparent,
+            selectionShape
         )
         .then(
             if (speakerSide != null) {
@@ -1499,7 +1521,9 @@ internal fun ExperimentalLyricsLine(
                 val hasStarted by remember(line.time, currentPositionState) { derivedStateOf { currentPositionState.value >= line.time } }
                 val activeAlpha = 1.0f
                 val focusedAlpha = if (line.isBackground) 0.50f else 0.30f
-                val targetAlpha = if (!isSynced) {
+                val targetAlpha = if (isLineSelected) {
+                    if (line.isBackground) 0.85f else activeAlpha
+                } else if (!isSynced) {
                     0.85f
                 } else if (isSpicyStyle) {
                     if (isActiveLine) { if (line.isBackground) 1f else .85f }
@@ -1625,7 +1649,7 @@ internal fun ExperimentalLyricsLine(
                 } else {
                     Text(
                         text = mainText,
-                        style = lyricStyle.copy(color = if (isActiveLine) expressiveAccent else lineColor),
+                        style = lyricStyle.copy(color = if (isActiveLine || isLineSelected) expressiveAccent else lineColor),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
