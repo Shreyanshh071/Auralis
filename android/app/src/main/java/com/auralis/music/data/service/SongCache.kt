@@ -9,6 +9,7 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.SimpleCache
 import com.auralis.music.data.datastore.StorageDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +79,16 @@ object SongCache {
         else "$videoId|${uri?.host.orEmpty()}${uri?.path.orEmpty()}"
     }
 
+    /** Returns true when [SongCache] holds the complete cached audio for [cacheKey]. */
+    fun hasCompleteTrack(context: Context, cacheKey: String): Boolean {
+        if (!enabled || cacheKey.isBlank()) return false
+        return runCatching {
+            val c = get(context)
+            val contentLength = ContentMetadata.getContentLength(c.getContentMetadata(cacheKey))
+            contentLength > 0L && c.isCached(cacheKey, 0L, contentLength)
+        }.getOrDefault(false)
+    }
+
     fun sizeBytes(context: Context): Long = runCatching { get(context).cacheSpace }.getOrDefault(0L)
 
     /** Removes every cached song. Returns the bytes freed. */
@@ -91,7 +102,7 @@ object SongCache {
 
 /** Least-recently-used eviction whose limit can change while the cache is open. */
 @UnstableApi
-private class ResizableLruEvictor(@Volatile private var maxBytes: Long) : CacheEvictor {
+internal class ResizableLruEvictor(@Volatile private var maxBytes: Long) : CacheEvictor {
     private val spans = TreeSet<CacheSpan> { a, b ->
         if (a.lastTouchTimestamp != b.lastTouchTimestamp) a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp)
         else a.compareTo(b)

@@ -58,16 +58,25 @@ fun StorageSettingsScreen(
     var downloadedBytes by remember { mutableLongStateOf(0L) }
     var songCacheBytes by remember { mutableLongStateOf(0L) }
     var imageCacheBytes by remember { mutableLongStateOf(0L) }
+    var motionCacheBytes by remember { mutableLongStateOf(0L) }
+    var tempCacheBytes by remember { mutableLongStateOf(0L) }
+    var lyricsCacheCount by remember { mutableIntStateOf(0) }
 
     val refreshStorageMetrics: () -> Unit = {
         scope.launch(Dispatchers.IO) {
             val dBytes = StorageUtils.getDownloadedSongsSizeBytes()
             val sBytes = StorageUtils.getSongCacheSizeBytes(context)
             val iBytes = StorageUtils.getImageCacheSizeBytes(context)
+            val mBytes = StorageUtils.getMotionCacheSizeBytes(context)
+            val tBytes = StorageUtils.getTempCacheSizeBytes(context)
+            val lCount = StorageUtils.getLyricsCacheCount(context)
             withContext(Dispatchers.Main) {
                 downloadedBytes = dBytes
                 songCacheBytes = sBytes
                 imageCacheBytes = iBytes
+                motionCacheBytes = mBytes
+                tempCacheBytes = tBytes
+                lyricsCacheCount = lCount
             }
         }
     }
@@ -109,6 +118,22 @@ fun StorageSettingsScreen(
     val currentImageCacheIndex = remember(settings.maxImageCacheSizeMb) {
         val idx = imageCacheOptions.indexOfFirst { it.first == settings.maxImageCacheSizeMb }
         if (idx >= 0) idx else 2 // Default 537 MB
+    }
+
+    val motionCacheOptions = remember {
+        listOf(
+            128 to "128 MB",
+            256 to "256 MB",
+            400 to "400 MB",
+            750 to "750 MB",
+            1024 to "1.0 GB",
+            2048 to "2.0 GB"
+        )
+    }
+
+    val currentMotionCacheIndex = remember(settings.maxMotionCacheSizeMb) {
+        val idx = motionCacheOptions.indexOfFirst { it.first == settings.maxMotionCacheSizeMb }
+        if (idx >= 0) idx else 2 // Default 400 MB
     }
 
     SettingsPage(title = str(R.string.storage), onBack = onDismiss, modifier = modifier) {
@@ -165,6 +190,8 @@ fun StorageSettingsScreen(
                             val sizeMb = songCacheOptions[newStep].first
                             scope.launch(Dispatchers.IO) {
                                 dataStore.setMaxSongCacheSizeMb(sizeMb)
+                                kotlinx.coroutines.delay(150)
+                                refreshStorageMetrics()
                             }
                         },
                         usedBytes = songCacheBytes,
@@ -176,7 +203,7 @@ fun StorageSettingsScreen(
                 SettingsRow(
                     icon = Icons.Default.DeleteSweep,
                     title = str(R.string.clear_song_cache),
-                    subtitle = null,
+                    subtitle = "Includes standard & Lossless (FLAC) streams — larger limits reuse more cached FLAC tracks",
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         scope.launch(Dispatchers.IO) {
@@ -205,6 +232,8 @@ fun StorageSettingsScreen(
                         val sizeMb = imageCacheOptions[newStep].first
                         scope.launch(Dispatchers.IO) {
                             dataStore.setMaxImageCacheSizeMb(sizeMb)
+                            StorageUtils.applyImageCacheLimit(context, sizeMb)
+                            refreshStorageMetrics()
                         }
                     },
                     usedBytes = imageCacheBytes,
@@ -224,6 +253,85 @@ fun StorageSettingsScreen(
                             withContext(Dispatchers.Main) {
                                 refreshStorageMetrics()
                                 Toast.makeText(context, str(R.string.image_cache_cleared_x_freed, freedStr), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        // 4. CANVAS & ANIMATED COVERS CACHE
+        item {
+            SettingsGroup("Canvas & animated covers") {
+                StorageStepSliderCard(
+                    icon = Icons.Default.SlowMotionVideo,
+                    title = "Max motion cache size",
+                    options = motionCacheOptions,
+                    currentStep = currentMotionCacheIndex,
+                    onStepChange = { newStep ->
+                        val sizeMb = motionCacheOptions[newStep].first
+                        scope.launch(Dispatchers.IO) {
+                            dataStore.setMaxMotionCacheSizeMb(sizeMb)
+                            StorageUtils.applyMotionCacheLimit(context, sizeMb)
+                            refreshStorageMetrics()
+                        }
+                    },
+                    usedBytes = motionCacheBytes,
+                    maxBytes = motionCacheOptions[currentMotionCacheIndex].first * 1024L * 1024L
+                )
+                SettingsRow(
+                    icon = Icons.Default.DeleteSweep,
+                    title = "Clear Canvas & animated covers",
+                    subtitle = "Spotify Canvas loops and Apple/TIDAL motion covers",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        scope.launch(Dispatchers.IO) {
+                            val freed = StorageUtils.clearMotionCache(context)
+                            val freedStr = StorageUtils.formatBytes(freed)
+                            withContext(Dispatchers.Main) {
+                                refreshStorageMetrics()
+                                Toast.makeText(context, "Motion cache cleared ($freedStr freed)", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        // 5. LYRICS & TEMPORARY CACHE
+        item {
+            SettingsGroup("Lyrics & temporary files") {
+                SettingsRow(
+                    icon = Icons.Default.Lyrics,
+                    title = "Clear online lyrics cache",
+                    subtitle = if (lyricsCacheCount > 0) {
+                        "$lyricsCacheCount cached tracks • Imported lyrics stay safe"
+                    } else {
+                        "No cached online lyrics • Imported lyrics stay safe"
+                    },
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        scope.launch(Dispatchers.IO) {
+                            val cleared = StorageUtils.clearLyricsCache(context)
+                            withContext(Dispatchers.Main) {
+                                refreshStorageMetrics()
+                                Toast.makeText(context, "Cleared $cleared cached lyrics entries", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+                SettingsRow(
+                    icon = Icons.Default.CleaningServices,
+                    title = "Clear temporary files",
+                    subtitle = "${StorageUtils.formatBytes(tempCacheBytes)} • Updates, shared cards & artwork temps",
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        scope.launch(Dispatchers.IO) {
+                            val freed = StorageUtils.clearTempCache(context)
+                            val freedStr = StorageUtils.formatBytes(freed)
+                            withContext(Dispatchers.Main) {
+                                refreshStorageMetrics()
+                                Toast.makeText(context, "Temporary files cleared ($freedStr freed)", Toast.LENGTH_SHORT).show()
                             }
                         }
                     }

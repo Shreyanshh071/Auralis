@@ -331,6 +331,9 @@ interface LyricsDao {
     @Query("DELETE FROM lyrics_cache")
     suspend fun clearAllLyrics()
 
+    @Query("SELECT COUNT(*) FROM lyrics_cache")
+    suspend fun countLyrics(): Int
+
     /**
      * Drops rows produced by a different parser pipeline. Runs once per upgrade
      * instead of clearing the whole table on every launch, so the cache actually
@@ -362,4 +365,7 @@ interface NegativeLyricsDao {
 
     @Query("DELETE FROM negative_lyrics_cache WHERE cachedAt < :expiryTime")
     suspend fun cleanExpired(expiryTime: Long)
+
+    @Query("DELETE FROM negative_lyrics_cache")
+    suspend fun clearAllNegative()
 }

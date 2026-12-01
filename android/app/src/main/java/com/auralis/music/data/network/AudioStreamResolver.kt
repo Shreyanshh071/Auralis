@@ -101,6 +101,7 @@ object AudioStreamResolver {
             }
             // After the recording matches: its remembered swaps go on top of them.
             AudioVersionPreference.init(context)
+            losslessCachePreferences = context.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE)
             com.auralis.music.data.datastore.LosslessSourcesManager.init(
                 com.auralis.music.util.SharedPreferencesKeyValueStore(
                     context.getSharedPreferences("auralis_lossless_sources", android.content.Context.MODE_PRIVATE)
@@ -138,6 +139,10 @@ object AudioStreamResolver {
     fun clearCache() {
         streamCache.clear()
         // Download retries and cache cleanup expire URLs, not recording matches.
+    }
+
+    fun clearLosslessCache(context: android.content.Context?) {
+        losslessPrefs(context)?.edit()?.clear()?.apply()
     }
 
     fun invalidateStream(videoId: String) {
@@ -189,6 +194,7 @@ object AudioStreamResolver {
     private val matchedVideoIdCache get() = RecordingMatches.matchedVideoIds
     private val matchedDurationCache get() = RecordingMatches.matchedDurations
     private var matchPreferences: android.content.SharedPreferences? = null
+    private var losslessCachePreferences: android.content.SharedPreferences? = null
 
     fun getMatchedVideoId(id: String): String? = RecordingMatches.getMatchedVideoId(id)
 
@@ -285,8 +291,19 @@ object AudioStreamResolver {
         if (canUseLossless) {
             val cachedLossless = getCachedStream(losslessCacheKey)
             if (!cachedLossless.isNullOrBlank()) {
+                readPersistedLossless(context, effectiveTargetId, videoId)?.let {
+                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
+                }
                 diagLog("[Diag-Resolver] Lossless Memory Cache HIT for $effectiveTargetId ('$title') - 0ms")
                 return@withContext cachedLossless
+            }
+            val diskCachedLossless = findCompleteDiskCachedLossless(context, videoId, effectiveTargetId, matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId])
+            if (diskCachedLossless != null) {
+                NetworkClientProvider.registerStreamHeaders(diskCachedLossless.url, diskCachedLossless.headers)
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, diskCachedLossless)
+                cacheStream(losslessCacheKey, diskCachedLossless.url)
+                diagLog("[Diag-Resolver] Lossless Disk SongCache HIT for $effectiveTargetId ('$title') - 0ms, 0 credits")
+                return@withContext diskCachedLossless.url
             }
         }
 
@@ -337,6 +354,7 @@ object AudioStreamResolver {
                 if (resolvedLossless != null) {
                     NetworkClientProvider.registerStreamHeaders(resolvedLossless.url, resolvedLossless.headers)
                     com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, resolvedLossless)
+                    persistLosslessStream(context, resolvedLossless, videoId, effectiveTargetId, actualTargetId)
                     cacheStream(losslessCacheKey, resolvedLossless.url)
                     diagLog("[Diag-Resolver] WINNER: Lossless (${resolvedLossless.sourceName}) for '$title' in ${System.currentTimeMillis() - t0Resolve}ms")
                     return@withContext resolvedLossless.url
@@ -609,4 +627,82 @@ object AudioStreamResolver {
     /** NewPipe's averageBitrate is kbps; fall back to the DASH bitrate (bps) when it's unknown. */
     private fun streamKbps(stream: org.schabi.newpipe.extractor.stream.AudioStream): Int =
         stream.averageBitrate.takeIf { it > 0 } ?: (stream.bitrate / 1000)
+
+    private fun losslessPrefs(context: android.content.Context?): android.content.SharedPreferences? {
+        losslessCachePreferences?.let { return it }
+        val app = context?.applicationContext ?: return null
+        return app.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE).also {
+            losslessCachePreferences = it
+        }
+    }
+
+    private fun persistLosslessStream(
+        context: android.content.Context?,
+        stream: com.auralis.music.domain.model.ResolvedLosslessStream,
+        vararg ids: String?
+    ) {
+        val prefs = losslessPrefs(context) ?: return
+        val encoded = runCatching {
+            org.json.JSONObject().apply {
+                put("url", stream.url)
+                put("sourceId", stream.sourceId)
+                put("sourceName", stream.sourceName)
+                put("format", stream.format)
+                stream.bitDepth?.let { put("bitDepth", it) }
+                stream.sampleRate?.let { put("sampleRate", it) }
+                stream.bitrateKbps?.let { put("bitrateKbps", it) }
+                stream.durationSec?.let { put("durationSec", it) }
+            }.toString()
+        }.getOrNull() ?: return
+        val editor = prefs.edit()
+        ids.filterNotNull().filter { it.isNotBlank() }.distinct().forEach { id ->
+            editor.putString(id, encoded)
+        }
+        editor.apply()
+    }
+
+    private fun readPersistedLossless(
+        context: android.content.Context?,
+        vararg ids: String?
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        val prefs = losslessPrefs(context) ?: return null
+        for (id in ids) {
+            if (id.isNullOrBlank()) continue
+            val raw = prefs.getString(id, null) ?: continue
+            val decoded = runCatching {
+                val obj = org.json.JSONObject(raw)
+                val url = obj.optString("url").trim()
+                if (url.isBlank()) return@runCatching null
+                com.auralis.music.domain.model.ResolvedLosslessStream(
+                    url = url,
+                    sourceId = obj.optString("sourceId"),
+                    sourceName = obj.optString("sourceName"),
+                    format = obj.optString("format", "FLAC").ifBlank { "FLAC" },
+                    bitDepth = if (obj.has("bitDepth")) obj.optInt("bitDepth").takeIf { it > 0 } else null,
+                    sampleRate = if (obj.has("sampleRate")) obj.optInt("sampleRate").takeIf { it > 0 } else null,
+                    bitrateKbps = if (obj.has("bitrateKbps")) obj.optInt("bitrateKbps").takeIf { it > 0 } else null,
+                    durationSec = if (obj.has("durationSec")) obj.optLong("durationSec").takeIf { it > 0L } else null
+                )
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        return null
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun findCompleteDiskCachedLossless(
+        context: android.content.Context?,
+        vararg ids: String?
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        val app = context?.applicationContext ?: return null
+        val saved = readPersistedLossless(app, *ids) ?: return null
+        val candidates = ids.filterNotNull().filter { it.isNotBlank() }.distinct()
+        val cachedOnDisk = candidates.any { id ->
+            com.auralis.music.data.service.SongCache.hasCompleteTrack(
+                app,
+                com.auralis.music.data.service.SongCache.keyFor(id, saved.url)
+            )
+        }
+        return if (cachedOnDisk) saved else null
+    }
 }

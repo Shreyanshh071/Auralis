@@ -76,41 +76,49 @@ class AuralisApplication : Application(), ImageLoaderFactory {
         }
     }
 
-    override fun newImageLoader(): ImageLoader {
-        return ImageLoader.Builder(this)
-            .okHttpClient {
-                okhttp3.OkHttpClient.Builder()
-                    // Wikimedia answers 403 to the default client name, which left artist photos blank.
-                    .addInterceptor { chain ->
-                        val request = chain.request()
-                        chain.proceed(
-                            if (request.url.host.endsWith("wikimedia.org")) {
-                                request.newBuilder().header("User-Agent", "AuralisMusicApp/1.0 (contact@auralis.app)").build()
-                            } else request
-                        )
-                    }
-                    .build()
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    // 25% (was 30%): leaves more room for the player and lyrics; the 300 MB disk cache
-                    // refills anything evicted without a network fetch.
-                    .maxSizePercent(0.25)
-                    .strongReferencesEnabled(true)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_image_cache"))
-                    .maxSizeBytes(300L * 1024 * 1024)
-                    .build()
-            }
-            .respectCacheHeaders(false)
-            .allowHardware(true)
-            .networkCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .crossfade(false)
-            .build()
+    override fun newImageLoader(): ImageLoader = buildImageLoader(this)
+
+    companion object {
+        fun buildImageLoader(
+            context: android.content.Context,
+            maxImageMb: Int = com.auralis.music.data.datastore.StorageDataStore.cachedImageCacheMb(context)
+        ): ImageLoader {
+            val app = context.applicationContext
+            com.auralis.music.ui.player.SpotifyCanvasClient.maxCanvasBytes =
+                com.auralis.music.data.datastore.StorageDataStore.cachedMotionCacheMb(app) * 512L * 1024L
+            return ImageLoader.Builder(app)
+                .okHttpClient {
+                    okhttp3.OkHttpClient.Builder()
+                        // Wikimedia answers 403 to the default client name, which left artist photos blank.
+                        .addInterceptor { chain ->
+                            val request = chain.request()
+                            chain.proceed(
+                                if (request.url.host.endsWith("wikimedia.org")) {
+                                    request.newBuilder().header("User-Agent", "AuralisMusicApp/1.0 (contact@auralis.app)").build()
+                                } else request
+                            )
+                        }
+                        .build()
+                }
+                .memoryCache {
+                    MemoryCache.Builder(app)
+                        .maxSizePercent(0.25)
+                        .strongReferencesEnabled(true)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(app.cacheDir.resolve("coil_image_cache"))
+                        .maxSizeBytes(maxImageMb.toLong().coerceAtLeast(64L) * 1024L * 1024L)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .allowHardware(true)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        }
     }
 }
