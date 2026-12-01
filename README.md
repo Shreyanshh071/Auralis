@@ -64,7 +64,7 @@ Auralis brings syllable-synced lyrics from 14 sources to Android, Windows and ma
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **Android** | [Auralis-v1.1.4.1-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/latest) | Android 7.0+ · [Release notes](docs/release-notes-v1.1.4.md) |
+| **Android** | [Auralis-v1.1.4.3-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/latest) | Android 7.0+ · [Release notes](docs/release-notes-v1.1.4.3.md) |
 | **Windows** | [Auralis-1.0.1.msi](https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.1) | Installer · updates itself from Settings → Updates |
 | **macOS** | [Auralis-1.0.1.dmg](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos) | Beta |
 
@@ -218,7 +218,7 @@ The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 - **Gapless playback**, **Spatial Audio** and **AutoMix** transitions.
 - **Persistent queue** — your queue is still there when you reopen the app.
 - **Endless listening** — more songs load automatically when your queue is about to finish.
-- **Audio quality options** — choose Auto, High, Standard or Data Saver.
+- **Audio quality options** — choose Auto, High, Standard or Data Saver, or connect a custom lossless (FLAC) source.
 - **Sleep timer** to stop playback when you're done.
 - **Background playback** with lock-screen and notification controls.
 
@@ -351,7 +351,7 @@ The app itself — native **Jetpack Compose** and **AndroidX Media3**, shrunk wi
 <summary><b>Which APK should I download? Do I need to know my phone's CPU architecture?</b></summary>
 <br>
 
-Download `Auralis-v1.1.4.1-universal.apk` from the [latest release](https://github.com/Shreyanshh071/Auralis/releases/latest). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
+Download `Auralis-v1.1.4.3-universal.apk` from the [latest release](https://github.com/Shreyanshh071/Auralis/releases/latest). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
 </details>
 
 <details>
@@ -386,6 +386,7 @@ Auralis is built on the work of many people. Thank you to all of them.
 - **[Media3 / ExoPlayer](https://github.com/androidx/media)** — audio and animated cover playback.
 - **Apple Music**, **Tidal** and **Vivi Music** — animated album canvas sources.
 - **[Vivi Music](https://github.com/vivizzz007/vivi-music)** — the approach behind the JioSaavn 320kbps audio in High Quality (GPL-3.0).
+- **[Muzo](https://data.kouzu.in)** — optional user-configured lossless (FLAC) streaming via the Muzo Data API.
 - **[Kuromoji](https://github.com/atilika/kuromoji)** — offline Japanese tokenisation and kanji readings (Apache-2.0).
 
 **Services**
