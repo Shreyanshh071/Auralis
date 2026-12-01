@@ -784,6 +784,8 @@ fun ClassicTimelineSlider(
     controlsAlpha: Float,
     modifier: Modifier = Modifier
 ) {
+    val tint = LocalPlayerSliderTint.current
+    val blendBackdrop = LocalPlayerSliderBlend.current
     val currentPosMs = positionState.value
     var localDragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -815,11 +817,16 @@ fun ClassicTimelineSlider(
         currentPosMs = displayPosMs,
         totalDurationMs = totalDurationMs,
         sliderStyle = sliderStyle,
-        activeTrackColor = Color.White,
-        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-        thumbColor = Color.White,
-        textColor = Color.White.copy(alpha = 0.70f),
-        modifier = modifier.graphicsLayer { alpha = controlsAlpha }
+        activeTrackColor = tint,
+        inactiveTrackColor = tint.copy(alpha = if (blendBackdrop) 0.60f else 0.40f),
+        thumbColor = tint,
+        textColor = tint.copy(alpha = 0.85f),
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = controlsAlpha
+            }
+            .sliderBackdropBlend(blendBackdrop)
     )
 }
 
@@ -884,8 +891,15 @@ private fun PlayerVolumeControls(
     controlsAlpha: Float,
     modifier: Modifier = Modifier
 ) {
+    val tint = LocalPlayerSliderTint.current
+    val blendBackdrop = LocalPlayerSliderBlend.current
     Row(
-        modifier = modifier.graphicsLayer { alpha = controlsAlpha },
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = controlsAlpha
+            }
+            .sliderBackdropBlend(blendBackdrop),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Speaker Low / Mute icon
@@ -898,7 +912,7 @@ private fun PlayerVolumeControls(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.VolumeMute,
                 contentDescription = str(R.string.mute),
-                tint = Color.White.copy(alpha = 0.80f),
+                tint = tint.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -922,14 +936,14 @@ private fun PlayerVolumeControls(
                     val activeW = w * fraction
                     // Inactive track
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = tint.copy(alpha = if (blendBackdrop) 0.60f else 0.32f),
                         size = Size(w, h),
                         cornerRadius = CornerRadius(h / 2, h / 2)
                     )
                     // Active track
                     if (activeW > 0f) {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = tint,
                             size = Size(activeW, h),
                             cornerRadius = CornerRadius(h / 2, h / 2)
                         )
@@ -953,7 +967,7 @@ private fun PlayerVolumeControls(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                 contentDescription = str(R.string.max_volume),
-                tint = Color.White.copy(alpha = 0.80f),
+                tint = tint.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
             )
         }

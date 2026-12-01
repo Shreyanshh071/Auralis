@@ -224,6 +224,7 @@ private val COMPACT_ART_CORNER = 12.dp
 @Composable
 fun ImmersivePlayerContainer(
     track: Track,
+    canvasBackdropEnabled: Boolean = false,
     /** The name under the finger. Read only by the title, so a swipe never rebuilds the rest of the player. */
     titleTrack: () -> Track = { track },
     onHeroSwipeStart: () -> Unit = {},
@@ -276,6 +277,7 @@ fun ImmersivePlayerContainer(
     // hero curve while the incoming body fades and glides up and the outgoing one fades out.
     val motion = rememberClassicPlayerMotion(currentTab, LocalReducedMotion.current)
     val sheetProgress = LocalPlayerSheetProgress.current
+    val canvasUrl = rememberCanvasBackdrop(track.takeIf { canvasBackdropEnabled }, uiState.lyrics?.spotifyTrackId)
     val heroProgress = motion.compactHeaderProgress
     val lyricsBlurSuspended = remember(heroProgress) {
         derivedStateOf {
@@ -491,6 +493,16 @@ fun ImmersivePlayerContainer(
         )
         }
 
+        if (canvasUrl != null) {
+            CanvasBackdropVideo(
+                trackId = track.id,
+                url = canvasUrl,
+                isPlaying = uiState.isPlaying && currentTab == NowPlayingTab.PLAYER,
+                blurred = currentTab != NowPlayingTab.PLAYER,
+                modifier = Modifier.graphicsLayer { alpha = sheetBackdropAlpha(sheetProgress()) }
+            )
+        }
+
         // ── FULL-BLEED SLEEVE AT REST (runs up behind the status bar, swipes between songs) ──
         if (heroAtRest && !hidePlayerThumbnail) {
             val coverMoves by remember(sheetProgress) {
@@ -527,6 +539,7 @@ fun ImmersivePlayerContainer(
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .hiddenWhileCanvasBackdrop(pageTrack.id) { 1f - sheetProgress() }
                         .graphicsLayer {
                             val pageOffset = kotlin.math.abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                                 .coerceIn(0f, 1f)
@@ -826,7 +839,10 @@ fun ImmersivePlayerContainer(
                             // Keep the last measured height, so nothing above resizes as they hide.
                             .onSizeChanged { if (it.height > 0) controlsHeightPx = it.height }
                             .padding(horizontal = SIDE_GUTTER)
-                            .graphicsLayer { alpha = controlsAlpha }
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                alpha = controlsAlpha
+                            }
                             // Any touch on the controls restarts the idle timer, without taking the touch.
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
@@ -1636,6 +1652,7 @@ private fun ImmersiveScrubber(
     modifier: Modifier = Modifier
 ) {
     val posMs = positionState.value
+    val tint = SliderBackdropInk
     // Where the finger last was. The position state only reports the scrub point while
     // scrubbing is on, so it can't be read back after scrubbing has been switched off.
     var targetMs by remember { mutableStateOf<Long?>(null) }
@@ -1656,12 +1673,11 @@ private fun ImmersiveScrubber(
         currentPosMs = posMs,
         totalDurationMs = durationMs,
         sliderStyle = sliderStyle,
-        // The played part stays white; the rest of the bar and the times take the cover's colour.
-        activeTrackColor = Color.White,
-        inactiveTrackColor = VibrantInk.copy(alpha = 0.4f),
-        thumbColor = Color.White,
-        textColor = VibrantInk,
-        modifier = modifier.fillMaxWidth().vibrantChrome()
+        activeTrackColor = tint,
+        inactiveTrackColor = tint.copy(alpha = 0.60f),
+        thumbColor = tint,
+        textColor = tint.copy(alpha = 0.85f),
+        modifier = modifier.fillMaxWidth().sliderBackdropBlend(enabled = true)
     )
 }
 
@@ -1787,15 +1803,15 @@ private fun ImmersiveVolumeRow() {
 
 @Composable
 private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Unit, onFinish: () -> Unit) {
-    // The speakers and the bar take the cover's colour from the backdrop.
+    val tint = SliderBackdropInk
     Row(
-        modifier = Modifier.fillMaxWidth().vibrantChrome(),
+        modifier = Modifier.fillMaxWidth().sliderBackdropBlend(enabled = true),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             Icons.AutoMirrored.Rounded.VolumeDown,
             contentDescription = null,
-            tint = VibrantInk,
+            tint = tint.copy(alpha = 0.85f),
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(10.dp))
@@ -1806,16 +1822,16 @@ private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Un
             activeHeight = 10.dp,
             onChange = onChange,
             onFinish = onFinish,
-            trackColor = VibrantInk.copy(alpha = 0.32f),
-            fillColor = VibrantInk,
-            activeFillColor = Color.White,
+            trackColor = tint.copy(alpha = 0.60f),
+            fillColor = tint.copy(alpha = 0.90f),
+            activeFillColor = tint,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(10.dp))
         Icon(
             Icons.AutoMirrored.Rounded.VolumeUp,
             contentDescription = null,
-            tint = VibrantInk,
+            tint = tint.copy(alpha = 0.85f),
             modifier = Modifier.size(20.dp)
         )
     }

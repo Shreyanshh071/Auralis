@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
  * sets the dodge's gain (about 2.5x here); brighter greys clipped colourful covers to flat neon.
  */
 internal val VibrantInk = Color(0xFF999999).copy(alpha = 0.85f)
+internal val SliderBackdropInk = Color(0xFFB0B0B0)
 
 /**
  * How much of the ink is also simply added on top. Dodge multiplies, and black times anything
@@ -29,10 +30,13 @@ private const val VIBRANT_FLOOR = 0.4f
  * The blend only reaches what is drawn into the same layer, so nothing between this and the
  * backdrop may composite offscreen (they don't at rest; a fading parent briefly does).
  */
-internal fun Modifier.vibrantChrome(): Modifier = drawWithCache {
+internal fun Modifier.sliderBackdropBlend(enabled: Boolean): Modifier =
+    if (enabled) vibrantChrome(floorAlpha = 0.22f) else this
+
+internal fun Modifier.vibrantChrome(floorAlpha: Float = VIBRANT_FLOOR): Modifier = drawWithCache {
     val floor = obtainGraphicsLayer().apply {
         blendMode = BlendMode.Plus
-        alpha = VIBRANT_FLOOR
+        alpha = floorAlpha
     }
     val dodgeSupported = BlendMode.ColorDodge.isSupported()
     val tint = obtainGraphicsLayer().apply {
