@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-03  
 **Status:** Complete & Verified on Physical Device  
-**Target Device:** Motorola Edge 50 Fusion (`cuscoi_g` / `motorola edge 50 fusion`, Android 16, Serial `ZA222LJBW2`)  
+**Target Device:** Motorola Edge 50 Fusion (`cuscoi_g` / `motorola edge 50 fusion`, Android 16)  
 
 ---
 
@@ -70,7 +70,7 @@ Command:
 ### 3.3 On-Device Hardware Testing (Motorola Edge 50 Fusion)
 Installed to hardware via ADB:
 ```powershell
-adb -s ZA222LJBW2 install -r -d android/app/build/outputs/apk/debug/app-debug.apk
+adb -s <device-serial> install -r -d android/app/build/outputs/apk/debug/app-debug.apk
 ```
 Ran connected tests:
 ```powershell
