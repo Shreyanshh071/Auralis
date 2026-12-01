@@ -1205,7 +1205,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         artist = track.artist,
                         quality = currentAudioQuality,
                         context = appContext,
-                        duration = track.duration
+                        duration = track.duration,
+                        allowLossless = false
                     )
 
                 }
