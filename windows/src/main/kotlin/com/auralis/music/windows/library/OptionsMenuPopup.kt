@@ -1,12 +1,29 @@
 package com.auralis.music.windows.library
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.*
@@ -15,6 +32,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import java.awt.KeyboardFocusManager
 import java.awt.MouseInfo
+import java.awt.event.MouseWheelEvent
 
 /**
  * A song's, album's or playlist's options (the phone's sheet: same layout and options) as a menu
@@ -23,10 +41,21 @@ import java.awt.MouseInfo
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun OptionsMenuPopup(onDismiss: () -> Unit, anchorPosition: IntOffset? = null, content: @Composable () -> Unit) {
+internal fun OptionsMenuPopup(
+    onDismiss: () -> Unit,
+    anchorPosition: IntOffset? = null,
+    scrollBehind: LazyListState? = null,
+    content: @Composable () -> Unit
+) {
     com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
     val invocation = LocalMenuInvocationAnchor.current
     val point = remember(anchorPosition) { anchorPosition ?: invocation?.point ?: pointerInWindow() }
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val maxHeight = (windowHeight - 24.dp).coerceAtLeast(240.dp)
+    if (scrollBehind != null) {
+        ScrollDismissOptionsPopup(point, maxHeight, scrollBehind, onDismiss, content)
+        return
+    }
     val provider = remember(point) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
@@ -34,9 +63,66 @@ internal fun OptionsMenuPopup(onDismiss: () -> Unit, anchorPosition: IntOffset? 
                 songMenuPosition(point, windowSize, popupContentSize)
         }
     }
-    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        OptionsMenuSurface((windowHeight - 24.dp).coerceAtLeast(240.dp), content)
+        OptionsMenuSurface(maxHeight, content)
+    }
+}
+
+/** The popup receives wheel input while it owns focus. Forward queue scrolling during the fade. */
+@Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun ScrollDismissOptionsPopup(
+    point: IntOffset,
+    maxHeight: Dp,
+    scrollBehind: LazyListState,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    var dismissing by remember { mutableStateOf(false) }
+    val opacity = remember { Animatable(1f) }
+    val wheelStep = with(LocalDensity.current) { 48.dp.toPx() }
+    fun forwardScroll(delta: Float): Float {
+        dismissing = true
+        return scrollBehind.dispatchRawDelta(delta)
+    }
+    val scroll = rememberScrollableState(::forwardScroll)
+    LaunchedEffect(dismissing) {
+        if (dismissing) {
+            opacity.animateTo(0f, tween(120))
+            onDismiss()
+        }
+    }
+    Popup(alignment = Alignment.TopStart, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        Box(Modifier.fillMaxSize().scrollable(scroll, Orientation.Vertical, reverseDirection = true)
+            .onPointerEvent(PointerEventType.Scroll) { event ->
+                val delta = event.changes.filterNot { it.isConsumed }.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
+                if (delta.isFinite() && delta != 0f) {
+                    val wheel = event.nativeEvent as? MouseWheelEvent
+                    val step = if (wheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL) {
+                        scrollBehind.layoutInfo.viewportSize.height.toFloat()
+                    } else {
+                        wheelStep * ((wheel?.scrollAmount ?: 3) / 3f)
+                    }
+                    forwardScroll(delta * step)
+                    event.changes.forEach { it.consume() }
+                }
+            }) {
+            Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            Layout(
+                content = {
+                    Box(Modifier.graphicsLayer { alpha = opacity.value }.pointerInput(Unit) { detectTapGestures {} }) {
+                        OptionsMenuSurface(maxHeight, content)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            ) { measurables, constraints ->
+                val menu = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val position = songMenuPosition(point, IntSize(width, height), IntSize(menu.width, menu.height))
+                layout(width, height) { menu.place(position.x, position.y) }
+            }
+        }
     }
 }
 

@@ -1225,6 +1225,20 @@ fun AuralisDesktopApp(
                         stageChoice = stageChoice,
                         playerVisible = playerCoversHome,
                         drawControls = drawPlayer,
+                        queueSongMenu = { track, remove, dismiss ->
+                            com.auralis.music.windows.library.DesktopTrackMenu(
+                                track = track,
+                                library = musicLibrary,
+                                playback = playback,
+                                browse = browse,
+                                homeViewModel = homeViewModel,
+                                showMessage = showUnavailable,
+                                onDismiss = dismiss,
+                                onRemoveFromQueue = remove,
+                                onBrowse = { showPlayer = false },
+                                actionScope = scope
+                            )
+                        },
                         onOpenArtist = { showPlayer = false; browse.openArtist(it) },
                         onOpenAlbum = { showPlayer = false; browse.openAlbum(it) }
                     )

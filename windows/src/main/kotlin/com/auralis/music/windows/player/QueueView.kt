@@ -33,9 +33,11 @@ import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,19 +52,27 @@ import androidx.compose.ui.unit.dp
 import com.auralis.music.desktop.playback.DesktopPlaybackController
 import com.auralis.music.desktop.playback.VlcAudioPlayer
 import com.auralis.music.domain.model.Track
+import com.auralis.music.ui.components.LocalOptionsSheetHost
+import com.auralis.music.windows.library.OptionsMenuPopup
 import com.auralis.music.windows.search.DesktopArtwork
 
 /**
  * The queue, drawn like the phone's player queue: a History section (with Clear) above
  * "Continue Playing", 44dp artwork with a play/pause overlay on the current song, white title
- * (bold when playing) and "artist · length". Click a song to play it; its menu removes it.
+ * (bold when playing) and "artist · length".
  */
 @Composable
-fun QueueView(playback: DesktopPlaybackController, modifier: Modifier = Modifier, animateEntrance: Boolean = false) {
+fun QueueView(
+    playback: DesktopPlaybackController,
+    modifier: Modifier = Modifier,
+    animateEntrance: Boolean = false,
+    songMenu: (@Composable (Track, (() -> Unit)?, () -> Unit) -> Unit)? = null
+) {
     val queue by playback.queue.collectAsState()
     val state by playback.state.collectAsState()
     QueueList(queue, state == VlcAudioPlayer.State.PLAYING, playback::playAt, playback::removeAt,
-        playback::clearHistory, playback::togglePlayPause, modifier, animateEntrance = animateEntrance)
+        playback::clearHistory, playback::togglePlayPause, modifier, animateEntrance = animateEntrance,
+        songMenu = songMenu)
 }
 
 @Composable
@@ -70,11 +80,13 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
     onPlayAt: (Int) -> Unit, onRemoveAt: (Int) -> Unit, onClearHistory: () -> Unit, onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
-    animateEntrance: Boolean = false
+    animateEntrance: Boolean = false,
+    songMenu: (@Composable (Track, (() -> Unit)?, () -> Unit) -> Unit)? = null
 ) {
     val upcomingStart = queue.index.coerceAtLeast(0)
     val history = queue.history
     val historyCount = history.size
+    var menuTarget by remember { mutableStateOf<IndexedValue<Track>?>(null) }
     var initiallyPositioned by remember { mutableStateOf(false) }
     val entrance = remember(animateEntrance) { Animatable(if (animateEntrance) 0f else 1f) }
 
@@ -124,7 +136,8 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
             items(historyCount, key = { "h${history[it].index}:${history[it].value.id}" }) { offset ->
                 val (i, track) = history[offset]
                 QueueRow(track, isCurrent = false, isPlaying = false, onClick = { onPlayAt(i) },
-                    onRemove = { onRemoveAt(i) }, modifier = reveal(offset + 1))
+                    onRemove = { onRemoveAt(i) }, modifier = reveal(offset + 1),
+                    onOpenSongMenu = songMenu?.let { { menuTarget = IndexedValue(i, track) } })
             }
         }
         val upcomingHeaderIndex = if (historyCount > 0) historyCount + 1 else 0
@@ -140,8 +153,27 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
                 isPlaying = isPlaying,
                 onClick = { if (i == queue.index) onToggle() else onPlayAt(i) },
                 onRemove = if (i == queue.index) null else ({ onRemoveAt(i) }),
-                modifier = reveal(upcomingHeaderIndex + offset + 1)
+                modifier = reveal(upcomingHeaderIndex + offset + 1),
+                onOpenSongMenu = songMenu?.let { { menuTarget = IndexedValue(i, queue.tracks[i]) } }
             )
+        }
+    }
+    if (songMenu != null) {
+        val target = menuTarget
+        if (target != null) {
+            val track = queue.tracks.getOrNull(target.index)
+            if (track?.id == target.value.id) {
+                key(target.index, track.id) {
+                    val remove = if (target.index != queue.index) ({ onRemoveAt(target.index) }) else null
+                    CompositionLocalProvider(LocalOptionsSheetHost provides { dismiss, content ->
+                        OptionsMenuPopup(dismiss, scrollBehind = listState, content = content)
+                    }) {
+                        songMenu(track, remove) { menuTarget = null }
+                    }
+                }
+            } else {
+                LaunchedEffect(target) { menuTarget = null }
+            }
         }
     }
 }
@@ -166,8 +198,11 @@ private fun QueueSectionHeader(title: String, modifier: Modifier = Modifier, act
 }
 
 @Composable
-private fun QueueRow(track: Track, isCurrent: Boolean, isPlaying: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)?,
-    modifier: Modifier = Modifier) {
+private fun QueueRow(
+    track: Track, isCurrent: Boolean, isPlaying: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onOpenSongMenu: (() -> Unit)?
+) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -211,13 +246,15 @@ private fun QueueRow(track: Track, isCurrent: Boolean, isPlaying: Boolean, onCli
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (onRemove != null) {
+        if (onOpenSongMenu != null || onRemove != null) {
             Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenSongMenu ?: { menuOpen = true }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.MoreVert, contentDescription = desktopText("Options"), tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text(desktopText("Remove from queue")) }, onClick = { menuOpen = false; onRemove() })
+                if (onOpenSongMenu == null && onRemove != null) {
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text(desktopText("Remove from queue")) }, onClick = { menuOpen = false; onRemove() })
+                    }
                 }
             }
         } else {

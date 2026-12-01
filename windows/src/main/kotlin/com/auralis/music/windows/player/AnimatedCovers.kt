@@ -303,6 +303,7 @@ internal object CanvasLookup {
         val search = get("https://amp-api.music.apple.com/v1/catalog/us/search?term=${enc("${primaryArtist(track)} ${track.title}")}" +
             "&types=songs&limit=10&include=albums", auth) ?: return null
         val songs = JSONObject(search).optJSONObject("results")?.optJSONObject("songs")?.optJSONArray("data") ?: return null
+        val checkedAlbums = mutableSetOf<String>()
         for (i in 0 until songs.length()) {
             val song = songs.optJSONObject(i) ?: continue
             val attrs = song.optJSONObject("attributes") ?: continue
@@ -313,6 +314,7 @@ internal object CanvasLookup {
                 ?.takeIf { it.isNotBlank() }
                 ?: attrs.optString("url").substringAfter("/album/", "").substringBefore("?").substringAfterLast("/").takeIf { it.all(Char::isDigit) && it.isNotBlank() }
                 ?: continue
+            if (!checkedAlbums.add(albumId)) continue
             val album = get("https://amp-api.music.apple.com/v1/catalog/us/albums/$albumId?extend=editorialVideo", auth) ?: continue
             val albumAttrs = JSONObject(album).optJSONArray("data")?.optJSONObject(0)?.optJSONObject("attributes") ?: continue
             // A DJ mix or various-artists compilation's video is that compilation's, not this song's.
@@ -409,20 +411,18 @@ internal data class StageVideo(val path: String, val spotifyId: String? = null)
 
 /** Survives closing the player. The owner creates a new choice for each playback session. */
 internal class StagePlaybackChoice {
-    private var settings: Pair<CanvasPrefs, StageVisual?>? = null
-    private var video: StageVideo? = null
+    private var committed by mutableStateOf<Pair<Pair<CanvasPrefs, StageVisual?>, StageVideo>?>(null)
 
     fun current(prefs: CanvasPrefs, songVisual: StageVisual?): StageVideo? =
-        video.takeIf { settings == (prefs to songVisual) }
+        committed?.takeIf { it.first == (prefs to songVisual) }?.second
 
     fun commit(prefs: CanvasPrefs, songVisual: StageVisual?, video: StageVideo) {
         if (current(prefs, songVisual) != null) return
-        settings = prefs to songVisual
-        this.video = video
+        committed = (prefs to songVisual) to video
     }
 
     fun forgetFailed(prefs: CanvasPrefs, songVisual: StageVisual?, path: String) {
-        if (current(prefs, songVisual)?.path == path) video = null
+        if (current(prefs, songVisual)?.path == path) committed = null
     }
 }
 
