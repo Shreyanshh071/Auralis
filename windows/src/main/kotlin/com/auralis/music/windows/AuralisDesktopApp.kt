@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +48,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import com.auralis.music.ui.components.handCursorRoot
 import androidx.compose.foundation.layout.offset
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,15 +138,6 @@ fun AuralisDesktopApp(
     androidx.compose.runtime.LaunchedEffect(playerRequests) {
         if (playerRequests > 0 && playback?.queue?.value?.current != null) showPlayer = true
     }
-    var playerCoversHome by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(showPlayer) {
-        playerCoversHome = false
-        if (showPlayer) {
-            kotlinx.coroutines.delay(180L)
-            playerCoversHome = true
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(showPlayer) { onPlayerFullscreen(showPlayer) }
     androidx.compose.runtime.LaunchedEffect(playback) {
         val pb = playback ?: return@LaunchedEffect
         var last = pb.session.value
@@ -186,7 +174,6 @@ fun AuralisDesktopApp(
         }
     }
     val navigation = remember { DesktopNavigation() }
-    val pageShiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.roundToPx() }
     val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val browsePages = browse.stack.toList()
     androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery) {
@@ -514,6 +501,25 @@ fun AuralisDesktopApp(
         com.auralis.music.windows.player.StagePlaybackChoice()
     }
     val fullPlayerVisible = showPlayer && destination != DesktopDestination.WRAPPED && playback != null && lyrics != null
+    val playerProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    var playerAtRest by remember { mutableStateOf(false) }
+    val movingPlayer = fullPlayerVisible != playerAtRest || playerProgress.isRunning
+    val playerOnscreen by remember { androidx.compose.runtime.derivedStateOf { playerProgress.value > 0f } }
+    val drawPlayer = fullPlayerVisible || movingPlayer || playerOnscreen
+    val playerCoversHome = playerAtRest && fullPlayerVisible && !movingPlayer
+    androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, reducedMotion) {
+        val end = if (fullPlayerVisible) 1f else 0f
+        if (!fullPlayerVisible) onPlayerFullscreen(false)
+        if (reducedMotion || playerProgress.value == end) {
+            playerProgress.snapTo(end)
+        } else {
+            // Let the destination finish its first layout before starting the animation clock.
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            playerProgress.animateTo(end, tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        }
+        if (fullPlayerVisible) onPlayerFullscreen(true)
+        playerAtRest = fullPlayerVisible
+    }
     var retainedStageChoice by remember { mutableStateOf<com.auralis.music.windows.player.StagePlaybackChoice?>(null) }
     androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, stageChoice) {
         if (fullPlayerVisible) retainedStageChoice = stageChoice
@@ -786,7 +792,7 @@ fun AuralisDesktopApp(
         ), color = MaterialTheme.colorScheme.background) {
             CompositionLocalProvider(
                 com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                    (com.auralis.music.ui.player.LocalPlaybackVisualsActive.current && !playerCoversHome)
+                    (com.auralis.music.ui.player.LocalPlaybackVisualsActive.current && !drawPlayer)
             ) {
             Column(Modifier.fillMaxSize().drawWithContent {
                 // Preserve Home's state/scroll position, but don't redraw its
@@ -967,9 +973,6 @@ fun AuralisDesktopApp(
                     Box(Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(MaterialTheme.colorScheme.surface).then(com.auralis.music.windows.dev.timedLayout("page")).then(com.auralis.music.windows.dev.perfSkip("page"))) {
                         DesktopPageSurface(Modifier.fillMaxSize()) {
                         androidx.compose.runtime.key(remountTick) {
-                        // Pages fade up into place (and the old one fades out) instead of swapping on one frame.
-                        // Each page reads the page it animates to, never the live destination, so a page
-                        // leaving never redraws as the one arriving.
                         PageHost(
                             target = if (browse.top != null) BrowseRoute else destination,
                             motion = { _, to -> when {
@@ -977,7 +980,6 @@ fun AuralisDesktopApp(
                                 to == BrowseRoute -> PageMotion.Forward
                                 else -> PageMotion.Switch
                             } },
-                            shiftPx = pageShiftPx,
                             reduced = reducedMotion,
                             modifier = Modifier.fillMaxSize(),
                             // Home stays composed while another page shows: Back to it is instant.
@@ -1140,10 +1142,11 @@ fun AuralisDesktopApp(
                         else {
                         val panelModifier = Modifier.width(sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp).fillMaxHeight()
                         val closePanel = { sidePanel = com.auralis.music.windows.player.SidePanel.NOW_PLAYING }
-                        androidx.compose.animation.AnimatedContent(
-                            targetState = sidePanel,
-                            transitionSpec = { pageTransform(PageMotion.Switch, pageShiftPx, reducedMotion) },
-                            label = "sidePanel"
+                        PageHost(
+                            target = sidePanel,
+                            motion = { _, _ -> PageMotion.Switch },
+                            reduced = reducedMotion,
+                            modifier = panelModifier
                         ) { panel ->
                         when (panel) {
                             com.auralis.music.windows.player.SidePanel.LYRICS ->
@@ -1201,19 +1204,16 @@ fun AuralisDesktopApp(
                         onClose = ::previousPage)
                 }
             }
-            val playerTransition = updateTransition(fullPlayerVisible, label = "Full player")
-            val playerAlpha = playerTransition.animateFloat(
-                transitionSpec = { tween(if (targetState) 180 else 160) }, label = "Player opacity"
-            ) { if (it) 1f else 0f }
-            val drawPlayer = playerTransition.currentState || fullPlayerVisible || playerTransition.isRunning
             if (playback != null && lyrics != null && (drawPlayer || retainedStageChoice === stageChoice)) {
                 // An unplaced player cannot receive input or draw, but its stage decoder remains composed.
-                Box(Modifier.padding(top = if (playerFullscreen) 0.dp else TITLE_BAR_HEIGHT)
+                Box(Modifier.padding(top = if (playerFullscreen || movingPlayer) 0.dp else TITLE_BAR_HEIGHT)
                     .layout { measurable, constraints ->
                         val player = measurable.measure(constraints)
                         layout(player.width, player.height) { if (drawPlayer) player.place(0, 0) }
                     }
-                    .graphicsLayer { alpha = playerAlpha.value }) {
+                    .graphicsLayer {
+                        translationY = size.height * (1f - playerProgress.value)
+                    }) {
                     com.auralis.music.windows.player.PlayerScreen(
                         playback,
                         lyrics,
@@ -1223,7 +1223,7 @@ fun AuralisDesktopApp(
                         palette = artworkPalette,
                         onImmersive = onOpenImmersive,
                         stageChoice = stageChoice,
-                        playerVisible = fullPlayerVisible,
+                        playerVisible = playerCoversHome,
                         drawControls = drawPlayer,
                         onOpenArtist = { showPlayer = false; browse.openArtist(it) },
                         onOpenAlbum = { showPlayer = false; browse.openAlbum(it) }
@@ -1256,28 +1256,3 @@ private object BrowseRoute
 
 /** How a page change moves: opening a page, going back, or switching between main pages. */
 internal enum class PageMotion { Forward, Back, Switch }
-
-/**
- * Page-to-page motion (Material's shared axis, fade-through). The old page fades out in the first
- * 90ms while the new one waits, then fades in over 210ms: the two pages are barely ever drawn on top
- * of each other (the old crossfade blended two full pages for 300ms and stuttered on heavy ones), and
- * the new page's slow first frame happens while it is still transparent. Opening slides the new page
- * in from the right by [shiftPx] and Back mirrors it; switching main pages settles from 98% scale.
- */
-internal fun pageTransform(motion: PageMotion, shiftPx: Int, reduced: Boolean = false): androidx.compose.animation.ContentTransform {
-    val outFade = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90,
-        easing = androidx.compose.animation.core.FastOutLinearInEasing))
-    val inFade = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90,
-        easing = androidx.compose.animation.core.LinearOutSlowInEasing))
-    if (reduced) return inFade togetherWith outFade
-    val move = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300,
-        easing = androidx.compose.animation.core.FastOutSlowInEasing)
-    return when (motion) {
-        PageMotion.Forward -> (inFade + androidx.compose.animation.slideInHorizontally(move) { shiftPx }) togetherWith
-            (outFade + androidx.compose.animation.slideOutHorizontally(move) { -shiftPx })
-        PageMotion.Back -> (inFade + androidx.compose.animation.slideInHorizontally(move) { -shiftPx }) togetherWith
-            (outFade + androidx.compose.animation.slideOutHorizontally(move) { shiftPx })
-        PageMotion.Switch -> (inFade + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(300,
-            easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.98f)) togetherWith outFade
-    }
-}

@@ -2,6 +2,8 @@ package com.auralis.music.windows
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -9,14 +11,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -28,25 +31,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 
-/**
- * Shows one page at a time and moves between them like iOS navigation (the user's choice,
- * 2026-11-29): opening a page pushes it in from the right over the old one, which drifts left by a
- * third and dims; Back is the reverse; switching main pages is a quick crossfade.
- *
- * - The panel behind the pages is see-through (the aura shows through it), so the page underneath is
- *   clipped at the moving page's edge: the two pages never show through each other.
- * - A new page is composed and drawn twice, nearly invisible, before anything moves, so its first
- *   slow draw doesn't land in the middle of the motion (Home alone takes hundreds of ms to compose).
- * - Pages for which [keepAlive] is true stay composed after they are left (not measured, placed or
- *   drawn, playback visuals off), so going back to them is instant.
- *
- * The push moves by the panel's width; [shiftPx] is kept for the callers' signature.
- */
+/** Retains page state and draws a clipped push for browse routes or a fade-through for tab changes. */
 @Composable
 internal fun <T : Any> PageHost(
     target: T,
     motion: (from: T, to: T) -> PageMotion,
-    @Suppress("UNUSED_PARAMETER") shiftPx: Int,
     reduced: Boolean,
     modifier: Modifier = Modifier,
     keyOf: (T) -> Any = { it },
@@ -56,71 +45,57 @@ internal fun <T : Any> PageHost(
 ) {
     val slots = remember { LinkedHashMap<Any, PageSlot<T>>() }
     val targetKey = keyOf(target)
-    var leaving by remember { mutableStateOf<Any?>(null) }
-    var previous by remember { mutableStateOf<Any?>(null) }
-    var composed by remember { mutableStateOf(listOf<Any>()) }
-    // The change in progress (null between changes and while the new page warms up), 0..1 through it.
-    var running by remember { mutableStateOf<PageMotion?>(null) }
+    var settled by remember { mutableStateOf(targetKey) }
+    var change by remember { mutableStateOf<PageChange?>(null) }
+    var retained by remember { mutableStateOf(listOf<Any>()) }
     val progress = remember { Animatable(1f) }
-    val incomingAlpha = remember { Animatable(1f) }
+    val showingIncoming by remember { derivedStateOf { progress.value >= FadeHandoff } }
     val slot = slots.getOrPut(targetKey) { PageSlot(target) }
     slot.page = target
-    val currentMotion by rememberUpdatedState(motion)
     val currentKeepAlive by rememberUpdatedState(keepAlive)
     val currentOnChange by rememberUpdatedState(onChange)
+    // Read direction during composition, before navigation records the route and clears Back.
+    val previousTarget = change?.to ?: settled
+    val nextMotion = if (previousTarget == targetKey) PageMotion.Switch
+        else motion(slots.getValue(previousTarget).page, target)
 
-    LaunchedEffect(targetKey) {
-        val from = previous
-        previous = targetKey
-        if (from == null || from == targetKey) {
-            composed = (composed + targetKey).distinct()
-            return@LaunchedEffect
+    LaunchedEffect(targetKey, reduced) {
+        // When navigation interrupts a transition, start from the page that is most visible.
+        val from = change?.let {
+            val handoff = if (it.motion == PageMotion.Switch) FadeHandoff else .5f
+            if (progress.value < handoff) it.from else it.to
+        } ?: settled
+        if (from != targetKey) currentOnChange()
+        if (!reduced && from != targetKey) {
+            progress.snapTo(0f)
+            change = PageChange(from, targetKey, nextMotion)
+            val spec = if (nextMotion == PageMotion.Switch) tween<Float>(200, easing = LinearEasing)
+                else tween(280, easing = PushEasing)
+            progress.animateTo(1f, spec)
         }
-        currentOnChange()
-        val out = slots[from]
-        val m = if (reduced) PageMotion.Switch else out?.let { currentMotion(it.page, target) } ?: PageMotion.Switch
-        leaving = from
-        running = null
-        progress.snapTo(0f)
-        incomingAlpha.snapTo(WARM_ALPHA)
-        withFrameNanos { }
-        withFrameNanos { }
-        running = m
-        if (m == PageMotion.Switch) {
-            incomingAlpha.snapTo(0f)
-            incomingAlpha.animateTo(1f, tween(160, easing = LinearOutSlowInEasing))
-            progress.snapTo(1f)
-        } else {
-            incomingAlpha.snapTo(1f)
-            progress.animateTo(1f, tween(360, easing = PushEasing))
-        }
-        running = null
-        leaving = null
-        val keep = slots.filter { (k, s) -> k == targetKey || currentKeepAlive(s.page) }.keys
-        slots.keys.retainAll(keep)
-        composed = keep.toList()
+        settled = targetKey
+        change = null
+        slots.keys.retainAll(slots.filter { (k, s) -> k == targetKey || currentKeepAlive(s.page) }.keys)
+        retained = slots.keys.toList()
     }
 
     val activeVisuals = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
     val shadowWidth = 28.dp
-    Box(modifier) {
-        // Until the change's effect runs, the page being left is still `previous`: keep showing it.
-        val outgoing = leaving ?: previous?.takeIf { it != targetKey }
-        val motionNow = running
-        // Draw order: on Back the page leaving is on top (it slides off); otherwise the new one is.
-        val back = motionNow == PageMotion.Back
-        val base = composed.filter { it != targetKey && it != outgoing && it in slots }
-        val pair = listOfNotNull(outgoing?.takeIf { it in slots && it != targetKey }, targetKey)
-        val keys = base + if (back) pair.reversed() else pair
+    Box(modifier.clipToBounds()) {
+        val activeChange = change
+        val outgoing = activeChange?.from
+        val incoming = activeChange?.to ?: settled
+        val motionNow = activeChange?.motion
+        val pair = listOfNotNull(outgoing, incoming)
+        val base = (retained + targetKey).filter { it !in pair }.distinct()
+        val keys = base + if (motionNow == PageMotion.Back) pair.reversed() else pair
         for (k in keys) key(k) {
-            // No `return@key` here: a non-local return inside key() compiled to an illegal method.
             val s = slots.getValue(k)
-            val isIncoming = k == targetKey
-            val isOutgoing = !isIncoming && k == outgoing
+            val isIncoming = k == incoming
+            val isOutgoing = k == outgoing
             val shown = isIncoming || isOutgoing
             Box(
                 Modifier.fillMaxSize()
-                    .then(if (shown) Modifier else Modifier.layout { _, _ -> layout(0, 0) {} })
                     .graphicsLayer {
                         val w = size.width
                         val p = progress.value
@@ -129,12 +104,10 @@ internal fun <T : Any> PageHost(
                             PageMotion.Back -> if (isIncoming) -w * PARALLAX * (1 - p) else if (isOutgoing) w * p else 0f
                             else -> 0f
                         }
-                        // Warm-up: the new page is nearly invisible. Crossfade: the old page fades
-                        // out as the new one fades in (it would show through the new page otherwise).
                         alpha = when {
-                            isIncoming -> incomingAlpha.value
-                            isOutgoing && motionNow == PageMotion.Switch -> 1f - incomingAlpha.value
-                            else -> 1f
+                            motionNow != PageMotion.Switch -> 1f
+                            isIncoming -> LinearOutSlowInEasing.transform(((p - FadeHandoff) / (1 - FadeHandoff)).coerceIn(0f, 1f))
+                            else -> 1f - FastOutLinearInEasing.transform((p / FadeHandoff).coerceIn(0f, 1f))
                         }
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
@@ -161,9 +134,23 @@ internal fun <T : Any> PageHost(
                             }
                         }
                     }
+                    .layout { measurable, constraints ->
+                        if (!shown && k != targetKey) {
+                            layout(0, 0) {}
+                        } else {
+                            val page = measurable.measure(constraints)
+                            layout(page.width, page.height) {
+                                // Place only one page during a switch, including for hit testing.
+                                if (shown && (motionNow != PageMotion.Switch ||
+                                        isIncoming == showingIncoming)) {
+                                    page.place(0, 0)
+                                }
+                            }
+                        }
+                    }
             ) {
                 CompositionLocalProvider(
-                    com.auralis.music.ui.player.LocalPlaybackVisualsActive provides (activeVisuals && shown)
+                    com.auralis.music.ui.player.LocalPlaybackVisualsActive provides (activeVisuals && isIncoming)
                 ) { content(s.page) }
             }
         }
@@ -176,8 +163,9 @@ private val PushEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 /** How far the page underneath drifts during a push, as a share of the panel's width. */
 private const val PARALLAX = 0.3f
 
-/** The new page's alpha while it warms up (see PageHost): drawn, but invisible to the eye. */
-private const val WARM_ALPHA = 0.002f
+private const val FadeHandoff = .35f
+
+private data class PageChange(val from: Any, val to: Any, val motion: PageMotion)
 
 /**
  * One page in [PageHost]. The app once crashed on start in this file with ClassFormatError

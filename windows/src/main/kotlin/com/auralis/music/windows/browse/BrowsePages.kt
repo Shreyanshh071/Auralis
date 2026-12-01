@@ -1,10 +1,5 @@
 package com.auralis.music.windows.browse
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,7 +52,6 @@ fun BrowsePages(
     val startRadio: (com.auralis.music.domain.model.Track) -> Unit = { track ->
         playback?.playSingle(track)
     }
-    val shiftPx = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.roundToPx() }
     val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // A page left by Back is gone: opening it again later starts from the top.
@@ -75,7 +69,6 @@ fun BrowsePages(
                 if (to.first >= from.first) com.auralis.music.windows.PageMotion.Forward
                 else com.auralis.music.windows.PageMotion.Back
             },
-            shiftPx = shiftPx,
             reduced = reducedMotion,
             modifier = Modifier.fillMaxSize(),
             keyOf = { it.first },

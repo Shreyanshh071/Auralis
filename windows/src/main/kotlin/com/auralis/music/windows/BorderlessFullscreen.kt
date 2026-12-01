@@ -27,53 +27,38 @@ internal data class WindowGeometry(
     }
 }
 
-/**
- * How to leave borderless fullscreen: the window's exact Win32 placement from before (maximized or not,
- * plus its restore rectangle), or the Compose geometry if the native call failed.
- */
-internal class FullscreenRestore(private val native: WinUser.WINDOWPLACEMENT?, private val geometry: WindowGeometry) {
+// Both rectangles are in physical screen coordinates, including on secondary monitors.
+private fun setFullscreenBounds(hwnd: HWND, rect: WinDef.RECT) {
+    check(User32.INSTANCE.SetWindowPos(hwnd, null, rect.left, rect.top,
+        rect.right - rect.left, rect.bottom - rect.top,
+        WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE))
+}
+
+internal class FullscreenRestore(private val bounds: WinDef.RECT?, private val geometry: WindowGeometry) {
     fun restore(window: java.awt.Window?, state: WindowState) {
-        val handle = (window as? ComposeWindow)?.windowHandle
-        if (native != null && handle != null && runCatching {
-                check(User32.INSTANCE.SetWindowPlacement(HWND(Pointer(handle)), native).booleanValue())
+        val savedBounds = bounds
+        if (savedBounds != null && window is ComposeWindow && runCatching {
+                setFullscreenBounds(HWND(Pointer(window.windowHandle)), savedBounds)
             }.isSuccess) return
         geometry.restore(state)
     }
 }
 
-/**
- * Covers the window's monitor without a frame. On Windows this is one SetWindowPlacement call: done
- * through Compose (placement = Floating, then position and size), a maximized window's un-maximize
- * landed after the new bounds and left it at its small restore rectangle (screen recording 2026-11-29).
- */
+/** Resize the existing HWND without triggering a restore/maximize cycle in the shell. */
 internal fun WindowState.enterBorderlessFullscreen(window: java.awt.Window?, bounds: Rectangle): FullscreenRestore {
     val geometry = WindowGeometry(placement, position, size)
-    val handle = (window as? ComposeWindow)?.windowHandle
+    val handle = if (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) {
+        (window as? ComposeWindow)?.windowHandle
+    } else null
     val native = handle?.let { h ->
         runCatching {
             val user32 = User32.INSTANCE
             val hwnd = HWND(Pointer(h))
-            val saved = WinUser.WINDOWPLACEMENT()
-            check(user32.GetWindowPlacement(hwnd, saved).booleanValue())
+            val saved = WinDef.RECT()
+            check(user32.GetWindowRect(hwnd, saved))
             val monitor = WinUser.MONITORINFO()
             check(user32.GetMonitorInfo(user32.MonitorFromWindow(hwnd, WinUser.MONITOR_DEFAULTTONEAREST), monitor).booleanValue())
-            // rcNormalPosition is in workspace coordinates: relative to the primary monitor's work area.
-            val primary = WinUser.MONITORINFO()
-            check(user32.GetMonitorInfo(user32.MonitorFromPoint(WinDef.POINT.ByValue(0, 0), WinUser.MONITOR_DEFAULTTOPRIMARY), primary).booleanValue())
-            val dx = primary.rcWork.left - primary.rcMonitor.left
-            val dy = primary.rcWork.top - primary.rcMonitor.top
-            val target = WinUser.WINDOWPLACEMENT()
-            target.flags = 0
-            target.showCmd = 4 // SW_SHOWNOACTIVATE: an idle-started immersive never takes focus
-            target.ptMinPosition = saved.ptMinPosition
-            target.ptMaxPosition = saved.ptMaxPosition
-            target.rcNormalPosition = WinDef.RECT().apply {
-                left = monitor.rcMonitor.left - dx
-                top = monitor.rcMonitor.top - dy
-                right = monitor.rcMonitor.right - dx
-                bottom = monitor.rcMonitor.bottom - dy
-            }
-            check(user32.SetWindowPlacement(hwnd, target).booleanValue())
+            setFullscreenBounds(hwnd, monitor.rcMonitor)
             saved
         }.onFailure { com.auralis.music.util.Log.w("AuralisWindow", "Native fullscreen failed: ${it.message}") }.getOrNull()
     }

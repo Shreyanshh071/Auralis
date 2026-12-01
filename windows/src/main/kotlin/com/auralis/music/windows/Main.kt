@@ -527,7 +527,6 @@ fun main(args: Array<String>) {
         }
         fun setPlayerFullscreen(enabled: Boolean) {
             if (playerFullscreen == enabled) return
-            nativeFrame?.fullscreen = enabled
             playerFullscreen = enabled
             if (isMac) {
                 macPreviousPlacement = applyMacPlayerFullscreen(
@@ -538,13 +537,16 @@ fun main(args: Array<String>) {
                 )
                 return
             }
-            if (enabled) {
-                val bounds = composeWindow?.graphicsConfiguration?.bounds
-                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
-                previousGeometry = windowState.enterBorderlessFullscreen(composeWindow, bounds)
-            } else {
-                previousGeometry?.restore(composeWindow, windowState)
-                previousGeometry = null
+            withoutDwmWindowTransition(composeWindow) {
+                nativeFrame?.fullscreen = enabled || embeddedImmersive
+                if (enabled) {
+                    val bounds = composeWindow?.graphicsConfiguration?.bounds
+                        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
+                    previousGeometry = windowState.enterBorderlessFullscreen(composeWindow, bounds)
+                } else {
+                    previousGeometry?.restore(composeWindow, windowState)
+                    previousGeometry = null
+                }
             }
         }
         LaunchedEffect(Unit) { if (launchMinimized) windowState.isMinimized = true }
@@ -864,7 +866,6 @@ fun main(args: Array<String>) {
             }
             LaunchedEffect(embeddedImmersive) {
                 if (embeddedImmersive) {
-                    nativeFrame?.fullscreen = true
                     if (isMac) {
                         macImmersivePreviousPlacement = applyMacPlayerFullscreen(
                             enabled = true,
@@ -873,10 +874,12 @@ fun main(args: Array<String>) {
                             onSetPlacement = { windowState.placement = it }
                         )
                     } else {
-                        immersiveGeometry = windowState.enterBorderlessFullscreen(window, window.graphicsConfiguration.bounds)
+                        withoutDwmWindowTransition(window) {
+                            nativeFrame?.fullscreen = true
+                            immersiveGeometry = windowState.enterBorderlessFullscreen(window, window.graphicsConfiguration.bounds)
+                        }
                     }
                 } else {
-                    nativeFrame?.fullscreen = playerFullscreen
                     if (isMac) {
                         if (!playerFullscreen) {
                             macImmersivePreviousPlacement = applyMacPlayerFullscreen(
@@ -889,7 +892,10 @@ fun main(args: Array<String>) {
                             macImmersivePreviousPlacement = null
                         }
                     } else immersiveGeometry?.let {
-                        it.restore(window, windowState)
+                        withoutDwmWindowTransition(window) {
+                            nativeFrame?.fullscreen = playerFullscreen
+                            it.restore(window, windowState)
+                        }
                         // Keep the screensaver over the resize until the restored viewport is presented.
                         repeat(2) { withFrameNanos { } }
                         immersiveGeometry = null

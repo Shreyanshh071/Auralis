@@ -372,6 +372,38 @@ internal fun setWindowCloaked(handle: Long, cloaked: Boolean) = runCatching {
         .invokeInt(arrayOf(Pointer(handle), 13, value, 4)) == 0
 }.getOrDefault(false)
 
+/** The player supplies its own transition while Win32 changes the frame and window placement. */
+internal fun withoutDwmWindowTransition(window: Window?, changePlacement: () -> Unit) {
+    if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true) ||
+        window !is androidx.compose.ui.awt.ComposeWindow) {
+        changePlacement()
+        return
+    }
+    val hwnd = Pointer(window.windowHandle)
+    val attribute = 3 // DWMWA_TRANSITIONS_FORCEDISABLED
+    val dwm = runCatching { NativeLibrary.getInstance("dwmapi") }.getOrNull()
+    Memory(4).use { value ->
+        val disabled = runCatching {
+            value.setInt(0, 1)
+            dwm?.getFunction("DwmSetWindowAttribute")?.invokeInt(arrayOf(hwnd, attribute, value, 4)) == 0
+        }.getOrDefault(false)
+        try {
+            changePlacement()
+        } finally {
+            if (disabled && dwm != null) {
+                runCatching {
+                    // Let the compositor receive the new bounds before restoring shell animations.
+                    dwm.getFunction("DwmFlush").invokeInt(emptyArray())
+                }
+                value.setInt(0, 0)
+                runCatching {
+                    dwm.getFunction("DwmSetWindowAttribute").invokeInt(arrayOf(hwnd, attribute, value, 4))
+                }
+            }
+        }
+    }
+}
+
 /**
  * Sets where a maximized window goes when restored (Windows), keeping it maximized. The window was
  * created at the work area's full size at ([createdX], [createdY]) (see startMaximizedOn in Main.kt),
