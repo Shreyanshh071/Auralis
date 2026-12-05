@@ -418,10 +418,36 @@ tasks.register<JavaExec>("verifyYouTubeLibrary") {
 }
 
 // Owner-provided desktop OAuth and Firebase configuration, outside version control.
-tasks.named<ProcessResources>("processResources") {
+val desktopResources = tasks.named<ProcessResources>("processResources") {
     from("local-resources")
     from("version.properties") { rename { "windows-version.properties" } }
 }
+
+val verifyDesktopFirebaseConfiguration by tasks.registering {
+    dependsOn(desktopResources)
+    val bundledConfig = desktopResources.map { it.destinationDir.resolve("firebase-desktop.json") }
+    inputs.files(bundledConfig)
+    doLast {
+        val file = bundledConfig.get()
+        check(file.isFile) {
+            "Desktop packaging requires windows/local-resources/firebase-desktop.json from the Auralis Firebase project."
+        }
+        val fields = runCatching { groovy.json.JsonSlurper().parse(file) as? Map<*, *> }.getOrNull()
+        val projectId = fields?.get("projectId") as? String
+        val apiKey = fields?.get("apiKey") as? String
+        check(projectId?.matches(Regex("[a-z][a-z0-9-]+")) == true && apiKey?.matches(Regex("AIza[-_A-Za-z0-9]+")) == true) {
+            "Desktop Firebase configuration is invalid. Use the production desktop client configuration."
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf(
+        "createDistributable", "createReleaseDistributable",
+        "packageMsi", "packageReleaseMsi", "packageExe", "packageReleaseExe",
+        "packageDmg", "packageReleaseDmg", "packagePkg", "packageReleasePkg",
+    )
+}.configureEach { dependsOn(verifyDesktopFirebaseConfiguration) }
 
 tasks.register<JavaExec>("verifyRoomPlayback") {
     classpath = sourceSets["main"].runtimeClasspath
