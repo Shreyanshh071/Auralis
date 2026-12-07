@@ -1,5 +1,9 @@
 package com.auralis.music.ui.history
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
@@ -151,6 +155,7 @@ fun HistorySheet(
         glowWithoutGlass = true
     ) {
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        val headerBlur = rememberScrollHeaderBlur()
         if (history.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(top = HistoryBarHeight)) {
                 if (privacySettings.pauseListenHistory) pausedBanner(Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -196,7 +201,7 @@ fun HistorySheet(
             val days = remember(history) { history.groupBy { startOfDay(it.playedAt) }.toList() }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop),
+                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
                 contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = HistoryBarHeight + 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -257,6 +262,7 @@ fun HistorySheet(
                 }
             }
         }
+        if (history.isNotEmpty()) ScrollHeaderBlur(headerBlur, pageBackground, headerHeight = HistoryBarHeight)
         // Pinned over the list with no bar around them. A heavy frost keeps covers passing behind
         // from flashing through.
         com.auralis.music.ui.glass.FloatingPageButton(

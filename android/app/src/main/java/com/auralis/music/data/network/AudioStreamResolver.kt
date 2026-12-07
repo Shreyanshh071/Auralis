@@ -1,6 +1,7 @@
 package com.auralis.music.data.network
 
 import android.util.Log
+import com.auralis.music.domain.model.AudioQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -234,6 +235,31 @@ object AudioStreamResolver {
                 recording.id
             } finally { isPlaybackResolving = false }
         }
+    }
+
+    const val PREMIUM_LOOKUP_TIMEOUT_MS = 6_000L
+
+    fun prefersPremium(quality: AudioQuality): Boolean =
+        YouTubeSession.isSignedIn && (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)
+
+    /** An authenticated upgrade for playback, kept apart from the public stream cache keys. */
+    suspend fun resolvePremiumPlaybackStream(videoId: String, quality: AudioQuality): String? {
+        if (!prefersPremium(quality)) return null
+        val target = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
+        val session = YouTubeSession.revision
+        val key = "${target}_premium_$session"
+        val stream = getCachedStream(key) ?: withTimeoutOrNull(PREMIUM_LOOKUP_TIMEOUT_MS) {
+            try {
+                InnerTubePlayerResolver.resolveSignedInStream(target, premiumOnly = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return null
+        if (session != YouTubeSession.revision || !YouTubeSession.isSignedIn) return null
+        cacheStream(key, stream)
+        return stream
     }
 
     suspend fun resolveAudioStream(

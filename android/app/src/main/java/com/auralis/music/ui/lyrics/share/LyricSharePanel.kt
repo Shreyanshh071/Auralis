@@ -1,7 +1,12 @@
 package com.auralis.music.ui.lyrics.share
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -12,12 +17,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,17 +51,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -61,6 +72,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.resolveAsTypeface
 import androidx.compose.ui.unit.IntOffset
@@ -73,6 +87,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.content.ContextCompat
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -82,6 +97,7 @@ import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.theme.OutfitFontFamily
 import com.auralis.music.ui.theme.PlusJakartaSansFontFamily
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,10 +115,11 @@ private val PanelColor = Color(0xFF1A1416)
  *   and keep the selected lines scrollable above the panel.
  */
 @Composable
-fun LyricSharePanel(
+internal fun LyricSharePanel(
     visible: Boolean,
     track: Track?,
     lines: List<String>,
+    liveClip: LiveLyricClip?,
     onDismiss: () -> Unit,
     onHeightChanged: (Int) -> Unit = {}
 ) {
@@ -112,9 +129,11 @@ fun LyricSharePanel(
     // Keep the last content during the exit animation, after the selection has already cleared.
     var shownTrack by remember { mutableStateOf(track) }
     var shownLines by remember { mutableStateOf(lines) }
-    if (track != null && lines.isNotEmpty() && (shownTrack != track || shownLines != lines)) {
+    var shownClip by remember { mutableStateOf(liveClip) }
+    if (track != null && lines.isNotEmpty()) {
         shownTrack = track
         shownLines = lines
+        shownClip = liveClip
     }
 
     val latestOnHeightChanged by rememberUpdatedState(onHeightChanged)
@@ -149,6 +168,7 @@ fun LyricSharePanel(
             SharePanelContent(
                 track = sheetTrack,
                 lines = shownLines,
+                liveClip = shownClip,
                 bottomInset = navBottom,
                 onDismiss = onDismiss,
                 modifier = Modifier
@@ -163,6 +183,7 @@ fun LyricSharePanel(
 private fun SharePanelContent(
     track: Track,
     lines: List<String>,
+    liveClip: LiveLyricClip?,
     bottomInset: androidx.compose.ui.unit.Dp,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -216,6 +237,44 @@ private fun SharePanelContent(
     }
 
     var busy by remember { mutableStateOf(false) }
+    var useLive by remember(track.id) { mutableStateOf(false) }
+    val liveCard = remember(useLive, liveClip, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) {
+        liveClip?.takeIf { useLive }?.let { LiveLyricCard(it, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) }
+    }
+
+    fun exportLive(share: Boolean) {
+        val clip = liveClip ?: return
+        // A separate renderer owns the video thread's canvas and text layouts.
+        val exportCard = LiveLyricCard(clip, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface)
+        busy = true
+        scope.launch {
+            var video: java.io.File? = null
+            var retainForShare = false
+            try {
+                val file = LiveLyricVideo.export(context, track, exportCard)
+                video = file
+                if (share) {
+                    LiveLyricVideo.share(context, file, track)
+                    retainForShare = true
+                } else {
+                    withContext(Dispatchers.IO) { LiveLyricVideo.saveToGallery(context, file) }
+                    Toast.makeText(context, str(R.string.saved_to_gallery), Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("LiveLyricVideo", "Could not export lyric video: ${e.javaClass.simpleName}")
+                Toast.makeText(context, str(R.string.live_lyrics_export_failed), Toast.LENGTH_SHORT).show()
+            } finally {
+                if (!retainForShare) video?.delete()
+                busy = false
+            }
+        }
+    }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && !busy) exportLive(share = false)
+    }
+
     val dragOffset = remember { Animatable(0f) }
     val dismissThreshold = with(density) { 96.dp.toPx() }
 
@@ -259,6 +318,14 @@ private fun SharePanelContent(
             modifier = Modifier.padding(top = 18.dp, bottom = 18.dp)
         )
 
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup().padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            ShareFormatTab(str(R.string.lyrics_share_photo), !useLive, !busy) { useLive = false }
+            ShareFormatTab(str(R.string.lyrics_share_live), useLive, !busy) { useLive = true }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -266,7 +333,17 @@ private fun SharePanelContent(
             contentAlignment = Alignment.Center
         ) {
             val bmp = preview
-            if (bmp != null) {
+            if (useLive) {
+                if (liveCard != null) {
+                    LiveCardPreview(liveCard, lines.joinToString("\n"))
+                } else {
+                    Text(
+                        str(R.string.live_lyrics_needs_timing),
+                        color = Color.White.copy(alpha = 0.77f),
+                        modifier = Modifier.padding(vertical = 30.dp)
+                    )
+                }
+            } else if (bmp != null) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = lines.joinToString("\n"),
@@ -297,10 +374,21 @@ private fun SharePanelContent(
                 icon = Icons.Outlined.FileDownload,
                 container = Color.White.copy(alpha = 0.09f),
                 content = accent,
-                busy = false,
+                busy = busy && useLive,
+                enabled = !busy && (!useLive || liveCard != null),
                 modifier = Modifier.weight(1f),
                 onClick = {
                     if (busy) return@PanelButton
+                    if (useLive) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            exportLive(share = false)
+                        }
+                        return@PanelButton
+                    }
                     busy = true
                     scope.launch {
                         val uri = withContext(Dispatchers.IO) {
@@ -322,9 +410,14 @@ private fun SharePanelContent(
                 container = accent,
                 content = onAccent,
                 busy = busy,
+                enabled = !busy && (!useLive || liveCard != null),
                 modifier = Modifier.weight(1f),
                 onClick = {
                     if (busy) return@PanelButton
+                    if (useLive) {
+                        exportLive(share = true)
+                        return@PanelButton
+                    }
                     busy = true
                     scope.launch {
                         val card = withContext(Dispatchers.Default) { render() }
@@ -346,12 +439,47 @@ private fun SharePanelContent(
 }
 
 @Composable
+private fun ShareFormatTab(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = Color.White.copy(alpha = if (selected) 1f else .68f),
+        fontFamily = OutfitFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = if (selected) .15f else .06f))
+            .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun LiveCardPreview(card: LiveLyricCard, description: String) {
+    val elapsed = remember(card) { mutableLongStateOf(0L) }
+    LaunchedEffect(card) {
+        val startNs = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { frameNs -> elapsed.longValue = ((frameNs - startNs) / 1_000_000L) % card.clip.durationMs }
+        }
+    }
+    Canvas(
+        Modifier.height(244.dp).aspectRatio(LiveLyricCard.WIDTH.toFloat() / LiveLyricCard.HEIGHT, matchHeightConstraintsFirst = true)
+            .clip(RoundedCornerShape(18.dp))
+            .semantics { contentDescription = description }
+    ) {
+        card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height)
+    }
+}
+
+@Composable
 private fun PanelButton(
     label: String,
     icon: ImageVector,
     container: Color,
     content: Color,
     busy: Boolean,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -360,7 +488,7 @@ private fun PanelButton(
             .height(56.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(container)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {

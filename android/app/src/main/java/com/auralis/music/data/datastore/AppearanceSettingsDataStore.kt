@@ -9,9 +9,11 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.preferencesDataStore
 import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.ImmersiveBlendTarget
 import com.auralis.music.domain.model.LyricsAnimationMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +63,7 @@ class AppearanceSettingsDataStore(
                 dynamicIconColors = preferences[DYNAMIC_ICON_COLORS] ?: defaults.dynamicIconColors,
                 liquidGlass = preferences[LIQUID_GLASS] ?: defaults.liquidGlass,
                 frostGlass = preferences[FROST_GLASS] ?: defaults.frostGlass,
+                progressiveHeaderBlur = preferences[PROGRESSIVE_HEADER_BLUR] ?: defaults.progressiveHeaderBlur,
                 appTheme = preferences[APP_THEME] ?: defaults.appTheme,
                 colorPalette = preferences[COLOR_PALETTE] ?: defaults.colorPalette,
 
@@ -102,6 +105,9 @@ class AppearanceSettingsDataStore(
                 // Before Canvas had its own switch it followed "Canvas and animated covers".
                 spotifyCanvas = preferences[SPOTIFY_CANVAS] ?: preferences[ANIMATED_COVERS] ?: defaults.spotifyCanvas,
                 playerButtonColors = preferences[PLAYER_BUTTON_COLORS] ?: defaults.playerButtonColors,
+                immersiveBlendTargets = preferences[IMMERSIVE_BLEND_TARGETS]?.let { enabled ->
+                    ImmersiveBlendTarget.entries.filterTo(mutableSetOf()) { it.name in enabled }
+                } ?: defaults.immersiveBlendTargets,
                 playerSliderStyle = when (preferences[PLAYER_SLIDER_STYLE] ?: defaults.playerSliderStyle) {
                     "Squiggly Waveform", "Squiggly" -> "Squiggly"
                     "Thin Line", "Slim" -> "Slim"
@@ -119,6 +125,7 @@ class AppearanceSettingsDataStore(
                 changeLyricsOnTap = preferences[CHANGE_LYRICS_ON_TAP] ?: defaults.changeLyricsOnTap,
                 autoScrollLyrics = preferences[AUTO_SCROLL_LYRICS] ?: defaults.autoScrollLyrics,
                 hideStatusBarOnFullscreen = preferences[HIDE_STATUS_BAR_ON_FULLSCREEN] ?: defaults.hideStatusBarOnFullscreen,
+                hideNavigationBarInPlayer = preferences[HIDE_NAVIGATION_BAR_IN_PLAYER] ?: defaults.hideNavigationBarInPlayer,
                 lyricsAnimation = resolvedAnimation,
                 enableGlowingLyricsEffect = preferences[ENABLE_GLOWING_LYRICS] ?: defaults.enableGlowingLyricsEffect,
                 standardLyricsBlur = preferences[STANDARD_LYRICS_BLUR] ?: defaults.standardLyricsBlur,
@@ -153,6 +160,7 @@ class AppearanceSettingsDataStore(
         val DYNAMIC_ICON_COLORS = booleanPreferencesKey("dynamic_icon_colors")
         val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
         val FROST_GLASS = booleanPreferencesKey("frost_glass")
+        val PROGRESSIVE_HEADER_BLUR = booleanPreferencesKey("progressive_header_blur")
         val APP_THEME = stringPreferencesKey("app_theme")
         val COLOR_PALETTE = stringPreferencesKey("color_palette")
 
@@ -178,6 +186,7 @@ class AppearanceSettingsDataStore(
         val SPOTIFY_CANVAS = booleanPreferencesKey("spotify_canvas")
         val PLAYER_BUTTON_COLORS = stringPreferencesKey("player_button_colors")
         val PLAYER_SLIDER_STYLE = stringPreferencesKey("player_slider_style")
+        val IMMERSIVE_BLEND_TARGETS = stringSetPreferencesKey("immersive_blend_targets")
         val SHOW_DOWNLOAD_BUTTON = booleanPreferencesKey("show_download_button")
         val ENABLE_SWIPE_TO_CHANGE_SONG = booleanPreferencesKey("enable_swipe_to_change_song")
         val MINI_PLAYER_SWIPE_SENSITIVITY = intPreferencesKey("mini_player_swipe_sensitivity")
@@ -189,6 +198,7 @@ class AppearanceSettingsDataStore(
         val CHANGE_LYRICS_ON_TAP = booleanPreferencesKey("change_lyrics_on_tap")
         val AUTO_SCROLL_LYRICS = booleanPreferencesKey("auto_scroll_lyrics")
         val HIDE_STATUS_BAR_ON_FULLSCREEN = booleanPreferencesKey("hide_status_bar_on_fullscreen")
+        val HIDE_NAVIGATION_BAR_IN_PLAYER = booleanPreferencesKey("hide_navigation_bar_in_player")
         val LYRICS_ANIMATION = stringPreferencesKey("lyrics_animation")
         val ENABLE_GLOWING_LYRICS = booleanPreferencesKey("enable_glowing_lyrics")
         val STANDARD_LYRICS_BLUR = booleanPreferencesKey("standard_lyrics_blur")
@@ -236,6 +246,7 @@ class AppearanceSettingsDataStore(
                 preferences[DYNAMIC_ICON_COLORS] = settings.dynamicIconColors
                 preferences[LIQUID_GLASS] = settings.liquidGlass
                 preferences[FROST_GLASS] = settings.frostGlass
+                preferences[PROGRESSIVE_HEADER_BLUR] = settings.progressiveHeaderBlur
                 preferences[APP_THEME] = settings.appTheme
                 preferences[COLOR_PALETTE] = settings.colorPalette
 
@@ -269,6 +280,7 @@ class AppearanceSettingsDataStore(
                 preferences[CHANGE_LYRICS_ON_TAP] = settings.changeLyricsOnTap
                 preferences[AUTO_SCROLL_LYRICS] = settings.autoScrollLyrics
                 preferences[HIDE_STATUS_BAR_ON_FULLSCREEN] = settings.hideStatusBarOnFullscreen
+                preferences[HIDE_NAVIGATION_BAR_IN_PLAYER] = settings.hideNavigationBarInPlayer
                 preferences[LYRICS_ANIMATION] = settings.lyricsAnimation
                 preferences[ENABLE_GLOWING_LYRICS] = settings.enableGlowingLyricsEffect
                 preferences[STANDARD_LYRICS_BLUR] = settings.standardLyricsBlur
@@ -297,6 +309,22 @@ class AppearanceSettingsDataStore(
         } catch (e: Exception) {
             android.util.Log.e("AppearanceSettings", "Failed to update appearance settings", e)
         }
+    }
+
+    suspend fun setImmersiveBlendTarget(target: ImmersiveBlendTarget, enabled: Boolean) {
+        // Merge against the saved set so overlapping toggles keep each other's edits.
+        dataStore.edit { preferences ->
+            val current = preferences[IMMERSIVE_BLEND_TARGETS] ?: ImmersiveBlendTarget.entries.mapTo(mutableSetOf()) { it.name }
+            preferences[IMMERSIVE_BLEND_TARGETS] = if (enabled) current + target.name else current - target.name
+        }
+    }
+
+    suspend fun setHideStatusBarInPlayer(hidden: Boolean) {
+        dataStore.edit { it[HIDE_STATUS_BAR_ON_FULLSCREEN] = hidden }
+    }
+
+    suspend fun setHideNavigationBarInPlayer(hidden: Boolean) {
+        dataStore.edit { it[HIDE_NAVIGATION_BAR_IN_PLAYER] = hidden }
     }
 
     suspend fun hideMostPlayedPlaylist(playlistId: String) {

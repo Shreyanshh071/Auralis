@@ -637,6 +637,10 @@ internal fun ViviLyricsView(
         visible = isSelectionModeActive,
         track = track,
         lines = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
+            sourceLines, selectedIndices.mapNotNull { lines.getOrNull(it)?.sourceIndex },
+            isSynced, offsetMs, (track?.duration ?: 0L) * 1000L
+        ),
         onDismiss = { selectedIndices = emptySet() }
     )
 }

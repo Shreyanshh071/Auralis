@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +22,7 @@ object InnerTubePlayerResolver {
 
     private const val TAG = "InnerTubeResolver"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val premiumAudioItags = setOf(141, 774)
 
     private val client = OkHttpClient.Builder().proxyAuthenticator(com.auralis.music.data.network.ContentProxy.authenticator)
         .connectTimeout(3000, TimeUnit.MILLISECONDS)
@@ -134,27 +136,61 @@ object InnerTubePlayerResolver {
      * and it carries PO tokens. Both come from zemer-cipher (vendored module, self-updating player
      * configs): the session-bound token goes in the player request, the video-bound one on the URL
      * as `pot=`, and the session is the visitor ID even when signed in (as zemer-app does).
-     * Null when signed out or when no client returns a usable stream.
+     * Premium playback only asks the Music client and requires a high-quality format from YouTube.
      */
-    suspend fun resolveSignedInStream(videoId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveSignedInStream(videoId: String, premiumOnly: Boolean = false): String? = withContext(Dispatchers.IO) {
         if (!YouTubeSession.isSignedIn) return@withContext null
+        val session = YouTubeSession.revision
         val visitorData = YouTubeSession.visitorData
         val sts = com.zemer.cipher.CipherDeobfuscator.signatureTimestamp()
             ?: PlayerJsCache.getSignatureTimestamp() ?: 20689
         val tokens = if (visitorData.isNotBlank()) {
-            runCatching { poTokenGenerator.getWebClientPoToken(videoId, visitorData) }.getOrNull()
+            try {
+                poTokenGenerator.getWebClientPoToken(videoId, visitorData)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         } else null
         Log.i(TAG, "Signed-in resolve $videoId: sts=$sts, poTokens=${tokens != null}")
         if (tokens == null) return@withContext null
 
         for (client in SIGNED_IN_CLIENTS) {
-            val url = requestSignedInStream(videoId, client, sts, tokens.playerRequestPoToken) ?: continue
+            if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext null
+            if (premiumOnly && client.name != "WEB_REMIX") continue
+            val url = requestSignedInStream(videoId, client, sts, tokens.playerRequestPoToken, premiumOnly) ?: continue
             val finalUrl = url + "&pot=" + java.net.URLEncoder.encode(tokens.streamingDataPoToken, "UTF-8")
+            if (premiumOnly && !isPlayable(finalUrl)) return@withContext null
+            if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext null
             Log.i(TAG, "Signed-in stream for $videoId via ${client.name} ${client.version}")
             return@withContext finalUrl
         }
         null
     }
+
+    private fun isPlayable(url: String): Boolean {
+        val request = Request.Builder().url(url)
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Range", "bytes=0-0")
+            .build()
+        return NetworkClientProvider.okHttpClient.newCall(request).apply {
+            timeout().timeout(2, TimeUnit.SECONDS)
+        }.execute().use {
+            it.isSuccessful && it.header("Content-Type").orEmpty().let { type ->
+                type.startsWith("audio/") || type.startsWith("application/octet-stream")
+            }
+        }
+    }
+
+    internal fun pickSignedInAudio(formats: JSONArray, premiumOnly: Boolean): JSONObject? =
+        (0 until formats.length()).asSequence()
+            .mapNotNull(formats::optJSONObject)
+            .filter { it.optString("mimeType").startsWith("audio/") }
+            .filter { !premiumOnly || it.optInt("itag") in premiumAudioItags }
+            .filter { !premiumOnly || it.optString("url").isNotBlank() ||
+                it.optString("signatureCipher", it.optString("cipher")).isNotBlank() }
+            .maxByOrNull { it.optInt("bitrate") }
 
     /**
      * After the CDN refused a signed-in stream: a wrong-but-non-throwing signature from a stale
@@ -165,8 +201,11 @@ object InnerTubePlayerResolver {
     }
 
     /** The best audio stream URL (signature and n parameter deciphered) from one signed-in client. */
-    private suspend fun requestSignedInStream(videoId: String, client: SignedInClient, sts: Int, playerPoToken: String): String? {
+    private suspend fun requestSignedInStream(
+        videoId: String, client: SignedInClient, sts: Int, playerPoToken: String, premiumOnly: Boolean
+    ): String? {
         try {
+            val version = if (client.name == "WEB_REMIX") YouTubeSession.clientVersion.ifBlank { client.version } else client.version
             val payload = JSONObject().apply {
                 put("videoId", videoId)
                 put("contentCheckOk", true)
@@ -180,11 +219,11 @@ object InnerTubePlayerResolver {
                 )
                 put("context", JSONObject().put("client", JSONObject().apply {
                     put("clientName", client.name)
-                    put("clientVersion", client.version)
+                    put("clientVersion", version)
                     put("hl", "en")
                     put("gl", ContentLocale.gl())
                     if (YouTubeSession.visitorData.isNotBlank()) put("visitorData", YouTubeSession.visitorData)
-                }))
+                }).put("user", YouTubeSession.playlistSyncUserContext()))
                 put("serviceIntegrityDimensions", JSONObject().put("poToken", playerPoToken))
             }
             val request = Request.Builder()
@@ -194,7 +233,7 @@ object InnerTubePlayerResolver {
                 .header("Origin", client.origin)
                 .header("Referer", client.origin + "/")
                 .header("X-YouTube-Client-Name", client.id.toString())
-                .header("X-YouTube-Client-Version", client.version)
+                .header("X-YouTube-Client-Version", version)
                 .apply { YouTubeSession.authHeaders(client.origin).forEach { (k, v) -> header(k, v) } }
                 .build()
 
@@ -206,14 +245,9 @@ object InnerTubePlayerResolver {
                 return null
             }
             val formats = streamingData.optJSONArray("adaptiveFormats") ?: return null
-            var best: JSONObject? = null
-            for (i in 0 until formats.length()) {
-                val fmt = formats.getJSONObject(i)
-                if (!fmt.optString("mimeType").startsWith("audio/")) continue
-                if (best == null || fmt.optInt("bitrate") > best.optInt("bitrate")) best = fmt
-            }
+            val best = pickSignedInAudio(formats, premiumOnly)
             if (best == null) {
-                Log.w(TAG, "Signed-in ${client.name}: no audio formats (SABR-only=${streamingData.has("serverAbrStreamingUrl")})")
+                if (!premiumOnly) Log.w(TAG, "Signed-in ${client.name}: no audio formats (SABR-only=${streamingData.has("serverAbrStreamingUrl")})")
                 return null
             }
 

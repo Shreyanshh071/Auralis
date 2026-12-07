@@ -1,5 +1,13 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+import com.kyant.backdrop.backdrops.layerBackdrop
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
@@ -17,6 +25,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.auralis.music.ui.components.AuralisSwitch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,7 +56,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.ColorScheme
@@ -258,6 +268,8 @@ fun ThemeAndColorsScreen(
     val backgroundColor = MaterialTheme.dynamicBackground
     val onBackground = MaterialTheme.dynamicOnBackground
 
+    val headerBlur = rememberScrollHeaderBlur()
+    val headerBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val rootView = androidx.compose.ui.platform.LocalView.current
     // The change rebuilds the page, so the switch slides first and the crossfade starts after it.
     // App style: 0 Solid, 1 Glass, 2 Frost. The toggle moves first and the crossfade follows.
@@ -299,13 +311,16 @@ fun ThemeAndColorsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .verticalScroll(scrollState),
+                .then(if (headerBlur != null) {
+                    Modifier.layerBackdrop(headerBackdrop).scrollHeaderSource(headerBlur)
+                        .verticalScroll(scrollState).statusBarsPadding()
+                } else Modifier.statusBarsPadding().verticalScroll(scrollState)),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (headerBlur != null) Spacer(Modifier.height(46.dp))
             com.auralis.music.ui.glass.PageHeading(
                 title = str(R.string.theme_colors),
-                onBack = onBack,
+                onBack = onBack.takeIf { headerBlur == null },
                 subtitle = str(R.string.customize_player_interface_palette),
                 modifier = Modifier.padding(bottom = 16.dp)
             )
@@ -398,6 +413,14 @@ fun ThemeAndColorsScreen(
             }
 
             Spacer(modifier = Modifier.padding(bottomChromePadding(gap = 24.dp)))
+        }
+        if (headerBlur != null) {
+            ScrollHeaderBlur(headerBlur, backgroundColor, headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp)
+            com.auralis.music.ui.glass.FloatingPageButton(
+                Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), headerBackdrop,
+                Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 14.dp, top = 12.dp),
+                onClick = onBack
+            )
         }
     }
 }
@@ -508,7 +531,7 @@ private fun ThemeSwitchItem(index: Int, count: Int, icon: ImageVector, title: St
     checked: Boolean, enabled: Boolean, accent: Color, onBackground: Color, onChange: (Boolean) -> Unit) {
     ThemeRowSurface(index, count, onBackground) {
         Row(
-            Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }
+            Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
                 .graphicsLayer { alpha = if (enabled) 1f else .45f }
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -520,19 +543,12 @@ private fun ThemeSwitchItem(index: Int, count: Int, icon: ImageVector, title: St
                 Text(summary, style = MaterialTheme.typography.bodySmall, color = onBackground.copy(alpha = .6f))
             }
             Spacer(Modifier.width(12.dp))
-            androidx.compose.material3.Switch(
+            AuralisSwitch(
                 checked = checked,
                 enabled = enabled,
-                onCheckedChange = onChange,
-                colors = androidx.compose.material3.SwitchDefaults.colors(
-                    checkedTrackColor = accent,
-                    checkedThumbColor = if (isLightColor(accent)) Color(0xFF2A211C) else Color.White,
-                    checkedIconColor = accent,
-                ),
-                thumbContent = {
-                    Icon(if (checked) Icons.Rounded.Check else Icons.Rounded.Close, null,
-                        modifier = Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize))
-                }
+                onCheckedChange = null,
+                accent = accent,
+                foreground = onBackground
             )
         }
     }

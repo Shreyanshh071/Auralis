@@ -2,10 +2,9 @@ package com.zemer.cipher.potoken
 
 import com.zemer.cipher.Timber
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Desktop port of zemer-cipher's PoTokenGenerator: the same session/video token pairing, minted by
@@ -22,12 +21,14 @@ class PoTokenGenerator {
 
     /** Null when tokens can't be minted now (no browser, BotGuard refused, too slow). */
     suspend fun getWebClientPoToken(videoId: String, sessionId: String): PoTokenResult? = try {
-        withTimeout(POTOKEN_TIMEOUT_MS) { tokens(videoId, sessionId, forceRecreate = false) }
+        withTimeoutOrNull(POTOKEN_TIMEOUT_MS) { tokens(videoId, sessionId, forceRecreate = false) }
+            ?: run {
+                Timber.tag(TAG).w("poToken generation timed out after ${POTOKEN_TIMEOUT_MS}ms")
+                reset()
+                null
+            }
     } catch (e: CancellationException) {
-        if (e !is TimeoutCancellationException) throw e
-        Timber.tag(TAG).w("poToken generation timed out after ${POTOKEN_TIMEOUT_MS}ms")
-        reset()
-        null
+        throw e
     } catch (e: Exception) {
         Timber.tag(TAG).w("poToken generation failed: ${e.javaClass.simpleName}: ${e.message?.take(200)}")
         reset()

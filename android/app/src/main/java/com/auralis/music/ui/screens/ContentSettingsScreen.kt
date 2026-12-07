@@ -47,7 +47,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
+import com.auralis.music.ui.components.AuralisSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -142,6 +142,7 @@ fun ContentSettingsScreen(onDismiss: () -> Unit) {
     val onBackground = MaterialTheme.dynamicOnBackground
 
     SettingsPage(
+        progressiveBlur = true,
         title = str(R.string.content),
         onBack = onDismiss,
         modifier = Modifier.auralisPushParent(spotifyPush)
@@ -534,7 +535,7 @@ private fun ProxyDialog(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(str(R.string.authentication), modifier = Modifier.weight(1f))
-                    Switch(checked = auth, onCheckedChange = {
+                    AuralisSwitch(checked = auth, onCheckedChange = {
                         auth = it
                         if (!it) { user = ""; pass = "" }
                     })

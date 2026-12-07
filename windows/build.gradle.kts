@@ -413,6 +413,7 @@ tasks.register<JavaExec>("verifyYouTubeLibrary") {
 tasks.named<ProcessResources>("processResources") {
     from("local-resources")
     from("version.properties") { rename { "windows-version.properties" } }
+    from("icons/auralis.ico") { into("app-icon") }
 }
 
 tasks.register<JavaExec>("verifyRoomPlayback") {

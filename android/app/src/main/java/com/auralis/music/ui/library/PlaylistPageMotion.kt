@@ -131,9 +131,9 @@ internal class PlaylistCascade(private val scope: CoroutineScope) {
     }
 
     companion object {
-        private const val STAGGER_MS = 34f
-        private const val ROW_MS = 380f
-        private const val MAX_RANK = 14
+        private const val STAGGER_MS = 22f
+        private const val ROW_MS = 300f
+        private const val MAX_RANK = 9
         private const val TOTAL_MS = (MAX_RANK * STAGGER_MS + ROW_MS).toInt()
     }
 }
@@ -158,10 +158,10 @@ internal fun Modifier.playlistCascadeLayer(cascade: PlaylistCascade, rank: () ->
 
 /**
  * The chip that takes over the top bar once the header has scrolled under it: the cover in
- * miniature beside the playlist's name. Tapping it goes back to the top.
+ * miniature beside the page title. Tapping it goes back to the top.
  */
 @Composable
-internal fun PlaylistCollapsedTitle(
+internal fun CollapsedArtworkTitle(
     visible: Boolean,
     title: String,
     chipModifier: Modifier,

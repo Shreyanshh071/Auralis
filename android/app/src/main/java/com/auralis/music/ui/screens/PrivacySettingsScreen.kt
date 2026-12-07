@@ -30,7 +30,7 @@ fun PrivacySettingsScreen(
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showClearSearchConfirm by remember { mutableStateOf(false) }
 
-    SettingsPage(title = str(R.string.privacy), onBack = onDismiss) {
+    SettingsPage(progressiveBlur = true, title = str(R.string.privacy), onBack = onDismiss) {
         // 1. LISTEN HISTORY
         item(key = "privacy_listen_history") {
             SettingsGroup(str(R.string.listen_history)) {

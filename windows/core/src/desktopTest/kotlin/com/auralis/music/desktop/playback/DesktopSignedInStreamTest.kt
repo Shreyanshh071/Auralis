@@ -50,6 +50,18 @@ class DesktopSignedInStreamTest {
     }
 
     @Test
+    fun `premium lookup accepts only offered premium audio with a media locator`() {
+        val formats = JSONArray()
+            .put(JSONObject().put("itag", 251).put("mimeType", "audio/webm").put("bitrate", 160_000).put("url", "standard"))
+        val json = JSONObject().put("streamingData", JSONObject().put("adaptiveFormats", formats))
+        assertNull(DesktopSignedInStream.pickAudio(json, remix, premiumOnly = true))
+
+        formats.put(JSONObject().put("itag", 774).put("mimeType", "audio/webm").put("bitrate", 290_000))
+        formats.put(JSONObject().put("itag", 141).put("mimeType", "audio/mp4").put("bitrate", 256_000).put("signatureCipher", "cipher"))
+        assertEquals(141, DesktopSignedInStream.pickAudio(json, remix, premiumOnly = true)?.getInt("itag"))
+    }
+
+    @Test
     fun `refusal yields nothing and reads YouTube's signed-in verdict`() {
         val json = JSONObject()
             .put("playabilityStatus", JSONObject().put("status", "LOGIN_REQUIRED").put("reason", "Sign in to confirm your age"))

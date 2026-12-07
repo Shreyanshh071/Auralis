@@ -21,11 +21,12 @@ import java.util.concurrent.TimeUnit
  * `n` parameter are deciphered with YouTube's own player script and it carries PO tokens. Both come
  * from the vendored zemer-cipher, which on desktop runs those scripts in an unseen Chromium.
  *
- * The cookie is sent only to YouTube, and only for a video YouTube said needs a sign-in.
+ * The same account can request Premium audio from YouTube Music. Cookies go only to YouTube.
  */
 object DesktopSignedInStream {
     private const val TAG = "SignedInStream"
     private val JSON = "application/json; charset=utf-8".toMediaType()
+    private val premiumAudioItags = setOf(141, 774)
     private const val WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
@@ -65,13 +66,19 @@ object DesktopSignedInStream {
             com.zemer.cipher.HeadlessChromium.available && com.zemer.cipher.ZemerCipher.poTokenApiKey.isNotBlank()
 
     /** A playable audio URL for [videoId] through the user's sign-in, with its format; null when none. */
-    suspend fun resolve(videoId: String): Stream? = withContext(Dispatchers.IO) {
+    suspend fun resolve(videoId: String, premiumOnly: Boolean = false): Stream? = withContext(Dispatchers.IO) {
         if (!usable) return@withContext null
         com.zemer.cipher.ZemerCipher.onFirstUse()
         lock.withLock {
             val started = System.currentTimeMillis()
-            val account = runCatching { account() }.onFailure { Log.w(TAG, "YouTube account unavailable: ${it.message?.take(160)}") }.getOrNull()
-                ?: return@withLock null
+            val account = try {
+                account()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "YouTube account unavailable: ${e.message?.take(160)}")
+                null
+            } ?: return@withLock null
             val visitor = account.visitorData ?: YouTubeSession.visitorData.ifBlank { null }
             if (visitor == null) {
                 Log.w(TAG, "No visitor ID with the YouTube sign-in; can't mint PO tokens")
@@ -88,7 +95,8 @@ object DesktopSignedInStream {
                 return@withLock null
             }
             for (client in CLIENTS) {
-                val stream = request(videoId, client, sts, tokens.playerRequestPoToken, account, visitor) ?: continue
+                if (premiumOnly && client.name != "WEB_REMIX") continue
+                val stream = request(videoId, client, sts, tokens.playerRequestPoToken, account, visitor, premiumOnly) ?: continue
                 val url = stream.url + "&pot=" + java.net.URLEncoder.encode(tokens.streamingDataPoToken, Charsets.UTF_8)
                 Log.i(TAG, "Signed-in stream for $videoId via ${client.name} in ${System.currentTimeMillis() - started}ms")
                 return@withLock stream.copy(url = url, client = client.name)
@@ -104,7 +112,9 @@ object DesktopSignedInStream {
 
     data class Stream(val url: String, val itag: Int?, val mimeType: String?, val client: String)
 
-    private suspend fun request(videoId: String, client: Client, sts: Int, playerPoToken: String, account: Account, visitor: String): Stream? = try {
+    private suspend fun request(
+        videoId: String, client: Client, sts: Int, playerPoToken: String, account: Account, visitor: String, premiumOnly: Boolean
+    ): Stream? = try {
         val payload = playerPayload(videoId, client, sts, playerPoToken, visitor, account.dataSyncId)
         val request = Request.Builder()
             .url(client.origin + "/youtubei/v1/player?prettyPrint=false")
@@ -120,7 +130,7 @@ object DesktopSignedInStream {
             if (!res.isSuccessful) { Log.w(TAG, "${client.name} player request got HTTP ${res.code}"); null }
             else JSONObject(res.body?.string() ?: "{}")
         }
-        json?.let { pickAudio(it, client) }?.let { best ->
+        json?.let { pickAudio(it, client, premiumOnly) }?.let { best ->
             val direct = best.optString("url")
             val url = direct.ifBlank {
                 val cipher = best.optString("signatureCipher", best.optString("cipher"))
@@ -198,7 +208,7 @@ object DesktopSignedInStream {
     }
 
     /** The highest-bitrate audio format, or null (logging why) when the response has none. */
-    internal fun pickAudio(json: JSONObject, client: Client): JSONObject? {
+    internal fun pickAudio(json: JSONObject, client: Client, premiumOnly: Boolean = false): JSONObject? {
         val streamingData = json.optJSONObject("streamingData")
         if (streamingData == null) {
             val playability = json.optJSONObject("playabilityStatus")
@@ -210,9 +220,11 @@ object DesktopSignedInStream {
         for (i in 0 until formats.length()) {
             val format = formats.optJSONObject(i) ?: continue
             if (!format.optString("mimeType").startsWith("audio/")) continue
+            if (premiumOnly && (format.optInt("itag") !in premiumAudioItags ||
+                    (format.optString("url").isBlank() && format.optString("signatureCipher", format.optString("cipher")).isBlank()))) continue
             if (best == null || format.optInt("bitrate") > best.optInt("bitrate")) best = format
         }
-        if (best == null) Log.w(TAG, "Signed-in ${client.name}: no audio formats (SABR-only=${streamingData.has("serverAbrStreamingUrl")})")
+        if (best == null && !premiumOnly) Log.w(TAG, "Signed-in ${client.name}: no audio formats (SABR-only=${streamingData.has("serverAbrStreamingUrl")})")
         return best
     }
 }

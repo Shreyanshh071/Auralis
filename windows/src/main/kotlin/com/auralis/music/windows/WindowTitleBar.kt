@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,9 +93,7 @@ fun WindowTitleBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // The Auralis glyph (the header logo), tinted to the bar's text colour.
-                    Image(com.auralis.music.ui.components.LocalBrandImages.current.headerLogo(), null, Modifier.size(22.dp),
-                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFFE8E4EB)))
+                    Image(painterResource("app-icon/tile_48.png"), null, Modifier.size(24.dp))
                     Text(title, color = Color(0xFFE8E4EB), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
             }

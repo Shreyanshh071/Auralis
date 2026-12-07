@@ -1,5 +1,10 @@
 package com.auralis.music.ui.home
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.glass.headerBlurProgress
+
 import com.auralis.music.ui.viewmodel.forDisplay
 import com.auralis.music.ui.components.contextMenuAnchor
 import com.auralis.music.ui.i18n.str
@@ -210,6 +215,7 @@ fun HomeScreen(
                 drawContent()
             }
         }
+    val headerBlur = rememberScrollHeaderBlur()
     val headerBackdrop = rememberLayerBackdrop(onDraw = headerBackdropDraw)
     val headerGlass = rememberPageHeaderGlass(headerBackdrop)
     androidx.compose.runtime.DisposableEffect(floatingHeaderState, headerGlass) {
@@ -251,8 +257,7 @@ fun HomeScreen(
             ) {
                 LazyColumn(
                     state = homeScrollState,
-                    modifier = Modifier
-                        .fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur),
                     contentPadding = bottomChromePadding()
                 ) {
                     // ================================================================
@@ -963,6 +968,9 @@ fun HomeScreen(
                 }
             }
             }
+    }
+    ScrollHeaderBlur(headerBlur, themeBackground) {
+        homeScrollState.headerBlurProgress(start = 0f, ramp = 1f)
     }
     if (floatingHeaderState == null) headerGlass?.let { glass ->
         LiquidGlassPageHeader(

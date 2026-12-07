@@ -148,7 +148,7 @@ fun main(args: Array<String>) {
     com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
     Log.i(TAG, "Starting Auralis for ${if (isMacPlatform) "macOS" else "Windows"} ${System.getProperty("jpackage.app-version") ?: "(dev)"}, args=${args.toList()}")
 
-    // Load icon immediately (<2ms) so window can display with icon without waiting for repositories
+    // Load the icon before initializing the repositories.
     val icon = runCatching {
         Thread.currentThread().contextClassLoader.getResourceAsStream("auralis_logo.png")
             ?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) }
@@ -156,6 +156,9 @@ fun main(args: Array<String>) {
 
     // Launch heavy I/O concurrently on background thread pool
     val initScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    if (!dev && !syncPilot && !allowMultiple) initScope.launch {
+        com.auralis.music.windows.update.WindowsShellIcon.refreshInstalled()
+    }
 
     val componentsDeferred = initScope.async {
         val langJob = launch {

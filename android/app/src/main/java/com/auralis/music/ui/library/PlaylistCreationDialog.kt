@@ -1,5 +1,7 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.components.AuralisSwitch
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,7 +32,7 @@ fun PlaylistImportSyncToggle() {
             Text("Two-way sync with YouTube Music and Spotify playlists.", style = descriptionStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(choice.enabled, { choice.enabled = it; choice.changed(it) })
+        AuralisSwitch(choice.enabled, { choice.enabled = it; choice.changed(it) })
     }
 }
 

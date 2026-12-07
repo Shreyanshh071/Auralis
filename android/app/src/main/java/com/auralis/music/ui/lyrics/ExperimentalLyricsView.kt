@@ -1303,6 +1303,9 @@ fun ExperimentalLyricsView(
         visible = isSelectionModeActive && selectedIndices.isNotEmpty(),
         track = track,
         lines = selectedIndices.sorted().mapNotNull { effectiveLines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
+            effectiveLines, selectedIndices, isSynced, offsetMs, playbackDurationMs
+        ),
         onDismiss = {
             isSelectionModeActive = false
             selectedIndices.clear()

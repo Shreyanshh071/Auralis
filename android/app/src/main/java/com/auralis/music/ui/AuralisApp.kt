@@ -71,8 +71,13 @@ import com.auralis.music.ui.components.LocalBottomChrome
 import com.auralis.music.ui.player.MiniPlayerHeight
 import com.auralis.music.ui.player.PlayerBackground
 import com.auralis.music.ui.player.PlayerBackgroundStyle
+import com.auralis.music.ui.player.PlayerSystemBars
+import com.auralis.music.ui.player.playerNavigationBarInsets
 import com.auralis.music.ui.screens.*
 import com.auralis.music.ui.theme.AuralisDuration
+import com.auralis.music.ui.theme.DetailArtworkMotion
+import com.auralis.music.ui.theme.DetailArtworkOverlay
+import com.auralis.music.ui.theme.LocalDetailArtworkMotion
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
 import com.auralis.music.ui.theme.dynamicSurface
@@ -1023,6 +1028,7 @@ fun AuralisApp(
             .background(MaterialTheme.dynamicBackground)
     ) {
     CompositionLocalProvider(
+        LocalDetailArtworkMotion provides remember { DetailArtworkMotion() },
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.player.LocalPlayerModalVisualState provides remember {
             com.auralis.music.ui.player.PlayerModalVisualState()
@@ -1811,6 +1817,7 @@ fun AuralisApp(
                                 collapsed = isProfileOpen || isHistoryOpen || isListenTogetherOpen || isStatsOpen
                             )
                         }
+                        DetailArtworkOverlay(Modifier.matchParentSize().zIndex(21f))
                     }
                 }
             }
@@ -2240,7 +2247,7 @@ fun AuralisApp(
                 } else {
                     if (appearanceSettings.slimBottomNavigationBar) 56.dp else 68.dp
                 }
-                val bottomInset = with(density) { WindowInsets.systemBars.getBottom(density).toDp() }
+                val bottomInset = with(density) { playerNavigationBarInsets.getBottom(density).toDp() }
                 val miniPlayerHeight = com.auralis.music.ui.player.miniPlayerHeightFor(appearanceSettings.miniPlayerDesign)
                 val collapsedBoundDp = miniPlayerHeight + targetBottomPadding + bottomInset
                 val collapsedBoundPx = with(density) { collapsedBoundDp.toPx() }
@@ -2254,6 +2261,13 @@ fun AuralisApp(
 
                 // 1. Full Player Sheet (Only active and taking touches when expanding/open)
                 if (isPlayerSheetActive) {
+                    if (!isMiniPlayerVisible) {
+                        PlayerSystemBars(
+                            window = context.findActivity()?.window,
+                            hideStatusBar = appearanceSettings.hideStatusBarOnFullscreen,
+                            hideNavigationBar = appearanceSettings.hideNavigationBarInPlayer
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

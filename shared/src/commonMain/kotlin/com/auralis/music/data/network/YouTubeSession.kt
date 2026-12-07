@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 
 /**
- * The user's own YouTube sign-in, used only to unlock age-restricted songs.
+ * The user's own YouTube sign-in, used for account features and authenticated playback.
  *
  * Auralis sign-in (email or Google through Firebase) never gives YouTube a session: age-restricted
  * videos answer "Sign in to confirm your age" to every signed-out client, so the only way to play
@@ -15,7 +15,7 @@ import java.security.MessageDigest
  * ([com.auralis.music.ui.screens.YouTubeSignInScreen]) and its cookies are kept here.
  *
  * The cookie stays on this phone: app-private storage, app backup disabled, never uploaded to
- * Auralis's servers. It is sent only to YouTube, and only for songs YouTube says need an age check.
+ * Auralis's servers. It is sent only to YouTube.
  */
 object YouTubeSession {
     /** Where Android keeps the session (SharedPreferences file name). */
@@ -73,6 +73,9 @@ object YouTubeSession {
 
     val isSignedIn: Boolean get() = _signedIn.value
 
+    @Volatile var revision: Long = 0
+        private set
+
     /** Stable selected-account identity for playlist links; never returns session cookies. */
     fun playlistSyncIdentity(): String {
         check(isSignedIn && dataSyncId.isNotBlank()) { "Reconnect YouTube Music to confirm the account used for playlist sync." }
@@ -81,6 +84,7 @@ object YouTubeSession {
 
     fun playlistSyncUser(): String = dataSyncId.also { playlistSyncIdentity() }
 
+    @Synchronized
     fun save(cookie: String, visitorData: String, authUser: String, accountLabel: String, dataSyncId: String = "", clientVersion: String = "") {
         this.cookie = cookie
         this.visitorData = visitorData
@@ -99,8 +103,10 @@ object YouTubeSession {
         ))
         _accountLabel.value = accountLabel
         _signedIn.value = hasAuthCookies(cookie)
+        revision++
     }
 
+    @Synchronized
     fun signOut() {
         cookie = ""
         visitorData = ""
@@ -111,6 +117,7 @@ object YouTubeSession {
         prefs?.clear()
         _accountLabel.value = ""
         _signedIn.value = false
+        revision++
     }
 
     /**

@@ -93,11 +93,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -1027,8 +1026,8 @@ fun NowPlayingModal(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(playerStatusBarInsets)
+                    .windowInsetsPadding(playerNavigationBarInsets)
                     .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -2309,7 +2308,9 @@ fun NowPlayingModal(
         if (currentTab != NowPlayingTab.LYRICS) com.auralis.music.ui.connect.ConnectPlayerBar(
             accent = animatedPrimaryColor,
             onOpen = { showConnectSheet = true },
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp)
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(playerNavigationBarInsets)
+                .padding(bottom = 64.dp)
         )
     }
 

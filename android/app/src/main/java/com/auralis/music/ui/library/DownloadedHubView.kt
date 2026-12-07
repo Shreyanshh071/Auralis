@@ -1,5 +1,11 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+
 import com.auralis.music.data.download.DownloadTrackOrder
 import com.auralis.music.data.download.downloadedFolderMembership
 import com.auralis.music.R
@@ -196,13 +202,13 @@ fun DownloadedHubView(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.dynamicBackground)
-            .statusBarsPadding()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    val headerBlur = rememberScrollHeaderBlur()
+    val floatHeader = headerBlur != null &&
+        (downloadedTracks.isNotEmpty() || downloadedJobs.any { it.status == "DOWNLOADING" })
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(132.dp) }
+    val header: @Composable () -> Unit = {
+        Column(Modifier.onSizeChanged { size -> headerHeight = with(density) { size.height.toDp() } }) {
             com.auralis.music.ui.glass.PageHeading(
                 title = str(R.string.downloaded),
                 onBack = onBack,
@@ -249,7 +255,6 @@ fun DownloadedHubView(
             
             }
 
-            // ── SEARCH BAR (if active) ──
             if (isSearchActive) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -270,6 +275,13 @@ fun DownloadedHubView(
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
+        }
+    }
+    Box(
+        modifier = modifier.fillMaxSize().background(MaterialTheme.dynamicBackground).statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!floatHeader) header()
 
             // ── EMPTY STATE ──
             if (downloadedTracks.isEmpty() && downloadedJobs.none { it.status == "DOWNLOADING" }) {
@@ -315,9 +327,9 @@ fun DownloadedHubView(
                     else list.shuffled().firstOrNull()?.let { onPlayTracks(it, list) }
                 }
                 LazyColumn(
-                    contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
+                    contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = if (floatHeader) headerHeight else 0.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur.takeIf { floatHeader })
                 ) {
                     // ── QUICK PLAY BANNER: ALL DOWNLOADED SONGS ──
                     if (searchQuery.isBlank() && downloadedTracks.isNotEmpty()) {
@@ -394,6 +406,10 @@ fun DownloadedHubView(
                     }
                 }
             }
+        }
+        if (floatHeader) {
+            ScrollHeaderBlur(headerBlur, MaterialTheme.dynamicBackground, headerHeight = headerHeight)
+            header()
         }
     }
 

@@ -10,6 +10,8 @@ import com.auralis.music.data.network.RequestBudget
 import com.auralis.music.data.network.YouTubeBackoff
 import com.auralis.music.data.network.YouTubeCooldown
 import com.auralis.music.data.network.YouTubeTraffic
+import com.auralis.music.data.network.YouTubeSession
+import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +21,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -46,9 +49,10 @@ object DesktopStreamResolver {
             field = value
             org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor.setFetchIosClient("IOS" in value)
         }
-    @Volatile var quality = com.auralis.music.domain.model.AudioQuality.HIGH
+    @Volatile var quality = AudioQuality.HIGH
     private const val TAG = "DesktopStreamResolver"
     private const val EXTRACTION_BUDGET_MS = 15_000L
+    private const val PREMIUM_LOOKUP_TIMEOUT_MS = 12_000L
     /** Pause before the one in-lookup retry after a transient failure. */
     private const val RETRY_DELAY_MS = 1_500L
     /** Candidate streams checked per extraction (each check is one small media request). */
@@ -57,8 +61,11 @@ object DesktopStreamResolver {
     private const val PROBE_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
-    /** The quality and client set a link was resolved for; links from another profile aren't reused. */
-    val profileKey: String get() = "${quality.name}:${enabledClients.sorted().joinToString("+")}"
+    /** Keep account playback and its fallbacks scoped to the current connection. */
+    val profileKey: String
+        get() = "${quality.name}:${enabledClients.sorted().joinToString("+")}" +
+            if (YouTubeSession.isSignedIn) "$ACCOUNT_PROFILE${YouTubeSession.revision.value}" else ""
+    private const val ACCOUNT_PROFILE = ":youtube-account="
 
     // ---- media edge hosts that refused us --------------------------------------------------
 
@@ -93,6 +100,8 @@ object DesktopStreamResolver {
     private val links = StreamLinkCache({
         runCatching { java.io.File(com.auralis.music.util.desktopAppDataDir(), "stream-links.properties") }.getOrNull()
     })
+    private val accountLinks = StreamLinkCache({ null })
+    private fun linkCache(profile: String) = if (ACCOUNT_PROFILE in profile) accountLinks else links
 
     /** Per-video refresh generation: a refresh bumps it so older lookups can't publish over it. */
     private val epochs = ConcurrentHashMap<String, AtomicLong>()
@@ -103,7 +112,8 @@ object DesktopStreamResolver {
 
     fun cachedResource(videoId: String): PlaybackResource? {
         val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
-        return links.get(target, profileKey, RouteScope.current())?.takeIf { !hostBlocked(it.url) }
+        val profile = profileKey
+        return linkCache(profile).get(target, profile, RouteScope.current())?.takeIf { !hostBlocked(it.url) }
     }
 
     /** Videos YouTube refuses to anonymous viewers (age/account restricted), so they aren't retried. */
@@ -177,19 +187,19 @@ object DesktopStreamResolver {
         if (!DesktopPlaybackMatch.isVideoId(target)) return ResolutionResult.Failed(PlaybackFailure(FailureCategory.CONTENT_UNAVAILABLE, "resolve", detail = "not a YouTube video"))
         val profile = profileKey
         val route = RouteScope.current()
-        if (!refresh) links.get(target, profile, route)?.takeIf { !hostBlocked(it.url) }?.let { return ResolutionResult.Resolved(it) }
-        if (isRestricted(target)) return signedIn(target, profile, route)
+        if (!refresh) linkCache(profile).get(target, profile, route)?.takeIf { !hostBlocked(it.url) }?.let { return ResolutionResult.Resolved(it) }
+        val epoch = epochOf(target).get()
+        if (isRestricted(target)) return signedIn(target, profile, route, epoch)
             ?: ResolutionResult.Failed(PlaybackFailure(FailureCategory.RESTRICTED, "resolve", detail = "known restriction"))
         cooldownFailure("resolve")?.let { return it }
         val budget = budgetFor(priority, "resolve")
         if (budget.exhausted) return ResolutionResult.Failed(PlaybackFailure(FailureCategory.BUDGET_EXHAUSTED, "resolve", detail = budget.toString()))
-        val epoch = epochOf(target).get()
         val key = "$target|$profile|$route|$epoch"
         val result = audioFlights.await(key, priority) { ticket ->
             withContext(PlaybackIntentContext(budget)) { lookUp(target, profile, route, epoch, ticket, budget) }
         }
         if (result is ResolutionResult.Failed && result.failure.category in SIGN_IN_HELPS)
-            signedIn(target, profile, route)?.let { return it }
+            signedIn(target, profile, route, epoch)?.let { return it }
         return result
     }
 
@@ -200,19 +210,23 @@ object DesktopStreamResolver {
      * The video through the user's YouTube sign-in ([DesktopSignedInStream]), checked like any other
      * stream before it's handed to the player; null when signed out or YouTube still refuses.
      */
-    private suspend fun signedIn(target: String, profile: String, route: String): ResolutionResult? {
-        if (!DesktopSignedInStream.usable) return null
-        val stream = DesktopSignedInStream.resolve(target) ?: return null
+    private suspend fun signedIn(
+        target: String, profile: String, route: String, epoch: Long, premiumOnly: Boolean = false
+    ): ResolutionResult? {
+        if (ACCOUNT_PROFILE !in profile || profile != profileKey || !DesktopSignedInStream.usable) return null
+        val stream = DesktopSignedInStream.resolve(target, premiumOnly) ?: return null
+        if (profile != profileKey || hostBlocked(stream.url)) return null
         val status = probe(stream.url)
         if (!DesktopStreamProbe.playable(status)) {
             Log.w(TAG, "Signed-in stream for $target failed its audio check: ${FailureClassifier.classifyMedia(status, stream.url)}")
-            DesktopSignedInStream.onRejected()
+            if (!premiumOnly) DesktopSignedInStream.onRejected()
             return null
         }
         val resource = PlaybackResource(target, stream.url, FailureClassifier.expiresAtMs(stream.url) ?: (System.currentTimeMillis() + 3600_000L),
             stream.itag, stream.mimeType ?: PlaybackResource.mimeOf(stream.url), PlaybackResource.clenOf(stream.url), stream.client)
             .copy(profile = profile, route = route, sessionGeneration = NewPipeDownloader.sessionGeneration)
-        links.put(resource)
+        if (profile != profileKey) return null
+        if (epochOf(target).get() == epoch) accountLinks.put(resource)
         return ResolutionResult.Resolved(resource)
     }
 
@@ -229,6 +243,20 @@ object DesktopStreamResolver {
                 gate.withPermit(ticket) {
                     // Checked inside the gate: the cooldown may have started while this waited.
                     cooldownFailure("extract")?.let { return@withPermit Extraction.Skipped(it) }
+                    if (attempt == 1 && ACCOUNT_PROFILE in profile &&
+                        (profile.startsWith("HIGH:") || profile.startsWith("AUTO:"))) {
+                        // Leave time for the public extractor if Chromium is still warming up.
+                        val premium = withTimeoutOrNull(minOf(PREMIUM_LOOKUP_TIMEOUT_MS, budget.remainingMs() - 5_000L)) {
+                            try {
+                                signedIn(target, profile, route, epoch, premiumOnly = true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        if (premium != null) return@withPermit Extraction.Skipped(premium)
+                    }
                     if (!YouTubeBackoff.permit()) return@withPermit Extraction.Skipped(cooldownFailure("extract")
                         ?: ResolutionResult.Deferred(1_000L, PlaybackFailure(FailureCategory.RATE_LIMITED, "extract", detail = "trial in flight")))
                     extract(target, budget)
@@ -248,7 +276,7 @@ object DesktopStreamResolver {
                         return ResolutionResult.Failed(PlaybackFailure(FailureCategory.TRANSIENT, "resolve", detail = "session changed"))
                     val resource = outcome.resource.copy(profile = profile, route = route, sessionGeneration = session)
                     // A refresh started meanwhile: its link wins, this one isn't published.
-                    if (epochOf(target).get() == epoch) links.put(resource)
+                    if (epochOf(target).get() == epoch) linkCache(profile).put(resource)
                     Log.d(TAG, "Resolved $target in ${System.currentTimeMillis() - started}ms (attempt $attempt, itag ${resource.itag} ${resource.mimeType}, client ${resource.client}) ${budget}")
                     return ResolutionResult.Resolved(resource)
                 }
@@ -352,8 +380,10 @@ object DesktopStreamResolver {
         val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         synchronized(refreshLocks.computeIfAbsent(target) { Any() }) {
             // Another caller already refreshed past the failed link.
-            links.get(target, profileKey, RouteScope.current())?.takeIf { failedUrl != null && it.url != failedUrl }?.let { return it.url }
-            failedUrl?.let { links.removeIfUrl(target, it) } ?: links.remove(target)
+            cachedResource(target)?.takeIf { failedUrl != null && it.url != failedUrl }?.let { return it.url }
+            for (cache in listOf(links, accountLinks)) {
+                failedUrl?.let { cache.removeIfUrl(target, it) } ?: cache.remove(target)
+            }
             epochOf(target).incrementAndGet()
             // Repeated media 403s do not establish that the shared visitor session is bad.
             // Do not disrupt other lookups by resetting it automatically.
@@ -365,6 +395,7 @@ object DesktopStreamResolver {
     /** Forgets every looked-up stream (Settings' clear cache). */
     fun clearCache() {
         links.clear()
+        accountLinks.clear()
         videoCache.clear()
         restricted.clear()
         epochs.values.forEach { it.incrementAndGet() }
@@ -373,6 +404,7 @@ object DesktopStreamResolver {
     fun invalidate(videoId: String) {
         val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         links.remove(target)
+        accountLinks.remove(target)
         epochOf(target).incrementAndGet()
     }
 

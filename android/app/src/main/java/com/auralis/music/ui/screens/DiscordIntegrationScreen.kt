@@ -129,7 +129,7 @@ fun DiscordIntegrationScreen(
         }
     }
 
-    SettingsPage(title = str(R.string.discord_integration), onBack = onDismiss) {
+    SettingsPage(progressiveBlur = true, title = str(R.string.discord_integration), onBack = onDismiss) {
             item(key = "discord_account", contentType = "account") {
                 SettingsGroup(null) {
                     Row(

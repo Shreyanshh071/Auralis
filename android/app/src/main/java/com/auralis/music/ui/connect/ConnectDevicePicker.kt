@@ -22,7 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
+import com.auralis.music.ui.components.AuralisSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -128,7 +128,10 @@ fun ConnectDevicePickerSheet(
                         color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp
                     )
                 }
-                Switch(checked = syncAvailable && syncEnabled, enabled = syncAvailable, onCheckedChange = null)
+                AuralisSwitch(
+                    checked = syncAvailable && syncEnabled, enabled = syncAvailable,
+                    onCheckedChange = null, accent = accent, foreground = Color.White
+                )
             }
             Spacer(Modifier.height(12.dp))
             ConnectStatusLine(ui, accent)

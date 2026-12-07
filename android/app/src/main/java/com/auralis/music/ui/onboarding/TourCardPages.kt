@@ -7,7 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import com.auralis.music.ui.components.AuralisSwitch
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -118,27 +118,11 @@ private fun TourCardRow(card: TourCard, ink: Color, shape: RoundedCornerShape) {
         }
         when (trailing) {
             TourCardTrailing.Chevron -> Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ink.copy(alpha = .7f), modifier = Modifier.size(24.dp))
-            is TourCardTrailing.Toggle -> TourSwitch(trailing.checked, card.tile, ink)
+            is TourCardTrailing.Toggle -> AuralisSwitch(
+                trailing.checked, onCheckedChange = null, accent = card.tile,
+                foreground = ink, interactionSource = interactions, enabled = click != null
+            )
             TourCardTrailing.None -> Unit
-        }
-    }
-}
-
-/** Display-only switch; the whole card is the toggle target. */
-@Composable
-private fun TourSwitch(checked: Boolean, accent: Color, ink: Color) {
-    val reduced = LocalReducedMotion.current
-    val position by animateFloatAsState(if (checked) 1f else 0f,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = .7f, stiffness = 500f), label = "tour switch")
-    Box(Modifier.width(52.dp).height(32.dp).clip(RoundedCornerShape(16.dp))
-        .background(if (checked) accent else ink.copy(alpha = .08f))
-        .border(1.5.dp, if (checked) accent else ink.copy(alpha = .45f), RoundedCornerShape(16.dp))
-        .padding(4.dp)) {
-        Box(Modifier.align(Alignment.CenterStart).graphicsLayer { translationX = position * 20.dp.toPx() }
-            .size(24.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (checked) darkTint(accent) else ink.copy(alpha = .55f)), contentAlignment = Alignment.Center) {
-            Icon(if (checked) Icons.Rounded.Check else Icons.Rounded.Close, null,
-                tint = if (checked) accent else Color(0xFF1C1A1A), modifier = Modifier.size(15.dp))
         }
     }
 }

@@ -79,12 +79,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -283,7 +282,7 @@ fun ClassicPlayerView(
     AdaptivePlayerBody(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .windowInsetsPadding(playerStatusBarInsets)
             .pointerInput(heroActionsEnabled) {
                 if (!heroActionsEnabled) return@pointerInput
                 // Swipe UP opens the queue. Only an upward drag is claimed: detectVerticalDragGestures
@@ -2006,7 +2005,7 @@ fun ClassicPlayerContainer(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding(),
+            .windowInsetsPadding(playerNavigationBarInsets),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -2309,7 +2308,7 @@ private fun ClassicLyricsContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+            .then(if (applyStatusBarPadding) Modifier.windowInsetsPadding(playerStatusBarInsets) else Modifier)
     ) {
         if (showHeader) {
             Row(
@@ -2682,7 +2681,7 @@ internal fun ClassicQueueContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+            .then(if (applyStatusBarPadding) Modifier.windowInsetsPadding(playerStatusBarInsets) else Modifier)
     ) {
         if (showHeader) {
             Row(

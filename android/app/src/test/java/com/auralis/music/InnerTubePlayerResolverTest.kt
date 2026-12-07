@@ -4,11 +4,26 @@ import com.auralis.music.data.network.AudioStreamResolver
 import com.auralis.music.data.network.InnerTubePlayerResolver
 import com.auralis.music.data.network.PlayerJsCache
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InnerTubePlayerResolverTest {
+
+    @Test
+    fun testPremiumAudioRequiresAnOfferedPlayableFormat() {
+        val formats = JSONArray()
+            .put(JSONObject().put("itag", 251).put("mimeType", "audio/webm").put("bitrate", 160_000).put("url", "standard"))
+        assertNull(InnerTubePlayerResolver.pickSignedInAudio(formats, premiumOnly = true))
+
+        formats.put(JSONObject().put("itag", 774).put("mimeType", "audio/webm").put("bitrate", 290_000))
+        formats.put(JSONObject().put("itag", 141).put("mimeType", "audio/mp4").put("bitrate", 256_000).put("signatureCipher", "cipher"))
+        assertEquals(141, InnerTubePlayerResolver.pickSignedInAudio(formats, premiumOnly = true)?.getInt("itag"))
+    }
 
     @Test
     fun testColdTracksResolutionTimings() = runBlocking {

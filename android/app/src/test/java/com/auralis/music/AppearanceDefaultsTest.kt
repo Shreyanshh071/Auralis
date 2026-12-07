@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
 import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.ImmersiveBlendTarget
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +55,37 @@ class AppearanceDefaultsTest {
         assertTrue(settings.showTopPlaylist)
         preferences[AppearanceSettingsDataStore.PLAYER_DESIGN] = "Immersive player"
         assertEquals("Immersive player", AppearanceSettingsDataStore.fromPreferences(preferences).playerDesign)
+    }
+
+    @Test
+    fun `player system bars are separate saved preferences`() {
+        val statusOnly = AppearanceSettingsDataStore.fromPreferences(
+            mutablePreferencesOf(AppearanceSettingsDataStore.HIDE_STATUS_BAR_ON_FULLSCREEN to true)
+        )
+        assertTrue(statusOnly.hideStatusBarOnFullscreen)
+        assertFalse(statusOnly.hideNavigationBarInPlayer)
+
+        val navigationOnly = AppearanceSettingsDataStore.fromPreferences(
+            mutablePreferencesOf(AppearanceSettingsDataStore.HIDE_NAVIGATION_BAR_IN_PLAYER to true)
+        )
+        assertFalse(navigationOnly.hideStatusBarOnFullscreen)
+        assertTrue(navigationOnly.hideNavigationBarInPlayer)
+    }
+
+    @Test
+    fun `immersive blend accepts individual choices and preserves all off`() {
+        val key = AppearanceSettingsDataStore.IMMERSIVE_BLEND_TARGETS
+        val preferences = mutablePreferencesOf(key to setOf("PLAY_PAUSE", "VOLUME", "unknown"))
+        assertEquals(
+            setOf(ImmersiveBlendTarget.PLAY_PAUSE, ImmersiveBlendTarget.VOLUME),
+            AppearanceSettingsDataStore.fromPreferences(preferences).immersiveBlendTargets
+        )
+        preferences[key] = emptySet()
+        assertTrue(AppearanceSettingsDataStore.fromPreferences(preferences).immersiveBlendTargets.isEmpty())
+        assertEquals(
+            ImmersiveBlendTarget.entries.toSet(),
+            AppearanceSettingsDataStore.fromPreferences(emptyPreferences()).immersiveBlendTargets
+        )
     }
 
     @Test

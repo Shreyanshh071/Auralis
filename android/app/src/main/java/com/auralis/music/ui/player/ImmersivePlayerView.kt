@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.zIndex
 import com.auralis.music.data.parser.WordTiming
 import com.auralis.music.domain.model.LyricLine
+import com.auralis.music.domain.model.ImmersiveBlendTarget
+import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
@@ -75,13 +77,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -565,7 +565,7 @@ fun ImmersivePlayerContainer(
             modifier = Modifier
                 .fillMaxWidth()
                 // Behind the status bar and the handle strip, so both read on a white cover.
-                .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = HANDLE_STRIP_HEIGHT + 20.dp)))
+                .windowInsetsTopHeight(playerStatusBarInsets.add(WindowInsets(top = HANDLE_STRIP_HEIGHT + 20.dp)))
                 .graphicsLayer { alpha = (1f - 0.6f * heroProgress.value) * sheetChromeAlpha(sheetProgress()) }
                 .background(
                     Brush.verticalGradient(
@@ -578,8 +578,8 @@ fun ImmersivePlayerContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = sheetChromeAlpha(sheetProgress()) }
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(playerStatusBarInsets)
+                .windowInsetsPadding(playerNavigationBarInsets)
         ) {
             ImmersiveHandleStrip(
                 originText = str(
@@ -1081,6 +1081,7 @@ private fun ImmersiveTitleBlock(
     onArtistClick: ((Artist) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val blendArtist = ImmersiveBlendTarget.ARTIST in LocalAppearanceSettings.current.immersiveBlendTargets
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -1113,12 +1114,11 @@ private fun ImmersiveTitleBlock(
                 )
                 Text(
                     text = shown.artist,
-                    // Takes the cover's colour from the backdrop behind it.
-                    color = VibrantInk,
+                    color = if (blendArtist) VibrantInk else Color.White.copy(alpha = 0.62f),
                     fontSize = 18.sp * fit.artistScale,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.vibrantChrome().clickable(
+                    modifier = Modifier.vibrantChrome(blendArtist).clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
@@ -1224,6 +1224,7 @@ private fun ImmersiveCircleGlyph(
     onClick: () -> Unit,
     enabled: Boolean = true
 ) {
+    val blend = ImmersiveBlendTarget.UTILITIES in LocalAppearanceSettings.current.immersiveBlendTargets
     val haptic = LocalHapticFeedback.current
     Box(
         modifier = Modifier
@@ -1241,7 +1242,12 @@ private fun ImmersiveCircleGlyph(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (blend) VibrantInk else Color.White,
+            modifier = Modifier.size(19.dp).vibrantChrome(blend)
+        )
     }
 }
 
@@ -1635,6 +1641,7 @@ private fun ImmersiveScrubber(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val blend = ImmersiveBlendTarget.PROGRESS in LocalAppearanceSettings.current.immersiveBlendTargets
     val posMs = positionState.value
     // Where the finger last was. The position state only reports the scrub point while
     // scrubbing is on, so it can't be read back after scrubbing has been switched off.
@@ -1656,12 +1663,11 @@ private fun ImmersiveScrubber(
         currentPosMs = posMs,
         totalDurationMs = durationMs,
         sliderStyle = sliderStyle,
-        // The played part stays white; the rest of the bar and the times take the cover's colour.
         activeTrackColor = Color.White,
-        inactiveTrackColor = VibrantInk.copy(alpha = 0.4f),
+        inactiveTrackColor = if (blend) VibrantInk.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.28f),
         thumbColor = Color.White,
-        textColor = VibrantInk,
-        modifier = modifier.fillMaxWidth().vibrantChrome()
+        textColor = if (blend) VibrantInk else Color.White.copy(alpha = 0.65f),
+        modifier = modifier.fillMaxWidth().vibrantChrome(blend)
     )
 }
 
@@ -1674,6 +1680,9 @@ private fun ImmersiveTransportRow(
     onNext: () -> Unit,
     playTouchSize: Dp = PLAY_TOUCH_SIZE
 ) {
+    val blendTargets = LocalAppearanceSettings.current.immersiveBlendTargets
+    val blendPlayPause = ImmersiveBlendTarget.PLAY_PAUSE in blendTargets
+    val blendSkip = ImmersiveBlendTarget.SKIP in blendTargets
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceAround,
@@ -1683,18 +1692,24 @@ private fun ImmersiveTransportRow(
             icon = R.drawable.ic_transport_previous,
             contentDescription = str(R.string.previous),
             size = SKIP_GLYPH_SIZE,
+            blend = blendSkip,
             heightScale = 0.85f,
             onClick = onPrevious
         )
         if (isLoading) {
             Box(Modifier.size(playTouchSize), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(38.dp))
+                CircularProgressIndicator(
+                    color = if (blendPlayPause) VibrantInk else Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(38.dp).vibrantChrome(blendPlayPause)
+                )
             }
         } else {
             TransportGlyph(
                 icon = if (isPlaying) R.drawable.ic_transport_pause else R.drawable.ic_transport_play,
                 contentDescription = if (isPlaying) str(R.string.pause) else str(R.string.play),
                 size = PLAY_GLYPH_SIZE,
+                blend = blendPlayPause,
                 touchSize = playTouchSize,
                 onClick = onPlayPause
             )
@@ -1703,6 +1718,7 @@ private fun ImmersiveTransportRow(
             icon = R.drawable.ic_transport_next,
             contentDescription = str(R.string.next),
             size = SKIP_GLYPH_SIZE,
+            blend = blendSkip,
             heightScale = 0.85f,
             onClick = onNext
         )
@@ -1714,6 +1730,7 @@ private fun TransportGlyph(
     @androidx.annotation.DrawableRes icon: Int,
     contentDescription: String,
     size: Dp,
+    blend: Boolean,
     onClick: () -> Unit,
     touchSize: Dp = size,
     heightScale: Float = 1f
@@ -1743,13 +1760,14 @@ private fun TransportGlyph(
         Icon(
             painter = androidx.compose.ui.res.painterResource(icon),
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = if (blend) VibrantInk else Color.White,
             modifier = Modifier
                 .size(size)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale * heightScale
                 }
+                .vibrantChrome(blend)
         )
     }
 }
@@ -1787,15 +1805,16 @@ private fun ImmersiveVolumeRow() {
 
 @Composable
 private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Unit, onFinish: () -> Unit) {
-    // The speakers and the bar take the cover's colour from the backdrop.
+    val blend = ImmersiveBlendTarget.VOLUME in LocalAppearanceSettings.current.immersiveBlendTargets
+    val ink = if (blend) VibrantInk else Color.White.copy(alpha = 0.9f)
     Row(
-        modifier = Modifier.fillMaxWidth().vibrantChrome(),
+        modifier = Modifier.fillMaxWidth().vibrantChrome(blend),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             Icons.AutoMirrored.Rounded.VolumeDown,
             contentDescription = null,
-            tint = VibrantInk,
+            tint = ink,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(10.dp))
@@ -1806,8 +1825,8 @@ private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Un
             activeHeight = 10.dp,
             onChange = onChange,
             onFinish = onFinish,
-            trackColor = VibrantInk.copy(alpha = 0.32f),
-            fillColor = VibrantInk,
+            trackColor = if (blend) VibrantInk.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.22f),
+            fillColor = ink,
             activeFillColor = Color.White,
             modifier = Modifier.weight(1f)
         )
@@ -1815,7 +1834,7 @@ private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Un
         Icon(
             Icons.AutoMirrored.Rounded.VolumeUp,
             contentDescription = null,
-            tint = VibrantInk,
+            tint = ink,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -1859,6 +1878,7 @@ private fun RoundActionGlyph(
     highlighted: Boolean,
     onClick: () -> Unit
 ) {
+    val blend = ImmersiveBlendTarget.UTILITIES in LocalAppearanceSettings.current.immersiveBlendTargets
     val haptic = LocalHapticFeedback.current
     val disc by animateFloatAsState(if (highlighted) 0.20f else 0f, tween(180), label = "actionDisc")
     Box(
@@ -1876,12 +1896,11 @@ private fun RoundActionGlyph(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        // Tinted by the cover like Apple Music's; full white while its panel is open.
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (highlighted) Color.White else VibrantInk,
-            modifier = Modifier.size(26.dp).vibrantChrome()
+            tint = if (blend && !highlighted) VibrantInk else Color.White,
+            modifier = Modifier.size(26.dp).vibrantChrome(blend)
         )
     }
 }

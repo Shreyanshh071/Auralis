@@ -111,7 +111,7 @@ fun StorageSettingsScreen(
         if (idx >= 0) idx else 2 // Default 537 MB
     }
 
-    SettingsPage(title = str(R.string.storage), onBack = onDismiss, modifier = modifier) {
+    SettingsPage(progressiveBlur = true, title = str(R.string.storage), onBack = onDismiss, modifier = modifier) {
         // 1. STORAGE (DOWNLOADS)
         item {
             SettingsGroup(str(R.string.storage)) {

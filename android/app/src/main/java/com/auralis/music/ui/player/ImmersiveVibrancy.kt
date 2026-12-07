@@ -29,7 +29,7 @@ private const val VIBRANT_FLOOR = 0.4f
  * The blend only reaches what is drawn into the same layer, so nothing between this and the
  * backdrop may composite offscreen (they don't at rest; a fading parent briefly does).
  */
-internal fun Modifier.vibrantChrome(): Modifier = drawWithCache {
+internal fun Modifier.vibrantChrome(enabled: Boolean): Modifier = if (!enabled) this else drawWithCache {
     val floor = obtainGraphicsLayer().apply {
         blendMode = BlendMode.Plus
         alpha = VIBRANT_FLOOR

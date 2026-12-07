@@ -1,5 +1,7 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.components.AuralisSwitch
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,7 +52,7 @@ fun PlaylistSyncDialog(playlist: Playlist, engine: PlaylistSyncEngine, onDismiss
                             else "Keeps a private copy on ${service.label}",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = on, enabled = !busy, onCheckedChange = { turnOn ->
+                    AuralisSwitch(checked = on, enabled = !busy, onCheckedChange = { turnOn ->
                         pending = service to turnOn; busy = true; error = null
                         scope.launch {
                             try {

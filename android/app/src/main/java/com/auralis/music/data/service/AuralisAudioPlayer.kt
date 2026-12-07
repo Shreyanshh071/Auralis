@@ -1023,19 +1023,13 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 try {
                     val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track)
                     if (recordingId != null) {
-                        // Start both engines without waiting for a slow extraction.
-                        // A ready native stream can still win while the web page loads.
+                        val quality = currentAudioQuality
+                        // Give authenticated audio time to resolve before starting the web player.
+                        // The normal extraction can still win while the web page loads.
                         val preparation = scope.async(Dispatchers.IO) {
                             // Nothing that fails here may end the app: the web engine still plays the song.
                             try {
-                                AudioStreamResolver.resolveAudioStream(
-                                    videoId = track.id,
-                                    title = track.title,
-                                    artist = track.artist,
-                                    quality = currentAudioQuality,
-                                    context = appContext,
-                                    duration = track.duration
-                                )
+                                resolvePlaybackStream(track, recordingId, quality)
                             } catch (e: Throwable) {
                                 if (e is CancellationException) throw e
                                 Log.w("AuralisPlayback", "[Resolver] Native stream failed: ${e.javaClass.simpleName} - ${e.message}")
@@ -1043,7 +1037,10 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                         }
                         nativeStreamPreparation = preparation
-                        directUrl = withTimeoutOrNull(250L) { preparation.await() }
+                        val startupWait = if (AudioStreamResolver.prefersPremium(quality)) {
+                            AudioStreamResolver.PREMIUM_LOOKUP_TIMEOUT_MS + 250L
+                        } else 250L
+                        directUrl = withTimeoutOrNull(startupWait) { preparation.await() }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -1180,6 +1177,18 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
     private var prefetchJob: Job? = null
 
+    private suspend fun resolvePlaybackStream(
+        track: Track, recordingId: String, quality: com.auralis.music.domain.model.AudioQuality
+    ): String? = AudioStreamResolver.resolvePremiumPlaybackStream(recordingId, quality)
+        ?: AudioStreamResolver.resolveAudioStream(
+            videoId = track.id,
+            title = track.title,
+            artist = track.artist,
+            quality = quality,
+            context = appContext,
+            duration = track.duration
+        )
+
     fun prefetchTrack(track: Track?) {
         if (track == null) return
         prefetchJob?.cancel()
@@ -1195,16 +1204,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 } else {
                     // Spotify-catalog songs carry a Spotify id; match the YouTube recording first, as play() does,
                     // or the next song never preloads and crossfade/AutoMix/gapless have nothing to mix into.
-                    com.auralis.music.data.network.AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
-                    com.auralis.music.data.network.AudioStreamResolver.resolveAudioStream(
-                        videoId = track.id,
-                        title = track.title,
-                        artist = track.artist,
-                        quality = currentAudioQuality,
-                        context = appContext,
-                        duration = track.duration
-                    )
-
+                    val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
+                    resolvePlaybackStream(track, recordingId, currentAudioQuality)
                 }
 
                 // 🚀 TRUE GAPLESS PLAYBACK PRE-BUFFERING

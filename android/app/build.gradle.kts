@@ -208,6 +208,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.transformer)
     implementation("androidx.media:media:1.7.0")
     implementation("androidx.browser:browser:1.8.0")
 

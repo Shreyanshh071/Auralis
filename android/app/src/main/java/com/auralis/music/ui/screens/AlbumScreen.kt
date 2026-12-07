@@ -1,5 +1,13 @@
 package com.auralis.music.ui.screens
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
 import com.auralis.music.ui.components.contextMenuAnchor
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -35,6 +43,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -136,7 +146,9 @@ fun AlbumScreen(
     val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
     val pageBackground = MaterialTheme.dynamicBackground
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var titleBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     // Records the list alone, for the frost under the pinned bar.
+    val headerBlur = rememberScrollHeaderBlur()
     val listBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val isSaved = savedAlbums.any { it.id == album.id || it.title.equals(album.title, ignoreCase = true) }
 
@@ -148,7 +160,7 @@ fun AlbumScreen(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop),
+            modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -176,7 +188,8 @@ fun AlbumScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.onGloballyPositioned { titleBottom = it.positionInRoot().y + it.size.height }
                     )
                     if (!album.author.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -321,8 +334,13 @@ fun AlbumScreen(
             }
         }
 
-        ArtistFloatingButtons(
+        ScrollHeaderBlur(headerBlur, pageBackground, headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp)
+        ArtworkFloatingButtons(
             backdrop = listBackdrop,
+            listState = listState,
+            title = album.title,
+            artwork = album.thumbnail,
+            titleBottom = { titleBottom },
             onBack = onBack,
             onShare = {
                 val shareText = str(R.string.listen_to_x_by_x_on_auralis_music_downlo, album.title, album.author ?: "Various Artists")

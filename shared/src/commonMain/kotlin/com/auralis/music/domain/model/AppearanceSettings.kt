@@ -12,6 +12,7 @@ data class AppearanceSettings(
     val liquidGlass: Boolean = false,
     /** App style Frost: the glass surfaces become a flat, heavily blurred veil (no lens, rim or shadow). */
     val frostGlass: Boolean = false,
+    val progressiveHeaderBlur: Boolean = false,
 
     // ── Mini-player ──
     val miniPlayerDesign: String = "New mini player",
@@ -38,9 +39,11 @@ data class AppearanceSettings(
     val inlineLyricsImmersive: Boolean = true,
     val playerButtonColors: String = "Default",
     val playerSliderStyle: String = "Wavy",
+    val immersiveBlendTargets: Set<ImmersiveBlendTarget> = ImmersiveBlendTarget.entries.toSet(),
     val showDownloadButton: Boolean = true,
     val enableSwipeToChangeSong: Boolean = true,
     val miniPlayerSwipeSensitivity: Int = 73,
+    val hideNavigationBarInPlayer: Boolean = false,
 
     // ── Lyrics ──
     val experimentalLyrics: Boolean = false,
@@ -81,6 +84,15 @@ data class AppearanceSettings(
     /** Only Spicy Lyrics keeps the experimental view; every other style uses the Vivi Music port. */
     val shouldUseExperimentalLyrics: Boolean
         get() = LyricsAnimationMode.fromDisplayName(lyricsAnimation) == LyricsAnimationMode.SPICY_LYRICS
+}
+
+enum class ImmersiveBlendTarget {
+    PLAY_PAUSE,
+    SKIP,
+    PROGRESS,
+    VOLUME,
+    UTILITIES,
+    ARTIST
 }
 
 /** Spicy Lyrics plus the lyric styles ported from Vivi Music. */
