@@ -4,6 +4,7 @@ import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
 import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,8 +39,12 @@ import androidx.compose.material.icons.filled.HideImage
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LinearScale
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Swipe
@@ -47,6 +52,8 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.ViewModule
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
 import com.auralis.music.domain.model.MiniPlayerDesign
+import com.auralis.music.domain.model.ImmersiveBlendTarget
+import com.auralis.music.domain.model.PlayerDesign
 import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.ui.player.PlayerBackgroundStyle
 import com.auralis.music.ui.theme.AuralisPushedPage
@@ -97,11 +106,13 @@ fun AppearanceScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var launcherIcon by remember(context) { mutableStateOf(LauncherIcon.current(context)) }
     val scope = rememberCoroutineScope()
     val dataStore = remember { AppearanceSettingsDataStore(context.applicationContext) }
     val initialSettings = com.auralis.music.ui.theme.LocalAppearanceSettings.current
     val settings by dataStore.settingsFlow.collectAsState(initial = initialSettings)
     val expandedMiniPlayer = settings.miniPlayerDesign == MiniPlayerDesign.EXPANDED.displayName
+    val isImmersivePlayer = PlayerDesign.fromDisplayName(settings.playerDesign) == PlayerDesign.IMMERSIVE
 
     fun update(transform: AppearanceSettings.() -> AppearanceSettings) {
         scope.launch {
@@ -165,6 +176,7 @@ fun AppearanceScreen(
     val themePush = rememberPushProgress(showThemeAndColors || showLyricsSettings || showSpotifySignIn)
 
     SettingsPage(
+        progressiveBlur = true,
         title = str(R.string.appearance),
         onBack = onDismiss,
         modifier = modifier.auralisPushParent(themePush)
@@ -177,6 +189,21 @@ fun AppearanceScreen(
                     subtitle = "${com.auralis.music.ui.i18n.UiLabels.of(settings.appTheme)} • ${com.auralis.music.ui.i18n.UiLabels.of(settings.colorPalette)}",
                     onClick = { showThemeAndColors = true }
                 )
+                AppearanceClickableItem(
+                    icon = Icons.Default.GridView,
+                    title = str(R.string.appearance_app_icon),
+                    subtitle = str(launcherIcon.label),
+                    onClick = { activeDialog = AppearanceDialogType.APP_ICON }
+                )
+                if (settings.liquidGlass && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    AppearanceSwitchItem(
+                        icon = Icons.Default.VisibilityOff,
+                        title = str(R.string.progressive_header_blur),
+                        subtitle = str(R.string.progressive_header_blur_summary),
+                        isChecked = settings.progressiveHeaderBlur,
+                        onCheckedChange = { update { copy(progressiveHeaderBlur = it) } }
+                    )
+                }
                 AppearanceSwitchItem(
                     icon = Icons.Default.Speed,
                     title = str(R.string.enable_high_refresh_rate),
@@ -255,8 +282,6 @@ fun AppearanceScreen(
                     if (it == PlayerBackgroundStyle.APPLE_MUSIC) PlayerBackgroundStyle.GRADIENT else it
                 }
                 // The immersive player draws its own backdrop from the cover, so the style has no effect there.
-                val isImmersivePlayer = com.auralis.music.domain.model.PlayerDesign.fromDisplayName(settings.playerDesign) ==
-                    com.auralis.music.domain.model.PlayerDesign.IMMERSIVE
                 AppearanceClickableItem(
                     icon = Icons.Default.GridView,
                     title = str(R.string.player_background_style),
@@ -281,6 +306,44 @@ fun AppearanceScreen(
                     isChecked = settings.enableSwipeToChangeSong,
                     onCheckedChange = { update { copy(enableSwipeToChangeSong = it) } }
                 )
+                AppearanceSwitchItem(
+                    icon = Icons.Default.VisibilityOff,
+                    title = str(R.string.hide_status_bar_in_player),
+                    subtitle = str(R.string.hide_status_bar_in_player_description),
+                    isChecked = settings.hideStatusBarOnFullscreen,
+                    onCheckedChange = { hidden -> scope.launch { dataStore.setHideStatusBarInPlayer(hidden) } }
+                )
+                AppearanceSwitchItem(
+                    icon = Icons.Default.VisibilityOff,
+                    title = str(R.string.hide_navigation_bar_in_player),
+                    subtitle = str(R.string.hide_navigation_bar_in_player_description),
+                    isChecked = settings.hideNavigationBarInPlayer,
+                    onCheckedChange = { hidden -> scope.launch { dataStore.setHideNavigationBarInPlayer(hidden) } }
+                )
+            }
+        }
+
+        if (isImmersivePlayer) {
+            item(key = "hdr_immersive_blend") {
+                SettingsGroup(str(R.string.immersive_player_blend)) {
+                    for (target in ImmersiveBlendTarget.entries) {
+                        val (icon, label) = when (target) {
+                            ImmersiveBlendTarget.PLAY_PAUSE -> Icons.Default.PlayArrow to R.string.immersive_blend_play_pause
+                            ImmersiveBlendTarget.SKIP -> Icons.Default.SkipNext to R.string.immersive_blend_skip
+                            ImmersiveBlendTarget.PROGRESS -> Icons.Default.LinearScale to R.string.immersive_blend_progress
+                            ImmersiveBlendTarget.VOLUME -> Icons.AutoMirrored.Filled.VolumeUp to R.string.immersive_blend_volume
+                            ImmersiveBlendTarget.UTILITIES -> Icons.Default.MoreHoriz to R.string.immersive_blend_utilities
+                            ImmersiveBlendTarget.ARTIST -> Icons.Default.Person to R.string.artist_name
+                        }
+                        AppearanceSwitchItem(
+                            icon = icon,
+                            title = str(label),
+                            subtitle = if (target == ImmersiveBlendTarget.UTILITIES) str(R.string.immersive_blend_utilities_description) else null,
+                            isChecked = target in settings.immersiveBlendTargets,
+                            onCheckedChange = { enabled -> scope.launch { dataStore.setImmersiveBlendTarget(target, enabled) } }
+                        )
+                    }
+                }
             }
         }
 
@@ -473,6 +536,25 @@ fun AppearanceScreen(
 
     // ── OPTION SELECTION DIALOGS ──
     when (activeDialog) {
+        AppearanceDialogType.APP_ICON -> {
+            val changeFailed = str(R.string.app_icon_change_failed)
+            LauncherIconPicker(
+                selected = launcherIcon,
+                onSelect = { icon ->
+                    if (icon != launcherIcon) {
+                        try {
+                            icon.enable(context)
+                            launcherIcon = icon
+                        } catch (error: IllegalArgumentException) {
+                            Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
+                        } catch (error: SecurityException) {
+                            Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onDismiss = { activeDialog = null }
+            )
+        }
         AppearanceDialogType.THEME -> {
             AppearanceOptionsDialog(
                 title = str(R.string.theme),
@@ -777,6 +859,7 @@ fun AppearanceScreen(
 }
 
 private enum class AppearanceDialogType {
+    APP_ICON,
     THEME,
     MINI_PLAYER_DESIGN,
     MINI_PLAYER_BG,

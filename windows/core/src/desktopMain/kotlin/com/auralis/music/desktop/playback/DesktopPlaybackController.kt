@@ -68,6 +68,13 @@ class DesktopPlaybackController(
         resolveJioSaavn ?: if (resolveStream === DEFAULT_RESOLVE) DesktopJioSaavnAudio::find320 else null
     private val resolveSoundCloud: (suspend (Track) -> String?)? =
         resolveSoundCloud ?: if (resolveStream === DEFAULT_RESOLVE) DesktopSoundCloudAudio::find else null
+    private val resolveLossless: (suspend (Track) -> com.auralis.music.domain.model.ResolvedLosslessStream?)? =
+        if (resolveStream === DEFAULT_RESOLVE) { track ->
+            val cfg = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+            if (cfg.enabled && cfg.sources.any { it.enabled }) {
+                com.auralis.music.data.network.LosslessSourceResolver.default.resolve(track, cfg.sources)
+            } else null
+        } else null
     /** Stream lookups with their reasons; tests' plain resolvers are wrapped (null = unknown failure). */
     private val resolveDetailed: suspend (String, RequestPriority) -> ResolutionResult =
         if (resolveStream === DEFAULT_RESOLVE) { id, priority -> DesktopStreamResolver.resolveResult(id, priority) }
@@ -306,13 +313,32 @@ class DesktopPlaybackController(
 
     fun toggleShuffle() = setShuffle(!shuffleEngaged)
 
+    /**
+     * The device-wide shuffle switch, like Spotify's: it reorders what's playing around the
+     * current song, stays on for every list played afterwards, and (saved by the app) survives
+     * restarts. With nothing loaded it only flips the mode.
+     */
     fun setShuffle(on: Boolean) {
         if (connect(com.auralis.music.data.connect.ConnectIntent.Shuffle(on))) return
         if (roomControl != null || on == shuffleEngaged) return
-        if (on) shuffleUpcoming() else {
+        if (on) {
+            if (_queue.value.current == null) shuffleEngaged = true else shuffleUpcoming()
+        } else {
             shuffleEngaged = false
             _queue.value = _queue.value.inSourceOrder(unshuffledTracks)
         }
+    }
+
+    /** The list in the order it was started: what turning shuffle off goes back to. */
+    val shuffleSourceOrder: List<Track> get() = unshuffledTracks
+
+    /**
+     * Brings the shuffle switch back at launch. The restored queue is already in its shuffled
+     * order, so nothing is reshuffled; [sourceOrder] is what turning shuffle off returns to.
+     */
+    fun restoreShuffleMode(on: Boolean, sourceOrder: List<Track> = emptyList()) {
+        shuffleEngaged = on
+        unshuffledTracks = if (on) sourceOrder else emptyList()
     }
 
     fun syncRoomQueue(tracks: List<Track>, index: Int) {
@@ -415,7 +441,7 @@ class DesktopPlaybackController(
     /** The address handed to libVLC for the current song. */
     @Volatile private var currentLocalUrl: String? = null
     /** Where a song's audio comes from, in the order they are tried. */
-    enum class AudioSource { OFFLINE, YOUTUBE, JIOSAAVN, SOUNDCLOUD }
+    enum class AudioSource { OFFLINE, LOSSLESS, YOUTUBE, JIOSAAVN, SOUNDCLOUD }
 
     /**
      * The current song's source, what YouTube said about it, and every source this intent already
@@ -573,6 +599,23 @@ class DesktopPlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             _resolving.value = true
+            if (from == AudioSource.LOSSLESS) {
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                val fallbackChoice = try {
+                    chooseStream(track, intentBudget ?: com.auralis.music.data.network.RequestBudget(
+                        com.auralis.music.data.network.RequestBudget.newId(), "fallback"), skipLossless = true)
+                } finally { _resolving.value = false }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (_queue.value.current?.id != track.id) return@launch
+                val fallbackUrl = fallbackChoice.url
+                if (fallbackUrl == null) {
+                    unavailable(track, fallbackChoice.youtube ?: SLOW_YOUTUBE, position, tried + fallbackChoice.tried)
+                } else {
+                    com.auralis.music.util.Log.w("DesktopPlayback", "Switching ${track.id} from lossless to ${fallbackChoice.source.name.lowercase()} at ${position}ms: $failure")
+                    startSource(track, ActiveSource(track.id, fallbackChoice.source, fallbackChoice.youtube, tried + fallbackChoice.tried), fallbackUrl, position, intentBudget)
+                }
+                return@launch
+            }
             val lookup = try { lookUpAlternate(track, tried) } finally { _resolving.value = false }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (_queue.value.current?.id != track.id) return@launch
@@ -601,15 +644,42 @@ class DesktopPlaybackController(
     private fun playAllowed(track: Track, list: List<Track>, automatic: Boolean) {
         if (intercepted("play_track", track)) return
         if (connect(com.auralis.music.data.connect.ConnectIntent.Load(list.ifEmpty { listOf(track) }, list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)))) return
-        autoRadio.reset(automatic)
-        pendingResumeMs = null
         val supplied = list.ifEmpty { listOf(track) }
         val unique = if (preventDuplicates) supplied.distinctBy { it.id } else supplied
+        if (shuffleEngaged && playWithinShuffle(track, unique)) return
+        autoRadio.reset(automatic)
+        pendingResumeMs = null
         unshuffledTracks = unique.toList()
         val tracks = if (shuffleEngaged) listOf(track) + unique.filter { it.id != track.id }.shuffled() else unique
         val index = tracks.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
         consecutiveFailures = 0
         load(Queue(tracks, index))
+    }
+
+    /**
+     * Picking another song from the list already playing shuffled keeps the shuffled order (only
+     * switching shuffle on or off reshuffles): [track] moves up to play now, and everything still
+     * to come keeps its order behind it. False when [list] is a different list.
+     */
+    private fun playWithinShuffle(track: Track, list: List<Track>): Boolean {
+        val q = _queue.value
+        if (q.current == null || list.size <= 1) return false
+        val ids = list.map { it.id }
+        val sameList = (unshuffledTracks.size >= ids.size && unshuffledTracks.take(ids.size).map { it.id } == ids) ||
+            q.tracks.map { it.id } == ids
+        if (!sameList) return false
+        val target = (q.index + 1 until q.tracks.size).firstOrNull { q.tracks[it].id == track.id }
+            ?: q.tracks.indices.firstOrNull { q.tracks[it].id == track.id }
+            ?: return false
+        pendingResumeMs = null
+        consecutiveFailures = 0
+        if (target == q.index) { load(q); return true }
+        val heard = q.listenedIndices + q.index
+        val order = q.tracks.indices.filter { it != target }.toMutableList()
+        val insertAt = order.indexOf(q.index) + 1
+        order.add(insertAt, target)
+        load(Queue(order.map { q.tracks[it] }, insertAt, order.indices.filter { order[it] in heard }.toSet()))
+        return true
     }
 
     fun togglePlayPause() {
@@ -872,7 +942,27 @@ class DesktopPlaybackController(
      * first playable answer wins: a slow extraction (or a Spotify import's search) would otherwise
      * leave silence for the intent's whole allowance.
      */
-    private suspend fun chooseStream(track: Track, intentBudget: com.auralis.music.data.network.RequestBudget): Choice = kotlinx.coroutines.coroutineScope {
+    private suspend fun chooseStream(
+        track: Track,
+        intentBudget: com.auralis.music.data.network.RequestBudget,
+        skipLossless: Boolean = false
+    ): Choice = kotlinx.coroutines.coroutineScope {
+        if (!skipLossless && resolveLossless != null && DesktopStreamResolver.quality != AudioQuality.LOW) {
+            val resolved = try {
+                resolveLossless.invoke(track)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (resolved != null) {
+                com.auralis.music.data.network.NetworkClientProvider.registerStreamHeaders(resolved.url, resolved.headers)
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, resolved)
+                com.auralis.music.util.Log.i("DesktopPlayback", "Selected lossless (${resolved.sourceName}: ${resolved.qualityLabel()}) for ${track.id}")
+                return@coroutineScope Choice(AudioSource.LOSSLESS, resolved.url, null, setOf(AudioSource.LOSSLESS))
+            }
+        }
+        com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
         val youtube = async { lookUpYouTube(track, intentBudget) }
         val quick = if (hasAlternates) kotlinx.coroutines.withTimeoutOrNull(HEDGE_AFTER_MS) { youtube.await() } else youtube.await()
         if (quick != null) {
@@ -926,7 +1016,10 @@ class DesktopPlaybackController(
             source.source == AudioSource.OFFLINE -> url
             source.source == AudioSource.YOUTUBE && intentBudget != null -> LocalStreamRelay.register(url, refresh = relayRefresh(track, intentBudget),
                 tag = com.auralis.music.data.network.YouTubeTraffic.Tag(intentBudget.correlationId, "play", intentBudget))
-            isPlaylist(url) -> url
+            source.source == AudioSource.LOSSLESS &&
+                com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(track.id)?.headers?.isNotEmpty() == true ->
+                LocalStreamRelay.register(url)
+            source.source == AudioSource.LOSSLESS || isPlaylist(url) -> url
             else -> LocalStreamRelay.register(url)
         }
         currentLocalUrl = local

@@ -8,6 +8,9 @@
     (only when something is left to change on that PC) asks Windows for approval and excludes Auralis.
     See GameOverlayOptOut.kt. jpackage clears its resource folder before building, so the step is added
     to the finished MSI's tables instead of its WiX source.
+    A second step, on every install including the app's own silent updates, runs
+    "Auralis.exe --prepare-libvlc" so libVLC's plugin cache is rebuilt during the install rather than
+    at the first start after it (PREPARE_LIBVLC_ARGUMENT in Main.kt).
 #>
 param([Parameter(Mandatory = $true)][string]$Msi)
 
@@ -37,25 +40,31 @@ function Read-Rows([string]$sql, [int]$fields) {
     , $rows
 }
 
-$action = "AuralisGameOverlaySetup"
-if ((Read-Rows "SELECT ``Action`` FROM ``CustomAction`` WHERE ``Action`` = '$action'" 1).Count -gt 0) {
-    Write-Host "Overlay step already in $Msi"
-    exit 0
-}
-
 # The launcher's File key ("AURALIS.EXE|Auralis.exe" or "Auralis.exe" in FileName).
 $exe = (Read-Rows "SELECT ``File``, ``FileName`` FROM ``File``" 2) |
     Where-Object { ($_[1] -split '\|')[-1] -ieq "Auralis.exe" } | Select-Object -First 1
 if ($null -eq $exe) { throw "Auralis.exe not found in $Msi" }
+$finalize = [int](Read-Rows "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'InstallFinalize'" 1)[0][0]
 
+# Runs Auralis.exe with [argument] after InstallFinalize (the files exist), when [condition] holds.
 # Type 18 (an installed EXE) + 64 (its exit code never fails the install).
-$view = Invoke-Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('$action', 82, '$($exe[0])', '--game-overlays-setup')"
-[void]$view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null)
-# After InstallFinalize: the files exist. Not on uninstall, and not in silent installs (no one to approve).
-$finalize = (Read-Rows "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'InstallFinalize'" 1)[0][0]
-$view = Invoke-Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('$action', 'NOT REMOVE AND UILevel >= 4', $([int]$finalize + 1))"
-[void]$view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null)
+function Add-Step([string]$action, [string]$argument, [string]$condition, [int]$sequence) {
+    if ((Read-Rows "SELECT ``Action`` FROM ``CustomAction`` WHERE ``Action`` = '$action'" 1).Count -gt 0) {
+        Write-Host "$action already in $Msi"
+        return
+    }
+    $view = Invoke-Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('$action', 82, '$($exe[0])', '$argument')"
+    [void]$view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null)
+    $view = Invoke-Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('$action', '$condition', $sequence)"
+    [void]$view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null)
+    Write-Host "Added $action to $Msi"
+}
+
+# Gaming overlays: not on uninstall, and not in silent installs (no one to approve the elevation).
+Add-Step "AuralisGameOverlaySetup" "--game-overlays-setup" "NOT REMOVE AND UILevel >= 4" ($finalize + 1)
+# libVLC's plugin cache (see PREPARE_LIBVLC_ARGUMENT in Main.kt): on every install, including the
+# app's own /passive updates, so the first start after an update doesn't rebuild it (20s measured).
+Add-Step "AuralisPrepareLibVlc" "--prepare-libvlc" "NOT REMOVE" ($finalize + 2)
 
 [void]$database.GetType().InvokeMember("Commit", "InvokeMethod", $null, $database, $null)
 [System.Runtime.InteropServices.Marshal]::ReleaseComObject($database) | Out-Null
-Write-Host "Added the gaming-overlay step to $Msi"

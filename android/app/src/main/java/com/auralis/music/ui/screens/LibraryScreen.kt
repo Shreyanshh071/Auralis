@@ -59,10 +59,12 @@ fun LibraryScreen(
     onRefresh: suspend () -> Unit = {},
     floatingHeaderState: com.auralis.music.ui.components.LiquidGlassHeaderPageState? = null,
     isOffline: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateDetailNavigation: Boolean = true
 ) {
     PureLibraryScreen(
         uiState = uiState,
+        animateDetailNavigation = animateDetailNavigation,
         floatingHeaderState = floatingHeaderState,
         isOffline = isOffline,
         onRefresh = onRefresh,

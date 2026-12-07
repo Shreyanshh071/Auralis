@@ -1,5 +1,11 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
+import com.auralis.music.ui.glass.clipToBoundsBelowStatusBar
+
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.filled.LockOpen
@@ -31,6 +37,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import com.auralis.music.ui.components.tactileBounce
 import com.auralis.music.ui.components.smoothScrollToTop
@@ -41,6 +48,7 @@ import com.auralis.music.ui.theme.auralisDetailBackwardEnter
 import com.auralis.music.ui.theme.auralisDetailBackwardExit
 import com.auralis.music.ui.theme.auralisDetailForwardEnter
 import com.auralis.music.ui.theme.auralisDetailForwardExit
+import com.auralis.music.ui.theme.detailPageTransition
 import com.auralis.music.ui.theme.auralisNavigationEnter
 import com.auralis.music.ui.theme.auralisNavigationExit
 import com.auralis.music.ui.theme.dynamicOnBackground
@@ -77,6 +85,7 @@ import com.auralis.music.ui.components.LiquidGlassPageTitle
 import com.auralis.music.ui.components.rememberPageHeaderGlass
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Pause
 import com.auralis.music.ui.glass.LiquidGlassContext
 import com.auralis.music.ui.glass.liquidGlass
 import com.auralis.music.ui.glass.liquidGlassDialog
@@ -106,6 +115,10 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -327,7 +340,8 @@ fun LibraryScreen(
     floatingHeaderState: com.auralis.music.ui.components.LiquidGlassHeaderPageState? = null,
     /** No network: [uiState] already holds only downloads; empty collections are hidden too. */
     isOffline: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateDetailNavigation: Boolean = true
 ) {
     val appearanceContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val appearanceStore = remember {
@@ -436,6 +450,7 @@ fun LibraryScreen(
     val detailForwardExit = auralisDetailForwardExit()
     val detailBackwardEnter = auralisDetailBackwardEnter()
     val detailBackwardExit = auralisDetailBackwardExit()
+    val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
 
     // ── STATE PRESERVATION: SaveableStateHolder keeps playlist detail scroll
     // state alive when navigating back to the library list. ──
@@ -456,7 +471,9 @@ fun LibraryScreen(
                 "downloaded_hub" -> 1
                 else -> 2
             }
-            if (depth(targetState) < depth(initialState)) {
+            if (targetState?.startsWith("playlist_") == true || initialState?.startsWith("playlist_") == true) {
+                detailPageTransition(isBack = depth(targetState) < depth(initialState), reducedMotion = reducedDetailMotion)
+            } else if (depth(targetState) < depth(initialState)) {
                 (detailBackwardEnter togetherWith detailBackwardExit).using(null)
             } else {
                 (detailForwardEnter togetherWith detailForwardExit).using(null)
@@ -598,6 +615,7 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                 drawContent()
             }
         }
+    val headerBlur = rememberScrollHeaderBlur()
     val headerBackdrop = rememberLayerBackdrop(onDraw = headerBackdropDraw)
     val headerGlass = rememberPageHeaderGlass(headerBackdrop)
     var sourceFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<LibrarySourceFilter?>(null) }
@@ -615,7 +633,8 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
         glowBehindStatusBar = true,
         modifier = modifier
             .fillMaxSize()
-            .clipToBounds()
+            // Clips like clipToBounds but leaves the status-bar strip, which this page paints itself.
+            .clipToBoundsBelowStatusBar()
             .onGloballyPositioned { pageOrigin = it.positionInRoot() }
             .background(libraryBackground)
     ) {
@@ -932,6 +951,17 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                 order = uiState.sortOrder,
                 recentPlayedAtByTrackId = uiState.recentPlayedAtByTrackId
             )
+            // Saved artists belong to "All" as well as the Artists pill (as on Windows), after the
+            // playlists, matching the library search and sort order.
+            val displayedArtists = if (sourceFilter == null || sourceFilter == LibrarySourceFilter.ARTISTS)
+                uiState.savedArtists.filter { it.name.contains(searchQuery, ignoreCase = true) }.distinctBy { it.id }.let { artists ->
+                    when (uiState.sortOrder) {
+                        "Alphabetical (A to Z)" -> artists.sortedBy { it.name.lowercase(Locale.ROOT) }
+                        "Alphabetical (Z to A)" -> artists.sortedByDescending { it.name.lowercase(Locale.ROOT) }
+                        else -> artists.sortedByDescending { it.savedAt }
+                    }
+                } else emptyList()
+            val artistsHeading = sourceFilter == null && displayedArtists.isNotEmpty()
             val pinContext = androidx.compose.ui.platform.LocalContext.current
             remember { LibraryPinStore.load(pinContext) }
             val pinnedIds by LibraryPinStore.pinned
@@ -964,6 +994,7 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                 indicatorTopInset = if (headerGlass != null) com.auralis.music.ui.components.LiquidGlassHeaderHeight else 0.dp,
                 modifier = Modifier.fillMaxSize()
                     .then(if (headerGlass != null) Modifier.layerBackdrop(headerBackdrop) else Modifier.background(libraryBackground))
+                    .scrollHeaderSource(headerBlur)
             ) {
                 AnimatedContent(
                     targetState = isGridView,
@@ -997,11 +1028,6 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                             if (showCollectionShelf) {
                                 item(key = "library_collections", span = { GridItemSpan(maxLineSpan) }) { collectionShelf() }
                             }
-                            if (sourceFilter == LibrarySourceFilter.ARTISTS) {
-                                items(uiState.savedArtists, key = { "artist_${it.id}" }, contentType = { "artist" }) { artist ->
-                                    LibraryArtistGridCard(artist) { onOpenArtist(Artist(id = artist.id, name = artist.name, thumbnail = artist.thumbnail)) }
-                                }
-                            }
                             gridItemsIndexed(libraryPlaylists, key = { _, it -> it.id }, contentType = { _, _ -> "playlist" }) { index, playlist ->
                                 Box(modifier = (if (gridAnimate) Modifier.animateItem() else Modifier).layoutSwitchEntrance(index, layoutSwitchedAt)) {
                                     UserPlaylistGridCard(
@@ -1011,6 +1037,12 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                                         onLongClick = { selectedPlaylistForMenu = playlist }
                                     )
                                 }
+                            }
+                            if (artistsHeading) {
+                                item(key = "library_artists_heading", span = { GridItemSpan(maxLineSpan) }) { LibraryArtistsHeading(displayedArtists.size) }
+                            }
+                            items(displayedArtists, key = { "artist_${it.id}" }, contentType = { "artist" }) { artist ->
+                                LibraryArtistGridCard(artist) { onOpenArtist(Artist(id = artist.id, name = artist.name, thumbnail = artist.thumbnail)) }
                             }
                         }
                     } else {
@@ -1037,11 +1069,6 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                             if (showCollectionShelf) {
                                 item(key = "library_collections", contentType = "collections") { collectionShelf() }
                             }
-                            if (sourceFilter == LibrarySourceFilter.ARTISTS) {
-                                items(uiState.savedArtists, key = { "artist_${it.id}" }, contentType = { "artist" }) { artist ->
-                                    LibraryArtistRow(artist) { onOpenArtist(Artist(id = artist.id, name = artist.name, thumbnail = artist.thumbnail)) }
-                                }
-                            }
                             itemsIndexed(
                                 items = libraryPlaylists,
                                 key = { _, it -> it.id },
@@ -1056,11 +1083,16 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                                     )
                                 }
                             }
+                            if (artistsHeading) item(key = "library_artists_heading", contentType = "heading") { LibraryArtistsHeading(displayedArtists.size) }
+                            items(displayedArtists, key = { "artist_${it.id}" }, contentType = { "artist" }) { artist ->
+                                LibraryArtistRow(artist) { onOpenArtist(Artist(id = artist.id, name = artist.name, thumbnail = artist.thumbnail)) }
+                            }
                         }
                     }
                 }
             }
         }
+        ScrollHeaderBlur(headerBlur, libraryBackground)
         // Never put a glass consumer inside its own recorded backdrop, even via
         // a cached lazy-item graphics layer: that creates a RenderNode cycle.
         if (filterVisible) {
@@ -1509,7 +1541,7 @@ private fun LibraryCollectionShelf(
                 onClick = { onOpenPinned(playlist) },
                 onLongClick = { onOptions(playlist) }
             ) {
-                PlaylistCoverArt(playlist, savedAlbums, 0.dp)
+                Box(Modifier.matchParentSize()) { PlaylistCoverArt(playlist, savedAlbums, 0.dp) }
             }
         }
     }
@@ -1523,7 +1555,7 @@ private fun LibraryShelfCard(
     icon: ImageVector,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    cover: @Composable () -> Unit
+    cover: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1909,6 +1941,29 @@ private fun PlaylistDetailView(
     ) {
         androidx.compose.foundation.lazy.LazyListState()
     }
+    // The ripple is reserved for an explicit jump back to the top.
+    val cascade = rememberPlaylistCascade()
+    val reducedMotion = LocalReducedMotion.current
+    val pageScope = rememberCoroutineScope()
+    var jumpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun jumpToTop() {
+        if (jumpJob?.isActive == true) return
+        jumpJob = pageScope.launch {
+            if (playlistListState.firstVisibleItemIndex > 15) {
+                // A long way down: land at the top at once and let the page ripple back in.
+                playlistListState.scrollToItem(0)
+                if (!reducedMotion) cascade.play()
+            } else {
+                // The animated scroll estimates rows it hasn't measured (the header is much
+                // taller than a song), so it could stop short partway up. Finish the job if so.
+                runCatching { playlistListState.animateScrollToItem(0) }
+                if (playlistListState.firstVisibleItemIndex != 0 || playlistListState.firstVisibleItemScrollOffset != 0) {
+                    playlistListState.animateScrollBy(-playlistListState.playlistHeaderScrollPx().coerceAtMost(4000f))
+                    playlistListState.scrollToItem(0)
+                }
+            }
+        }
+    }
 
     // Rows keep their ids when the playlist is reloaded, so ticks and keys survive a save.
     fun syncLocalItems(tracks: List<Track>) {
@@ -2157,7 +2212,10 @@ private fun PlaylistDetailView(
         }
     }
     val barBackdrop = rememberLayerBackdrop(onDraw = barBackdropDraw)
-    val barGlass = com.auralis.music.ui.components.rememberPageHeaderGlass(barBackdrop)?.takeIf { heroMode }
+    val playlistHeaderBlur = rememberScrollHeaderBlur()
+    // Stays on while searching: the search bar keeps the app's glass (or frost) look instead of
+    // snapping to a flat fill.
+    val barGlass = com.auralis.music.ui.components.rememberPageHeaderGlass(barBackdrop)
     val topBarButton: Modifier = if (barGlass != null) {
         Modifier.liquidGlass(barGlass, CircleShape, tint = com.auralis.music.ui.glass.glassBarTint(barGlass.isDark),
             blurRadius = com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR, vibrant = false)
@@ -2167,19 +2225,51 @@ private fun PlaylistDetailView(
     // Liquid glass: the bar always floats in the same place, so opening search never moves the
     // buttons. It fades in a solid page-coloured backing while searching, and the list makes room
     // under it with a gap that grows as the header folds away.
-    val searchBarBacking by animateFloatAsState(if (glassHero && isSearchActive) 1f else 0f, tween(260), label = "searchBarBacking")
-    val searchBarGap by animateDpAsState(if (glassHero && isSearchActive) 58.dp else 0.dp, tween(340, easing = FastOutSlowInEasing), label = "searchBarGap")
+    // Every part of the open / close (field, backing, gap, header fold) shares one duration and
+    // curve, so nothing finishes early and drags the rest.
+    val searchMotionMs = 420
+    val searchEasing = com.auralis.music.ui.theme.AuralisEasing.Standard
+    val searchBarBacking by animateFloatAsState(if (glassHero && isSearchActive) 1f else 0f, tween(searchMotionMs, easing = searchEasing), label = "searchBarBacking")
+    val searchBarGap by animateDpAsState(if (glassHero && isSearchActive) 58.dp else 0.dp, tween(searchMotionMs, easing = searchEasing), label = "searchBarGap")
     val pageColor = MaterialTheme.dynamicBackground
     // The page runs up behind the status bar so the cover continues under it (no band of page
     // colour above the artwork); the buttons and the search bar stay below it.
     val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // The hero cover is a full-width square; the title sits 72dp above its bottom edge.
+    val heroCoverPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val cascadeRisePx = with(density) { 22.dp.toPx() }
+    var toolbarBottom by remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
+    var sortRowHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val headerCollapsed by rememberDetailTitlePillVisibility(
+        listState = playlistListState,
+        headerKey = PLAYLIST_HEADER_KEY,
+        headerIndex = if (glassHero) 1 else 0,
+        listTopInRoot = { listTopInRoot },
+        toolbarBottomInRoot = { toolbarBottom },
+        trailingHeaderContentPx = { sortRowHeight }
+    )
     val topBar: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind { if (searchBarBacking > 0f) drawRect(pageColor.copy(alpha = searchBarBacking)) }
+                .drawBehind {
+                    if (playlistHeaderBlur != null || searchBarBacking <= 0f) return@drawBehind
+                    if (barGlass != null) {
+                        // Glass / frost: the list stays visible behind the floating field, fading
+                        // out only under the status bar so text never runs into the clock.
+                        val solidUntil = (statusBarInset.toPx() / size.height).coerceIn(0f, 1f)
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to pageColor.copy(alpha = searchBarBacking),
+                                solidUntil to pageColor.copy(alpha = searchBarBacking * 0.9f),
+                                1f to Color.Transparent
+                            )
+                        )
+                    } else drawRect(pageColor.copy(alpha = searchBarBacking))
+                }
                 .padding(top = if (glassHero) statusBarInset else 0.dp)
-                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)
+                .onGloballyPositioned { toolbarBottom = it.positionInRoot().y + it.size.height },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2190,16 +2280,24 @@ private fun PlaylistDetailView(
             // The search field grows out of the search button.
             AnimatedVisibility(
                 visible = isSearchActive,
-                enter = fadeIn(tween(180, delayMillis = 60)) +
-                    expandHorizontally(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.End),
-                exit = fadeOut(tween(120)) +
-                    shrinkHorizontally(tween(260, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End),
+                enter = fadeIn(tween(240, delayMillis = 40, easing = searchEasing)) +
+                    expandHorizontally(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.End, clip = false) +
+                    scaleIn(tween(searchMotionMs, easing = searchEasing), initialScale = 0.9f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
+                exit = fadeOut(tween(180, easing = searchEasing)) +
+                    shrinkHorizontally(tween(340, easing = searchEasing), shrinkTowards = Alignment.End, clip = false) +
+                    scaleOut(tween(340, easing = searchEasing), targetScale = 0.9f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             ) {
                 PlaylistSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    resultCount = if (searchQuery.isBlank()) null else displayedItems.size
+                    resultCount = if (searchQuery.isBlank()) null else displayedItems.size,
+                    glass = barGlass,
+                    // Keyboard comes up once the field has mostly grown, so the two don't fight
+                    // over the same frames.
+                    focusDelayMs = (searchMotionMs * 0.6f).toLong()
                 )
             }
             IconButton(
@@ -2209,12 +2307,15 @@ private fun PlaylistDetailView(
                 },
                 modifier = Modifier.size(46.dp).tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
-                Icon(
-                    imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
-                    contentDescription = str(R.string.search),
-                    tint = if (isSearchActive) LIME_TEXT else topBarIcon,
-                    modifier = Modifier.size(24.dp)
-                )
+                // The magnifier turns into the close mark instead of swapping in one frame.
+                Crossfade(isSearchActive, animationSpec = tween(260, easing = searchEasing), label = "searchIcon") { active ->
+                    Icon(
+                        imageVector = if (active) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = str(R.string.search),
+                        tint = if (active) LIME_TEXT else topBarIcon,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     }
@@ -2231,9 +2332,10 @@ private fun PlaylistDetailView(
         // ================================================================
         if (!glassHero) topBar()
 
-        // Opening search brings the list to the top, where the collapsed header was.
-        LaunchedEffect(isSearchActive) {
-            if (isSearchActive) playlistListState.animateScrollToItem(0)
+        // Opening search leaves the list where it is. Only typing jumps to the top, where the
+        // filtered results start (the row being looked at may have been filtered out).
+        LaunchedEffect(searchQuery) {
+            if (isSearchActive && searchQuery.isNotBlank()) playlistListState.scrollToItem(0)
         }
 
         // ================================================================
@@ -2245,7 +2347,8 @@ private fun PlaylistDetailView(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { listTopInRoot = it.positionInRoot().y }
-                    .then(if (glassHero) Modifier.layerBackdrop(barBackdrop) else Modifier),
+                    .then(if (glassHero) Modifier.layerBackdrop(barBackdrop) else Modifier)
+                    .scrollHeaderSource(playlistHeaderBlur),
                 contentPadding = bottomChromePadding()
             ) {
                 if (glassHero) {
@@ -2255,10 +2358,11 @@ private fun PlaylistDetailView(
                     }
                 }
                 // Header Content
-                item(key = "playlist_header", contentType = "header") {
+                item(key = PLAYLIST_HEADER_KEY, contentType = "header") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .playlistCascadeLayer(cascade, { 0 }, cascadeRisePx)
                             .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -2266,11 +2370,11 @@ private fun PlaylistDetailView(
                         // the search bar; closing search unfolds them again.
                         AnimatedVisibility(
                             visible = !isSearchActive,
-                            enter = expandVertically(tween(380, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
-                                fadeIn(tween(260, delayMillis = 80)),
-                            exit = shrinkVertically(tween(340, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) +
-                                fadeOut(tween(180)) +
-                                scaleOut(tween(340, easing = FastOutSlowInEasing), targetScale = 0.92f,
+                            enter = expandVertically(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.Top) +
+                                fadeIn(tween(300, delayMillis = 60, easing = searchEasing)),
+                            exit = shrinkVertically(tween(searchMotionMs, easing = searchEasing), shrinkTowards = Alignment.Top) +
+                                fadeOut(tween(220, easing = searchEasing)) +
+                                scaleOut(tween(searchMotionMs, easing = searchEasing), targetScale = 0.92f,
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
                             // Spans the full screen width: the animation clips to its own bounds, and
                             // inside the page's 24dp padding it cut the edge-to-edge cover short,
@@ -2305,6 +2409,8 @@ private fun PlaylistDetailView(
                                             placeable.place(-sidePad, 0)
                                         }
                                     }
+                                    // Trails the page as it scrolls, softening as it goes.
+                                    .playlistHeroDrift(playlistListState) { heroCoverPx }
                                     .background(CARD_DARK_BG)
                                     .layerBackdrop(heroBackdrop)
                             } else Modifier
@@ -2312,7 +2418,10 @@ private fun PlaylistDetailView(
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(CARD_DARK_BG)
                         ) {
-                            PlaylistCoverArt(playlist, savedAlbums, cornerRadius = if (glassHero) 0.dp else 18.dp)
+                            val artworkCorner = if (glassHero) 0.dp else 18.dp
+                            Box(Modifier.matchParentSize()) {
+                                PlaylistCoverArt(playlist, savedAlbums, cornerRadius = artworkCorner)
+                            }
 
                             if (glassHero) {
                                 val pageBackground = MaterialTheme.dynamicBackground
@@ -2383,7 +2492,9 @@ private fun PlaylistDetailView(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -2424,7 +2535,9 @@ private fun PlaylistDetailView(
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onBackground,
-                                fontSize = 14.sp
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -2450,6 +2563,10 @@ private fun PlaylistDetailView(
                             Modifier.liquidGlass(heroGlass, CircleShape, tint = com.auralis.music.ui.glass.glassBarTint(heroGlass.isDark))
                         } else Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         val roundTint = if (heroGlass != null) onAccentColor else MaterialTheme.colorScheme.onSurface
+                        val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
+                        val shuffleLitFill: Modifier = if (heroGlass != null) {
+                            Modifier.liquidGlass(heroGlass, CircleShape, tint = LIME_TEXT.copy(alpha = if (heroGlass.isDark) .34f else .24f))
+                        } else Modifier.clip(CircleShape).background(LIME_TEXT.copy(alpha = .22f))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2467,7 +2584,10 @@ private fun PlaylistDetailView(
                                         else Modifier.clip(RoundedCornerShape(26.dp)).background(LIME_TEXT)
                                     )
                                     .tactileBounce(scaleDown = 0.95f) {
-                                        if (displayedTracks.isNotEmpty()) onPlayTrack(displayedTracks.first(), displayedTracks)
+                                        if (displayedTracks.isNotEmpty()) {
+                                            val start = shuffleControl?.startIndex(displayedTracks) ?: 0
+                                            onPlayTrack(displayedTracks[start], displayedTracks)
+                                        }
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
@@ -2476,16 +2596,16 @@ private fun PlaylistDetailView(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(str(R.string.play), color = onAccentColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }
+                            // The device-wide shuffle switch (lit with a dot while on, like Spotify).
+                            val shuffleOn = shuffleControl?.isOn == true
                             Box(
-                                modifier = Modifier.size(52.dp).then(roundFill).tactileBounce(scaleDown = 0.90f) {
-                                    if (displayedTracks.isNotEmpty()) {
-                                        val shuffled = displayedTracks.shuffled()
-                                        onPlayTrack(shuffled.first(), shuffled)
-                                    }
-                                },
+                                modifier = Modifier.size(52.dp)
+                                    .then(if (shuffleOn) shuffleLitFill else roundFill)
+                                    .tactileBounce(scaleDown = 0.90f) { shuffleControl?.toggle?.invoke() },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Shuffle, str(R.string.shuffle), tint = roundTint, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Default.Shuffle, str(R.string.shuffle), tint = if (shuffleOn) LIME_TEXT else roundTint, modifier = Modifier.size(22.dp))
+                                if (shuffleOn) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).size(4.dp).background(LIME_TEXT, CircleShape))
                             }
                             Box(
                                 modifier = Modifier.size(52.dp).then(roundFill).tactileBounce(scaleDown = 0.90f) { showOptionsMenu = true },
@@ -2505,6 +2625,7 @@ private fun PlaylistDetailView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onSizeChanged { sortRowHeight = it.height }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -2625,7 +2746,7 @@ private fun PlaylistDetailView(
                     items = displayedItems,
                     key = { _, item -> item.instanceId },
                     contentType = { _, _ -> "song" }
-                ) { _, item ->
+                ) { songIndex, item ->
                     val track = item.track
                     val isCurrent = track.id == currentTrackId
                     val isItemBeingDragged = draggingInstanceId == item.instanceId
@@ -2770,7 +2891,8 @@ private fun PlaylistDetailView(
                             selectedIds.removeAll { it in removed }
                             localItems.removeAll { it.track.id == trackId }
                             onRemoveTrack(trackId)
-                        }
+                        },
+                        modifier = Modifier.playlistCascadeLayer(cascade, { songIndex + 1 }, cascadeRisePx)
                     )
                 }
 
@@ -2783,6 +2905,27 @@ private fun PlaylistDetailView(
                     )
                     Spacer(Modifier.height(room))
                 }
+            }
+
+            // A fast scroller for long playlists: slides in while scrolling; hold and drag the handle.
+            if (displayedItems.size > 40 && !isDragging) {
+                val chromePadding = bottomChromePadding()
+                PlaylistFastScroller(
+                    state = playlistListState,
+                    songCount = displayedItems.size,
+                    // The songs follow the header (and the search-bar gap when the glass header is on).
+                    firstSongIndex = if (glassHero) 2 else 1,
+                    songAt = { displayedItems.getOrNull(it)?.track },
+                    listTopInRoot = { listTopInRoot },
+                    // The list is this glass's backdrop and the scroller sits outside it, so it can be a lens.
+                    glass = barGlass,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = statusBarInset + 72.dp,
+                            bottom = chromePadding.calculateBottomPadding() + 8.dp
+                        )
+                )
             }
 
             // ================================================================
@@ -2906,6 +3049,25 @@ private fun PlaylistDetailView(
             }
         }
     }
+    ScrollHeaderBlur(playlistHeaderBlur, pageColor, headerHeight = statusBarInset + 58.dp)
+    // Drawn before the top bar so the back button covers the chip's tucked position.
+    if (glassHero) {
+        val chipModifier: Modifier = if (barGlass != null) {
+            Modifier.liquidGlass(barGlass, RoundedCornerShape(23.dp), tint = com.auralis.music.ui.glass.glassBarTint(barGlass.isDark),
+                blurRadius = com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR, vibrant = false)
+        } else Modifier.clip(RoundedCornerShape(23.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        CollapsedArtworkTitle(
+            visible = headerCollapsed && !isSearchActive,
+            title = playlist.title,
+            chipModifier = chipModifier,
+            textColor = topBarIcon,
+            onClick = { jumpToTop() },
+            cover = { PlaylistCoverArt(playlist, savedAlbums, cornerRadius = 9.dp) },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 14.dp + 46.dp + 10.dp, top = statusBarInset + 12.dp)
+        )
+    }
     // Floats over the hero cover in liquid glass mode.
     if (glassHero) topBar()
     }
@@ -2955,11 +3117,7 @@ internal fun PlaylistOptionsBottomSheet(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val syncPlaylist = LocalPlaylistSync.current.takeUnless {
-        com.auralis.music.data.playlistsync.PlaylistSyncStore.imported(playlist.id)?.first ==
-            com.auralis.music.data.playlistsync.SyncService.SPOTIFY ||
-            playlist.id.startsWith("sp_") || playlist.id.startsWith("spotify:")
-    }
+    val syncPlaylist = LocalPlaylistSync.current
     var activeDialog by remember { mutableStateOf(initialDialog) }
 
     var editTitle by remember(playlist.title) { mutableStateOf(playlist.title) }
@@ -2981,7 +3139,16 @@ internal fun PlaylistOptionsBottomSheet(
     }
 
     val isSmartPlaylistMenu = playlist.id.startsWith("smart_")
-    val coverUrl = playlist.coverUrl ?: playlist.tracks.firstOrNull()?.thumbnail
+    // Same rule as the Library card: the playlist's own cover unless the card shows a song collage
+    // (blank cover, or one that's replaced by its songs), then that collage's first song. A blank
+    // saved cover used to slip past `?:` and leave a music note with no background.
+    val coverUrl = remember(playlist.coverUrl, playlist.tracks) {
+        val distinct = getDistinctArtworkTracks(playlist.tracks)
+        playlist.coverUrl?.takeIf { it.isNotBlank() && !usesTrackCollage(playlist, distinct.size) }
+            ?: distinct.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
+            ?: playlist.tracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
+            ?: playlist.coverUrl?.takeIf { it.isNotBlank() }
+    }
     fun addPlaylistToQueue() {
         onAddToQueue?.invoke(playlist.tracks)
         Toast.makeText(context, str(R.string.added_x_tracks_to_queue, playlist.tracks.size), Toast.LENGTH_SHORT).show()
@@ -3004,6 +3171,23 @@ internal fun PlaylistOptionsBottomSheet(
             playlistName = playlist.title,
             tracks = playlist.tracks
         )
+    }
+    // A playlist downloading or paused offers Pause / Resume in place of Download, in both menus.
+    val downloadJobs by com.auralis.music.data.download.PlaylistDownloadCoordinator.jobs.collectAsState()
+    val downloadJob = downloadJobs[playlist.id]
+    val downloadRunning = downloadJob?.status == "DOWNLOADING" && !downloadJob.cancelRequested
+    val downloadPaused = downloadJob?.status == com.auralis.music.data.download.PlaylistDownloadCoordinator.PAUSED
+    val anyDownloadRunning = downloadJobs.values.any { it.status == "DOWNLOADING" && !it.cancelRequested }
+    val anyDownloadPaused = downloadJobs.values.any { it.status == com.auralis.music.data.download.PlaylistDownloadCoordinator.PAUSED }
+    // The Downloaded collection's menu pauses or resumes every playlist download at once.
+    fun pauseOrResumeAllDownloads() {
+        if (anyDownloadRunning) com.auralis.music.data.download.PlaylistDownloadCoordinator.pauseAll(context)
+        else com.auralis.music.data.download.PlaylistDownloadCoordinator.resumeAll(context)
+    }
+    fun pauseOrResumeDownload() {
+        val job = downloadJob ?: return
+        if (downloadRunning) com.auralis.music.data.download.PlaylistDownloadCoordinator.pause(context, job.jobId)
+        else com.auralis.music.data.download.PlaylistDownloadCoordinator.retry(context, job.jobId)
     }
 
     // Long-pressed in liquid glass mode: a small glass menu pops from the playlist instead.
@@ -3034,7 +3218,12 @@ internal fun PlaylistOptionsBottomSheet(
             add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.export_playlist), Icons.Default.Share, dismisses = false) {
                 activeDialog = PlaylistDialogType.EXPORT
             })
-            if (playlist.id != "smart_downloaded") {
+            if (playlist.id != "smart_downloaded" && (downloadRunning || downloadPaused)) {
+                add(com.auralis.music.ui.components.GlassMenuItem(
+                    str(if (downloadRunning) R.string.pause_download else R.string.resume_download),
+                    if (downloadRunning) Icons.Default.Pause else Icons.Default.Download
+                ) { pauseOrResumeDownload() })
+            } else if (playlist.id != "smart_downloaded") {
                 add(com.auralis.music.ui.components.GlassMenuItem(
                     if (isAllDownloaded) str(R.string.downloaded) else str(R.string.download_playlist),
                     if (isAllDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
@@ -3042,6 +3231,12 @@ internal fun PlaylistOptionsBottomSheet(
                 ) { downloadPlaylist() })
             }
             add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.share), Icons.Default.Share) { sharePlaylist() })
+            if (playlist.id == "smart_downloaded" && (anyDownloadRunning || anyDownloadPaused)) {
+                add(com.auralis.music.ui.components.GlassMenuItem(
+                    str(if (anyDownloadRunning) R.string.pause_downloads else R.string.resume_downloads),
+                    if (anyDownloadRunning) Icons.Default.Pause else Icons.Default.Download
+                ) { pauseOrResumeAllDownloads() })
+            }
             if (playlist.id == "smart_downloaded") {
                 add(com.auralis.music.ui.components.GlassMenuItem(str(R.string.delete_all_downloads), Icons.Default.Delete, tint = Color(0xFFFF5252), dismisses = false) {
                     activeDialog = PlaylistDialogType.DELETE_ALL_DOWNLOADS
@@ -3246,7 +3441,7 @@ internal fun PlaylistOptionsBottomSheet(
                                     modifier = Modifier.padding(horizontal = 16.dp)
                                 )
                                 PlaylistActionRow(icon = Icons.Default.Sync,
-                                    title = "Playlist sync", subtitle = "Link YouTube Music · two-way sync",
+                                    title = "Playlist sync", subtitle = "YouTube Music or Spotify · two-way sync",
                                     onClick = { onDismiss(); syncPlaylist(playlist) })
                             }
                         }
@@ -3296,7 +3491,18 @@ internal fun PlaylistOptionsBottomSheet(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
                         ) {
-                            PlaylistActionRow(
+                            if (downloadRunning || downloadPaused) PlaylistActionRow(
+                                icon = if (downloadRunning) Icons.Default.Pause else Icons.Default.Download,
+                                title = str(if (downloadRunning) R.string.pause_download else R.string.resume_download),
+                                subtitle = str(if (downloadRunning) R.string.downloading_x_of_x_songs else R.string.paused_x_of_x_songs,
+                                    downloadJob?.completedCount ?: 0, playlist.tracks.size),
+                                iconTint = Color.White.copy(alpha = 0.9f),
+                                titleColor = Color.White,
+                                onClick = {
+                                    onDismiss()
+                                    pauseOrResumeDownload()
+                                }
+                            ) else PlaylistActionRow(
                                 icon = if (isAllDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
                                 title = if (isAllDownloaded) str(R.string.downloaded) else str(R.string.download_playlist),
                                 subtitle = if (isAllDownloaded) str(R.string.all_x_songs_are_available_offline, playlist.tracks.size) else str(R.string.download_all_songs_for_offline_playback),
@@ -3310,6 +3516,28 @@ internal fun PlaylistOptionsBottomSheet(
                                         playlistName = playlist.title,
                                         tracks = playlist.tracks
                                     )
+                                }
+                            )
+                        }
+                    }
+
+                    // ── GROUP 2b: PAUSE / RESUME EVERY PLAYLIST DOWNLOAD ──
+                    if (playlist.id == "smart_downloaded" && (anyDownloadRunning || anyDownloadPaused)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                        ) {
+                            PlaylistActionRow(
+                                icon = if (anyDownloadRunning) Icons.Default.Pause else Icons.Default.Download,
+                                title = str(if (anyDownloadRunning) R.string.pause_downloads else R.string.resume_downloads),
+                                subtitle = str(if (anyDownloadRunning) R.string.pause_downloads_subtitle else R.string.resume_downloads_subtitle),
+                                iconTint = Color.White.copy(alpha = 0.9f),
+                                titleColor = Color.White,
+                                onClick = {
+                                    onDismiss()
+                                    pauseOrResumeAllDownloads()
                                 }
                             )
                         }
@@ -3688,9 +3916,11 @@ internal fun PlaylistOptionsBottomSheet(
         }
         PlaylistDialogType.DELETE_ALL_DOWNLOADS -> {
             com.auralis.music.ui.components.AuralisConfirmDialog(
-                title = str(R.string.delete_all_downloads_2),
-                message = str(R.string.are_you_sure_you_want_to_delete_all_x_do, playlist.tracks.size),
-                confirmLabel = str(R.string.delete_all),
+                title = if (anyDownloadRunning) str(R.string.playlist_still_downloading) else str(R.string.delete_all_downloads_2),
+                message = if (anyDownloadRunning) str(R.string.stop_all_or_keep_downloading)
+                    else str(R.string.are_you_sure_you_want_to_delete_all_x_do, playlist.tracks.size),
+                confirmLabel = if (anyDownloadRunning) str(R.string.stop_and_delete) else str(R.string.delete_all),
+                dismissLabel = if (anyDownloadRunning) str(R.string.keep_downloading) else null,
                 onConfirm = {
                     activeDialog = null
                     onDismiss()
@@ -3806,6 +4036,14 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
     val currentDrag by androidx.compose.runtime.rememberUpdatedState(onReorderDrag)
     val currentDragEnd by androidx.compose.runtime.rememberUpdatedState(onReorderDragEnd)
     val currentDragCancel by androidx.compose.runtime.rememberUpdatedState(onReorderDragCancel)
+    // The drag gesture lives on this row's handle. If auto-scroll (or a fast flick) carries the
+    // row past the list's edge, the list would dispose it, which kills the gesture and cancels
+    // the drag midway. Keep the row alive for as long as it is being dragged.
+    val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
+    androidx.compose.runtime.DisposableEffect(isItemBeingDragged, pinnable) {
+        val handle = if (isItemBeingDragged) pinnable?.pin() else null
+        onDispose { handle?.release() }
+    }
 
     com.auralis.music.ui.components.SwipeableTrackContainer(
         onPlayNext = onPlayNext?.let { { it(track) } },
@@ -3929,17 +4167,35 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                         .size(36.dp)
                         .onGloballyPositioned { handleTopInRoot = it.positionInRoot().y }
                         .pointerInput(isCustomSort) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { offset ->
-                                    currentDragStart(handleTopInRoot - currentListTop + offset.y)
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    currentDrag(amount.y)
-                                },
-                                onDragEnd = { currentDragEnd() },
-                                onDragCancel = { currentDragCancel() }
-                            )
+                            // Not detectDragGesturesAfterLongPress: that gives up the moment any
+                            // other handler consumes the move (or the system cuts the touch), so
+                            // a drag passing over the status bar or the navigation bar was
+                            // cancelled and the song snapped back. This follows the finger until
+                            // it lifts, and a touch the system ends drops the song where it is.
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                currentDragStart(handleTopInRoot - currentListTop + held.position.y)
+                                var finished = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == held.id } ?: break
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            break
+                                        }
+                                        val dy = change.position.y - change.previousPosition.y
+                                        if (dy != 0f) currentDrag(dy)
+                                        change.consume()
+                                    }
+                                    finished = true
+                                    currentDragEnd()
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    if (!finished) currentDragCancel()
+                                    throw e
+                                }
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -4091,22 +4347,45 @@ private fun PlaylistSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     resultCount: Int?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Liquid glass or frost (the context carries which); null keeps the plain filled field. */
+    glass: LiquidGlassContext? = null,
+    focusDelayMs: Long = 0L
 ) {
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    val onBg = MaterialTheme.colorScheme.onBackground
+    LaunchedEffect(Unit) {
+        if (focusDelayMs > 0) kotlinx.coroutines.delay(focusDelayMs)
+        runCatching { focusRequester.requestFocus() }
+    }
+    val onBg = if (glass != null) com.auralis.music.ui.glass.glassContentColor(glass.isDark) else MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
-    val rim by animateColorAsState(if (focused) accent.copy(alpha = 0.75f) else onBg.copy(alpha = 0.10f), tween(200), label = "searchRim")
     val shape = RoundedCornerShape(50)
+    // Glass draws its own rim (specular on liquid glass, hairline on frost); focus adds a soft
+    // accent ring over it instead of replacing it.
+    val rim by animateColorAsState(
+        when {
+            focused -> accent.copy(alpha = if (glass != null) 0.55f else 0.75f)
+            glass != null -> Color.Transparent
+            else -> onBg.copy(alpha = 0.10f)
+        },
+        tween(240), label = "searchRim"
+    )
+    val surface: Modifier = if (glass != null) {
+        Modifier.liquidGlass(
+            glass, shape,
+            tint = com.auralis.music.ui.glass.glassBarTint(glass.isDark),
+            blurRadius = 14.dp,
+            vibrant = false
+        )
+    } else Modifier.clip(shape).background(onBg.copy(alpha = 0.08f))
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
+            .then(surface)
             .clip(shape)
-            .background(onBg.copy(alpha = 0.08f))
             .border(1.dp, rim, shape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 runCatching { focusRequester.requestFocus() }
@@ -4246,6 +4525,18 @@ private fun LibrarySortMenu(
                 if (isSelected) Icon(Icons.Default.Check, null, tint = LIME_TEXT, modifier = Modifier.size(18.dp))
             }
         }
+    }
+}
+
+/** Separates saved artists from the playlists above them under "All". */
+@Composable
+private fun LibraryArtistsHeading(count: Int) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Text("Artists", color = MaterialTheme.colorScheme.onBackground,
+            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Spacer(Modifier.width(8.dp))
+        Text("$count", color = MaterialTheme.colorScheme.onBackground.copy(alpha = .55f), fontSize = 14.sp,
+            modifier = Modifier.padding(bottom = 2.dp))
     }
 }
 

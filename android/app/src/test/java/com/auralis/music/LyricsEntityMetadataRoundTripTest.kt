@@ -190,7 +190,7 @@ class LyricsEntityMetadataRoundTripTest {
 
     @Test
     fun `network-fetched BetterLyrics TTML metadata reaches entity and survives round-trip`() {
-        val fixture = java.io.File("c:/Users/shrey/OneDrive/Desktop/Auralis/scratch/creep.ttml")
+        val fixture = findLocalLyricsFixture("scratch/creep.ttml")
         org.junit.Assume.assumeTrue("local lyrics fixture not present; skipping", fixture.exists())
         val ttml = fixture.readText()
         val parsed = com.auralis.music.data.parser.BetterLyricsParser.parse(

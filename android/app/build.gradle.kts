@@ -40,8 +40,8 @@ android {
         applicationId = "com.auralis.music"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.1.4"
+        versionCode = 13
+        versionName = "1.1.4.4"
         testInstrumentationRunner = if (providers.gradleProperty("motionArtworkTests").isPresent)
             "com.auralis.music.MotionArtworkTestRunner" else "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -208,6 +208,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.transformer)
     implementation("androidx.media:media:1.7.0")
     implementation("androidx.browser:browser:1.8.0")
 

@@ -42,7 +42,7 @@ class RealDevicePlaybackTest {
         )
 
         println("==========================================================================")
-        println("REAL PHYSICAL DEVICE (ZA222LJBW2) END-TO-END PLAYBACK TIMINGS")
+        println("REAL PHYSICAL DEVICE END-TO-END PLAYBACK TIMINGS")
         println("==========================================================================")
 
         for ((id, title, artist) in testTracks) {

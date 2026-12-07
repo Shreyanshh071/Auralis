@@ -269,7 +269,7 @@ class GlobalKaraokeRendererTest {
 
     @Test
     fun testCreepRegressionBeautiful940msPreserved() {
-        val creepFile = File("c:/Users/shrey/OneDrive/Desktop/Auralis/creep_raw.ttml")
+        val creepFile = findLocalLyricsFixture("creep_raw.ttml")
         org.junit.Assume.assumeTrue("local lyrics fixture not present; skipping", creepFile.exists())
 
         val lyrics = TtmlParser.parse(creepFile.readText(), LyricsProvider.BETTER_LYRICS)
@@ -289,8 +289,8 @@ class GlobalKaraokeRendererTest {
 
     @Test
     fun testLoveMeNotRegressionSeparateWordsPreserved() {
-        val lmnFile = File("C:/Users/shrey/.gemini/antigravity-ide/brain/11fe7950-e4f6-477b-b08d-8884078404a2/scratch/love_me_not.ttml")
-        assertTrue(lmnFile.exists())
+        val lmnFile = findLocalLyricsFixture("scratch/love_me_not.ttml")
+        org.junit.Assume.assumeTrue("local lyrics fixture not present; skipping", lmnFile.exists())
 
         val lyrics = TtmlParser.parse(lmnFile.readText(), LyricsProvider.BETTER_LYRICS)
         val line = lyrics.lines.first { it.text.contains("meet you", ignoreCase = true) }

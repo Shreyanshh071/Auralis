@@ -1,11 +1,16 @@
 param(
     [Parameter(Mandatory = $true)][string]$TestClass,
-    [string]$Serial = 'ZA222LJBW2',
+    [string]$Serial = '',
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+if ([string]::IsNullOrWhiteSpace($Serial)) {
+    $devices = @(& $adb devices | ForEach-Object { if ($_ -match '^(\S+)\s+device$') { $Matches[1] } })
+    if ($devices.Count -ne 1) { throw "Specify -Serial (attached devices: $($devices.Count))" }
+    $Serial = $devices[0]
+}
 if (!$SkipBuild) {
     & (Join-Path $workspace 'gradlew.bat') :app:assembleDebug :app:assembleDebugAndroidTest -PmotionArtworkTests --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }

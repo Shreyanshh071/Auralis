@@ -42,6 +42,11 @@ internal object StartupSampler {
      * hidden to the tray or shown, and how many it drew while minimised (a black flash on restore).
      */
     fun windowEventIfRequested(dataDir: File, label: String) {
+        // trace-page: a page change also samples the UI thread for a second (pauses the app a little),
+        // to see what the 200-400ms gaps between frames right after a change are spent on.
+        if ((label == "page" || label == "browse") && File(dataDir, "trace-page").isFile && sampling.compareAndSet(false, true)) {
+            Thread({ try { run(1000L, label) } finally { sampling.set(false) } }, "page-sampler").apply { isDaemon = true; start() }
+        }
         if (!File(dataDir, "trace-frames").isFile) return
         val at = System.nanoTime()
         val during = if (label == "restored" && minimisedAt >= 0) " (${FrameLog.total() - minimisedAt} drawn while minimised)" else ""
@@ -230,8 +235,19 @@ internal fun installRenderTiming(window: java.awt.Window, dataDir: File) {
     }
     val layer = find(window) ?: return
     val original = layer.renderDelegate ?: return
+    // Idle redraw check: how many frames the window drew in each 30s while shown (an app sitting idle
+    // should draw almost none; a steady ~1800 means something animates nonstop).
+    val rendered = java.util.concurrent.atomic.AtomicInteger()
+    java.util.Timer("frame-count", true).scheduleAtFixedRate(object : java.util.TimerTask() {
+        override fun run() {
+            val count = rendered.getAndSet(0)
+            if (window.isShowing) com.auralis.music.util.Log.i("StartupSampler",
+                "[frames] $count drawn in 30s (focused=${window.isActive}, ${window.width}x${window.height})")
+        }
+    }, 30_000L, 30_000L)
     layer.renderDelegate = object : org.jetbrains.skiko.SkikoRenderDelegate {
         override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) {
+            rendered.incrementAndGet()
             FrameLog.renderStarted()
             try { original.onRender(canvas, width, height, nanoTime) } finally { FrameLog.renderEnded() }
         }

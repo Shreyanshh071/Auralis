@@ -70,7 +70,7 @@ internal fun LyricsSettingsScreen(
     LaunchedEffect(settings.lyricsLineSpacing) { spacing = settings.lyricsLineSpacing }
     val preview = settings.copy(lyricsTextSize = size, lyricsLineSpacing = spacing)
 
-    SettingsPage(title = str(R.string.lyrics), onBack = onBack) {
+    SettingsPage(progressiveBlur = true, title = str(R.string.lyrics), onBack = onBack) {
         item(key = "lyrics_preview") {
             Column {
                 Text(

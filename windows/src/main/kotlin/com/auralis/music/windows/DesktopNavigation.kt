@@ -18,12 +18,19 @@ internal class DesktopNavigation {
     private var index by mutableStateOf(-1)
     val canGoBack get() = index > 0
     val canGoForward get() = index >= 0 && index < entries.lastIndex
+    /**
+     * True from a Back until the route it lands on is recorded: the page transition, chosen in the
+     * same composition, reads it to play the Back motion.
+     */
+    var goingBack by mutableStateOf(false)
+        private set
     fun record(route: DesktopRoute) {
+        goingBack = false
         if (entries.getOrNull(index)?.key == route.key) { entries[index] = route; return }
         while (entries.lastIndex > index) entries.removeAt(entries.lastIndex)
         entries += route
         index = entries.lastIndex
     }
-    fun back(): DesktopRoute? = if (canGoBack) entries[--index] else null
-    fun forward(): DesktopRoute? = if (canGoForward) entries[++index] else null
+    fun back(): DesktopRoute? = if (canGoBack) { goingBack = true; entries[--index] } else null
+    fun forward(): DesktopRoute? = if (canGoForward) { goingBack = false; entries[++index] } else null
 }

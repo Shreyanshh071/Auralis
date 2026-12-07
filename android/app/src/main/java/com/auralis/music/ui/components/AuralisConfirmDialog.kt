@@ -51,6 +51,8 @@ internal fun AuralisConfirmDialog(
     icon: ImageVector = Icons.Default.DeleteOutline,
     enabled: Boolean = true,
     dismissEnabled: Boolean = enabled,
+    /** The left button's text; Cancel unless the choice needs naming. */
+    dismissLabel: String? = null,
     content: (@Composable () -> Unit)? = null
 ) {
     val glass = LocalLiquidGlass.current
@@ -105,7 +107,7 @@ internal fun AuralisConfirmDialog(
                         .clickable(enabled = dismissEnabled, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(str(R.string.cancel), color = foreground, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(dismissLabel ?: str(R.string.cancel), color = foreground, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 }
                 Box(
                     modifier = Modifier

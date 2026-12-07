@@ -6,6 +6,13 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 object NetworkClientProvider {
+    private val customStreamHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+    fun registerStreamHeaders(url: String, headers: Map<String, String>) {
+        if (headers.isEmpty()) customStreamHeaders.remove(url)
+        else customStreamHeaders[url] = headers
+    }
+
     val okHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
             maxRequests = 128
@@ -19,10 +26,11 @@ object NetworkClientProvider {
             .writeTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
-                val request = chain.request().newBuilder()
+                val original = chain.request()
+                val builder = original.newBuilder()
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                    .build()
-                chain.proceed(request)
+                customStreamHeaders[original.url.toString()]?.forEach { (k, v) -> builder.header(k, v) }
+                chain.proceed(builder.build())
             }
             // YouTube request accounting and per-intent allowances (other hosts pass straight through).
             .addInterceptor(YouTubeTraffic.gate)

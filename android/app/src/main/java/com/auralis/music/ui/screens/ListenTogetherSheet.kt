@@ -1,5 +1,9 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.scaleIn
@@ -114,8 +118,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.data.sync.RoomRecommendation
 import com.auralis.music.data.sync.RoomSettings
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.auralis.music.ui.components.AuralisSwitch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.ArtworkCard
 import com.auralis.music.ui.components.EqualizerBars
@@ -160,6 +165,7 @@ fun ListenTogetherSheet(
         glowWithoutGlass = true, glowBehindStatusBar = !isPopup
     ) {
         val backdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+        val headerBlur = if (!isPopup) rememberScrollHeaderBlur() else null
         val palette = TogetherPalette(
             accent = accent,
             onAccent = pageGlassActionColor(MaterialTheme.colorScheme.onPrimary),
@@ -172,6 +178,7 @@ fun ListenTogetherSheet(
                 .fillMaxSize()
                 .then(if (isPopup) Modifier else Modifier.statusBarsPadding())
                 .layerBackdrop(backdrop)
+                .scrollHeaderSource(headerBlur)
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -220,6 +227,7 @@ fun ListenTogetherSheet(
             }
             Spacer(if (isPopup) Modifier.height(20.dp) else Modifier.padding(bottomChromePadding()))
         }
+        ScrollHeaderBlur(headerBlur, MaterialTheme.dynamicBackground, Modifier.statusBarsPadding())
         com.auralis.music.ui.glass.FloatingPageButton(
             Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop,
             Modifier.align(Alignment.TopStart)
@@ -813,7 +821,7 @@ private fun RoomRuleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -841,11 +849,12 @@ private fun RoomRuleRow(
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Switch(
+        AuralisSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = primaryColor, checkedThumbColor = Color.Black)
+            accent = primaryColor,
+            foreground = textColor
         )
     }
 }

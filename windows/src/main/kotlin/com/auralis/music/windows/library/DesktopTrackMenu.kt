@@ -15,6 +15,7 @@ import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.i18n.Strings
 import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -32,16 +33,18 @@ fun DesktopTrackMenu(
     showMessage: (String) -> Unit,
     onDismiss: () -> Unit,
     /** Set when the song is shown inside a playlist, to offer removing it from there. */
-    onRemoveFromPlaylist: (() -> Unit)? = null
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+    onRemoveFromQueue: (() -> Unit)? = null,
+    onBrowse: () -> Unit = {},
+    actionScope: CoroutineScope = rememberCoroutineScope()
 ) {
-    val scope = rememberCoroutineScope()
     val favorites by library.getFavoriteTracks().collectAsState(emptyList())
     val playlists by library.getPlaylists().collectAsState(emptyList())
     TrackOptionsMenu(
         track = track,
         isFavorite = favorites.any { it.id == track.id },
         userPlaylists = playlists,
-        onToggleFavorite = { scope.launch { library.toggleFavorite(track) } },
+        onToggleFavorite = { actionScope.launch { library.toggleFavorite(track) } },
         onPlayNext = {
             if (playback?.isNext(track) == true) {
                 showMessage(str(Strings.already_playing_next_x, track.title))
@@ -55,12 +58,17 @@ fun DesktopTrackMenu(
             showMessage(str(Strings.added_to_queue_x, track.title))
         },
         onRemoveFromPlaylist = onRemoveFromPlaylist,
+        onRemoveFromQueue = onRemoveFromQueue,
         onStartRadio = { playback?.playFrom(track, listOf(track)) },
         isPinned = homeViewModel.isTrackPinned(track.id),
         onPinToSpeedDial = { homeViewModel.togglePinTrack(track) },
-        onGoToArtist = { name -> browse.openArtist(Artist(id = "", name = name)) },
+        onGoToArtist = { name ->
+            onBrowse()
+            browse.openArtist(Artist(id = "", name = name))
+        },
         onGoToAlbum = { albumId, albumTitle, albumArtist, albumArt ->
             val cached = AlbumMetadataResolver.getCached(track.title, track.artist, track.album)
+            onBrowse()
             browse.openAlbum(
                 PlaylistResult(
                     id = albumId ?: cached?.albumId ?: "album-${track.id}",
@@ -70,8 +78,8 @@ fun DesktopTrackMenu(
                 )
             )
         },
-        onAddToPlaylist = { playlist -> scope.launch { library.addTrackToPlaylist(playlist.id, track) } },
-        onCreatePlaylistAndAdd = { title -> scope.launch { library.addTrackToPlaylist(library.createPlaylist(title).id, track) } },
+        onAddToPlaylist = { playlist -> actionScope.launch { library.addTrackToPlaylist(playlist.id, track) } },
+        onCreatePlaylistAndAdd = { title -> actionScope.launch { library.addTrackToPlaylist(library.createPlaylist(title).id, track) } },
         onDismiss = onDismiss
     )
 }

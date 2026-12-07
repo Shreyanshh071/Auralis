@@ -221,7 +221,7 @@ class SyllableMergeUnitTest {
 
     @Test
     fun testRealCreepTtmlMergesBeautifulIntoSingle940msWord() {
-        val creepFile = File("c:/Users/shrey/OneDrive/Desktop/Auralis/creep_raw.ttml")
+        val creepFile = findLocalLyricsFixture("creep_raw.ttml")
         org.junit.Assume.assumeTrue("local lyrics fixture not present; skipping", creepFile.exists())
 
         val lyrics = TtmlParser.parse(creepFile.readText(), LyricsProvider.BETTER_LYRICS)
@@ -259,8 +259,8 @@ class SyllableMergeUnitTest {
 
     @Test
     fun testRealLoveMeNotTtmlKeepsSeparateWordsSeparate() {
-        val lmnFile = File("C:/Users/shrey/.gemini/antigravity-ide/brain/11fe7950-e4f6-477b-b08d-8884078404a2/scratch/love_me_not.ttml")
-        assertTrue("love_me_not.ttml must exist", lmnFile.exists())
+        val lmnFile = findLocalLyricsFixture("scratch/love_me_not.ttml")
+        org.junit.Assume.assumeTrue("local lyrics fixture not present; skipping", lmnFile.exists())
 
         val lyrics = TtmlParser.parse(lmnFile.readText(), LyricsProvider.BETTER_LYRICS)
         val line = lyrics.lines.firstOrNull { it.text.contains("meet you", ignoreCase = true) }
@@ -458,7 +458,7 @@ class SyllableMergeUnitTest {
 
     @Test
     fun testParseFullEyesWithoutAFace() {
-        val file = File("C:/Users/shrey/.gemini/antigravity/brain/9e06d924-0b06-4034-a543-97a167a1b5f7/scratch/eyes_ttml.xml")
+        val file = findLocalLyricsFixture("scratch/eyes_ttml.xml")
         if (!file.exists()) return
         val ttml = file.readText()
         val parsed = TtmlParser.parse(ttml, LyricsProvider.BETTER_LYRICS)

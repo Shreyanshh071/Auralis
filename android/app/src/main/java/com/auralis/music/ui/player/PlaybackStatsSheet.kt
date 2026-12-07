@@ -102,7 +102,13 @@ internal fun PlaybackStatsSheet(onDismiss: () -> Unit) {
                 Text(str(R.string.stats_for_nerds), color = foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 signal?.let { current ->
-                    SignalHeadline(current.kbps?.toString() ?: "--", "kbps", foreground)
+                    if (current.kbps != null) {
+                        SignalHeadline(current.kbps.toString(), "kbps", foreground)
+                    } else if (current.codec?.equals("FLAC", ignoreCase = true) == true || current.source == SignalSource.LOSSLESS) {
+                        SignalHeadline("Lossless", "FLAC", foreground)
+                    } else {
+                        SignalHeadline("--", "kbps", foreground)
+                    }
                     Text(
                         listOfNotNull(sourceName(current.source), current.codec).joinToString(" · "),
                         color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
@@ -172,6 +178,7 @@ private fun sourceName(source: SignalSource): String? = when (source) {
     SignalSource.YOUTUBE -> "YouTube"
     SignalSource.JIOSAAVN -> "JioSaavn"
     SignalSource.DOWNLOAD -> str(R.string.stats_source_download)
+    SignalSource.LOSSLESS -> com.auralis.music.data.datastore.LosslessSourcesManager.activeStream.value?.second?.sourceName?.ifBlank { "Lossless Source" } ?: "Lossless Source"
     SignalSource.OTHER -> str(R.string.stats_source_other)
 }
 

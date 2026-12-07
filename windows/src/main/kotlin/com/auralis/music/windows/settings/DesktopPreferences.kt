@@ -19,6 +19,24 @@ internal class DesktopPreferencesStore(private val disk: KeyValueStore, private 
     fun number(key: String, default: Double) = snapshot.value.optDouble(key, default)
     fun text(key: String, default: String = "") = snapshot.value.optString(key, default)
     fun configuration(): JSONObject = snapshot.value
+    @Synchronized fun exportFilteredJson(excludedKeys: Set<String> = emptySet()): String {
+        val copy = JSONObject(snapshot.value.toString())
+        excludedKeys.forEach { copy.remove(it) }
+        return copy.toString()
+    }
+    @Synchronized fun replaceAll(rawJson: String, preservedKeys: Set<String> = emptySet()) {
+        val incoming = JSONObject(rawJson)
+        val merged = JSONObject()
+        preservedKeys.forEach { key ->
+            if (snapshot.value.has(key)) merged.put(key, snapshot.value.get(key))
+        }
+        incoming.keys().forEach { key ->
+            if (key !in preservedKeys) merged.put(key, incoming.get(key))
+        }
+        disk.putStrings(mapOf(storageKey to merged.toString()))
+        snapshot.value = merged
+        mutable.value = merged
+    }
     @Synchronized fun set(key: String, value: Any) {
         val next = JSONObject(snapshot.value.toString()).put(key, value)
         disk.putStrings(mapOf(storageKey to next.toString()))

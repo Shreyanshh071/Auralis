@@ -37,7 +37,6 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,7 +58,6 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import sh.calvin.reorderable.rememberScroller
 import com.auralis.music.ui.components.QueueTrackItem
 import com.auralis.music.ui.components.createQueueTrackItem
-import com.auralis.music.ui.components.syncLocalQueueWithSnapshot
 import com.auralis.music.domain.model.QueueOperations
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -67,7 +65,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,12 +76,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -283,7 +279,7 @@ fun ClassicPlayerView(
     AdaptivePlayerBody(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .windowInsetsPadding(playerStatusBarInsets)
             .pointerInput(heroActionsEnabled) {
                 if (!heroActionsEnabled) return@pointerInput
                 // Swipe UP opens the queue. Only an upward drag is claimed: detectVerticalDragGestures
@@ -784,6 +780,8 @@ fun ClassicTimelineSlider(
     controlsAlpha: Float,
     modifier: Modifier = Modifier
 ) {
+    val tint = LocalPlayerSliderTint.current
+    val blendBackdrop = LocalPlayerSliderBlend.current
     val currentPosMs = positionState.value
     var localDragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -815,11 +813,16 @@ fun ClassicTimelineSlider(
         currentPosMs = displayPosMs,
         totalDurationMs = totalDurationMs,
         sliderStyle = sliderStyle,
-        activeTrackColor = Color.White,
-        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-        thumbColor = Color.White,
-        textColor = Color.White.copy(alpha = 0.70f),
-        modifier = modifier.graphicsLayer { alpha = controlsAlpha }
+        activeTrackColor = tint,
+        inactiveTrackColor = tint.copy(alpha = if (blendBackdrop) 0.60f else 0.40f),
+        thumbColor = tint,
+        textColor = tint.copy(alpha = 0.85f),
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = controlsAlpha
+            }
+            .sliderBackdropBlend(blendBackdrop)
     )
 }
 
@@ -884,8 +887,15 @@ private fun PlayerVolumeControls(
     controlsAlpha: Float,
     modifier: Modifier = Modifier
 ) {
+    val tint = LocalPlayerSliderTint.current
+    val blendBackdrop = LocalPlayerSliderBlend.current
     Row(
-        modifier = modifier.graphicsLayer { alpha = controlsAlpha },
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = controlsAlpha
+            }
+            .sliderBackdropBlend(blendBackdrop),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Speaker Low / Mute icon
@@ -898,7 +908,7 @@ private fun PlayerVolumeControls(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.VolumeMute,
                 contentDescription = str(R.string.mute),
-                tint = Color.White.copy(alpha = 0.80f),
+                tint = tint.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -922,14 +932,14 @@ private fun PlayerVolumeControls(
                     val activeW = w * fraction
                     // Inactive track
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = tint.copy(alpha = if (blendBackdrop) 0.60f else 0.32f),
                         size = Size(w, h),
                         cornerRadius = CornerRadius(h / 2, h / 2)
                     )
                     // Active track
                     if (activeW > 0f) {
                         drawRoundRect(
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = tint,
                             size = Size(activeW, h),
                             cornerRadius = CornerRadius(h / 2, h / 2)
                         )
@@ -953,7 +963,7 @@ private fun PlayerVolumeControls(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                 contentDescription = str(R.string.max_volume),
-                tint = Color.White.copy(alpha = 0.80f),
+                tint = tint.copy(alpha = 0.85f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1062,41 +1072,59 @@ fun ClassicCompactPlaybackControls(
                 }
             }
 
+            val previousTap = rememberTransportTapAnimation()
+            val playTap = rememberTransportTapAnimation()
+            val nextTap = rememberTransportTapAnimation()
+
             // Previous (64dp target, bold rounded double triangle)
-            IconButton(
-                onClick = onPreviousClick,
+            TransportButton(
+                onClick = { previousTap.play(); onPreviousClick() },
                 modifier = Modifier
                     .size(64.dp)
                     .tactileBounce(scaleDown = 0.85f)
+                    .transportTapHighlight({ previousTap.progress.value })
                     .semantics { contentDescription = str(R.string.previous) }
             ) {
-                ClassicSkipGlyph(forward = false, color = Color.White, modifier = Modifier.size(width = 46.dp, height = 28.dp))
+                ClassicSkipGlyph(
+                    forward = false,
+                    color = Color.White,
+                    modifier = Modifier.size(width = 46.dp, height = 28.dp),
+                    skipProgress = { previousTap.progress.value }
+                )
             }
 
             // Play / Pause (76dp target)
-            IconButton(
-                onClick = onPlayPauseClick,
+            TransportButton(
+                onClick = { playTap.play(); onPlayPauseClick() },
                 modifier = Modifier
                     .size(76.dp)
                     .tactileBounce(scaleDown = 0.88f)
+                    .transportTapHighlight({ playTap.progress.value })
                     .semantics { contentDescription = if (uiState.isPlaying) str(R.string.pause) else str(R.string.play) }
             ) {
-                if (uiState.isPlaying) {
-                    ClassicPauseGlyph(color = Color.White, modifier = Modifier.size(width = 34.dp, height = 36.dp))
-                } else {
-                    ClassicPlayGlyph(color = Color.White, modifier = Modifier.size(width = 36.dp, height = 38.dp))
-                }
+                ClassicPlayPauseGlyph(
+                    isPlaying = uiState.isPlaying,
+                    color = Color.White,
+                    pauseModifier = Modifier.size(width = 34.dp, height = 36.dp),
+                    playModifier = Modifier.size(width = 36.dp, height = 38.dp)
+                )
             }
 
             // Next (64dp target)
-            IconButton(
-                onClick = onNextClick,
+            TransportButton(
+                onClick = { nextTap.play(); onNextClick() },
                 modifier = Modifier
                     .size(64.dp)
                     .tactileBounce(scaleDown = 0.85f)
+                    .transportTapHighlight({ nextTap.progress.value })
                     .semantics { contentDescription = str(R.string.next) }
             ) {
-                ClassicSkipGlyph(forward = true, color = Color.White, modifier = Modifier.size(width = 46.dp, height = 28.dp))
+                ClassicSkipGlyph(
+                    forward = true,
+                    color = Color.White,
+                    modifier = Modifier.size(width = 46.dp, height = 28.dp),
+                    skipProgress = { nextTap.progress.value }
+                )
             }
 
             if (showTransportPills && onToggleRepeat != null) {
@@ -1446,7 +1474,7 @@ internal const val HiddenLayerOffsetPx = 1_000_000
 
 /** A hidden tab stops its per-frame lyric motion, and only its own readers recompose on a switch. */
 @Composable
-private fun HiddenLayerMotion(
+internal fun HiddenLayerMotion(
     onScreen: State<Boolean>,
     blurSuspended: State<Boolean>,
     content: @Composable () -> Unit
@@ -1595,13 +1623,18 @@ internal fun rememberClassicPlayerMotion(
     // Building the lyric list took ~380ms of 12fps frames, and it happened on every switch, right
     // as the cover took off. Build both tabs once while the open player is at rest, then keep them
     // ready off-screen, so a switch only moves things that already exist.
-    var layersPrepared by remember { mutableStateOf(false) }
+    // One tab at a time: building both in the same frame was a ~110 ms frame a second after every
+    // open (release build trace), since the player is rebuilt each time it opens.
+    var lyricsPrepared by remember { mutableStateOf(false) }
+    var queuePrepared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(ClassicPlayerViewportMotion.LayerPrepareDelayMillis)
-        layersPrepared = true
+        lyricsPrepared = true
+        delay(ClassicPlayerViewportMotion.LayerPrepareGapMillis)
+        queuePrepared = true
     }
-    val showLyricsLayer = remember(lyricsLayerOnScreen) { derivedStateOf { layersPrepared || lyricsLayerOnScreen.value } }
-    val showQueueLayer = remember(queueLayerOnScreen) { derivedStateOf { layersPrepared || queueLayerOnScreen.value } }
+    val showLyricsLayer = remember(lyricsLayerOnScreen) { derivedStateOf { lyricsPrepared || lyricsLayerOnScreen.value } }
+    val showQueueLayer = remember(queueLayerOnScreen) { derivedStateOf { queuePrepared || queueLayerOnScreen.value } }
 
     return remember(
         motionValues,
@@ -1983,7 +2016,7 @@ fun ClassicPlayerContainer(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding(),
+            .windowInsetsPadding(playerNavigationBarInsets),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -2286,7 +2319,7 @@ private fun ClassicLyricsContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+            .then(if (applyStatusBarPadding) Modifier.windowInsetsPadding(playerStatusBarInsets) else Modifier)
     ) {
         if (showHeader) {
             Row(
@@ -2612,10 +2645,22 @@ internal fun ClassicQueueContent(
     modifier: Modifier = Modifier,
     queueListState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     contentLayer: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {},
-    controlsBottomSpacerDp: androidx.compose.ui.unit.Dp = 0.dp
+    controlsBottomSpacerDp: androidx.compose.ui.unit.Dp = 0.dp,
+    /**
+     * The host's own controls state, when it shows or hides them itself (Immersive). Keeps this
+     * queue's idea of "hidden" in step, so the next scroll down always hides them.
+     */
+    hostControlsShown: Boolean? = null
 ) {
     var queueLocked by rememberSaveable { mutableStateOf(true) }
     var queueControlsVisible by remember { mutableStateOf(true) }
+    // The scroll handler below is remembered once. A host that composes the queue ahead of time
+    // (Immersive, on the Player tab) would otherwise be called through its first, stale callback,
+    // which still thought the queue was closed and dropped every hide.
+    val notifyControlsVisibility by rememberUpdatedState(onQueueControlsVisibilityChange)
+    LaunchedEffect(hostControlsShown) {
+        if (hostControlsShown != null) queueControlsVisible = hostControlsShown
+    }
     val queueContext = LocalContext.current
 
     // Tapping a song re-shows the controls, but not on the tap frame: that frame and the next few
@@ -2630,7 +2675,7 @@ internal fun ClassicQueueContent(
         pendingRevealTrackId = null
         if (!queueControlsVisible) {
             queueControlsVisible = true
-            onQueueControlsVisibilityChange(true)
+            notifyControlsVisibility(true)
         }
     }
 
@@ -2639,7 +2684,7 @@ internal fun ClassicQueueContent(
             .collect { (index, offset) ->
                 if (index == 0 && offset == 0 && !queueControlsVisible) {
                     queueControlsVisible = true
-                    onQueueControlsVisibilityChange(true)
+                    notifyControlsVisibility(true)
                 }
             }
     }
@@ -2647,7 +2692,7 @@ internal fun ClassicQueueContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+            .then(if (applyStatusBarPadding) Modifier.windowInsetsPadding(playerStatusBarInsets) else Modifier)
     ) {
         if (showHeader) {
             Row(
@@ -2800,8 +2845,15 @@ internal fun ClassicQueueContent(
 
                 // Existing queueListState passed in from caller preserves scroll position across tab switches
 
-                var startDragIndex by remember { mutableIntStateOf(-1) }
+                val queueReorder = remember { PlayerQueueReorder() }
                 var lastDragEndTime by remember { mutableLongStateOf(0L) }
+
+                val playingTrack = uiState.currentTrack
+                val liveActiveQueueIndex = if (playingTrack == null) 0 else QueueOperations.findActiveTrackIndex(
+                    queue = queueSnapshot,
+                    currentTrack = playingTrack,
+                    currentIndex = queueCurrentIndex
+                ).coerceAtLeast(0)
 
                 val edgeScrollSpeed = with(density) { 45.dp.toPx() }
                 val scroller = rememberScroller(
@@ -2812,32 +2864,16 @@ internal fun ClassicQueueContent(
                     lazyListState = queueListState,
                     scroller = scroller
                 ) { from, to ->
-                    // Keys, not list positions: the section headers sit between the songs.
-                    val fromIndex = localQueue.indexOfFirst { it.instanceId == from.key }
-                    val toIndex = localQueue.indexOfFirst { it.instanceId == to.key }
-                    if (!queueLocked && fromIndex in localQueue.indices && toIndex in localQueue.indices) {
-                        localQueue.add(toIndex, localQueue.removeAt(fromIndex))
+                    if (!queueLocked && queueReorder.move(from.key, to.key, localQueue)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
 
-                LaunchedEffect(queueSnapshot) {
-                    syncLocalQueueWithSnapshot(localQueue, queueSnapshot, reorderableLazyListState.isAnyItemDragging)
-                }
+                SyncPlayerQueueOrder(queueReorder, localQueue, queueSnapshot)
 
-                // History contains only queue occurrences that actually played, as on desktop.
-                val playingTrack = uiState.currentTrack
-                val activeQueueIndex by remember(localQueue, playingTrack, queueCurrentIndex) {
-                    derivedStateOf {
-                        if (playingTrack == null) 0
-                        else QueueOperations.findActiveTrackIndex(
-                            queue = localQueue.map { it.track },
-                            currentTrack = playingTrack,
-                            currentIndex = queueCurrentIndex
-                        ).coerceAtLeast(0)
-                    }
-                }
-                val historyIndices = (0 until activeQueueIndex).filter { it in uiState.listenedQueueIndices }
+                val activeQueueIndex = queueReorder.currentIndex(liveActiveQueueIndex)
+                val listened = queueReorder.listenedIndices(uiState.listenedQueueIndices)
+                val historyIndices = (0 until activeQueueIndex).filter { it in listened }
                 val historyItems = historyIndices.mapNotNull { localQueue.getOrNull(it) }
                 val historyCount = historyItems.size
                 val continueHeaderIndex = if (historyCount > 0) historyCount + 1 else 0
@@ -2851,7 +2887,8 @@ internal fun ClassicQueueContent(
                 // in the same list and give its end only the space needed to reach the normal
                 // queue position. History stays before it and is revealed only by scrolling up.
                 LaunchedEffect(queueListState, historyCount, localQueue.size) {
-                    snapshotFlow { queueListState.layoutInfo }.collect { info ->
+                    snapshotFlow { if (queueReorder.isDragging) null else queueListState.layoutInfo }.collect { info ->
+                        if (info == null) return@collect
                         if (info.totalItemsCount == 0) return@collect
                         viewportHeightPx = info.viewportSize.height
                         val header = info.visibleItemsInfo.firstOrNull { it.index == continueHeaderIndex }
@@ -2872,7 +2909,7 @@ internal fun ClassicQueueContent(
                     queueListState.scrollToItem(continueHeaderIndex)
                 }
                 LaunchedEffect(extraBottomPaddingPx) {
-                    if (extraBottomPaddingPx > 0 && !userScrolledQueue) {
+                    if (extraBottomPaddingPx > 0 && !userScrolledQueue && !queueReorder.isDragging) {
                         queueListState.scrollToItem(continueHeaderIndex)
                     }
                 }
@@ -2897,6 +2934,7 @@ internal fun ClassicQueueContent(
                     // jumped). Only if the header has really left the screen, e.g. History was
                     // scrolled into view, glide back to it.
                     kotlinx.coroutines.delay(PlayerTransitionMotion.QueuePlacementMillis.toLong() + 40L)
+                    if (queueReorder.isDragging || queueReorder.pending != null) return@LaunchedEffect
                     // Continue Playing belongs at the top once the song has changed; glide it there
                     // if History is showing above it (or it has left the screen).
                     val target = latestContinueHeaderIndex
@@ -2937,7 +2975,7 @@ internal fun ClassicQueueContent(
                         .collect { isAtTop ->
                             if (isAtTop && !queueControlsVisible) {
                                 queueControlsVisible = true
-                                onQueueControlsVisibilityChange(true)
+                                notifyControlsVisibility(true)
                             }
                         }
                 }
@@ -2953,10 +2991,10 @@ internal fun ClassicQueueContent(
                             val delta = available.y
                             if (delta < -2f && queueControlsVisible) {
                                 queueControlsVisible = false
-                                onQueueControlsVisibilityChange(false)
+                                notifyControlsVisibility(false)
                             } else if (delta > 2f && !queueControlsVisible) {
                                 queueControlsVisible = true
-                                onQueueControlsVisibilityChange(true)
+                                notifyControlsVisibility(true)
                             }
                             return Offset.Zero
                         }
@@ -2969,7 +3007,7 @@ internal fun ClassicQueueContent(
                             if (reorderableLazyListState.isAnyItemDragging) return Offset.Zero
                             if (available.y > 2f && !queueControlsVisible) {
                                 queueControlsVisible = true
-                                onQueueControlsVisibilityChange(true)
+                                notifyControlsVisibility(true)
                             }
                             return Offset.Zero
                         }
@@ -2991,20 +3029,25 @@ internal fun ClassicQueueContent(
                         val item = queueItem.track
                         val isCurrent = localQueue.getOrNull(activeQueueIndex)?.instanceId == queueItem.instanceId
                         val primaryColor = MaterialTheme.colorScheme.primary
+                        val showDragHandle = !queueLocked && !inHistory && !isCurrent && onReorderQueue != null
+                        val canDrag = showDragHandle && queueReorder.pending == null
 
                         ReorderableItem(
                             state = reorderableLazyListState,
                             key = queueItem.instanceId,
+                            enabled = canDrag,
                             animateItemModifier = Modifier.animateItem(
                                 fadeInSpec = null,
                                 // A song that has just become History jumps straight to its place
                                 // above (off screen) instead of sliding up through the songs below.
-                                placementSpec = if (inHistory) null else PlayerTransitionMotion.queuePlacement,
+                                placementSpec = when {
+                                    inHistory -> null
+                                    queueLocked -> PlayerTransitionMotion.queuePlacement
+                                    else -> PlayerTransitionMotion.queueDragPlacement
+                                },
                                 fadeOutSpec = null
                             )
                         ) { isDragging ->
-                            var isHandleHeld by remember { mutableStateOf(false) }
-                            var isRowHeld by remember { mutableStateOf(false) }
                             // This row's position in the real queue (the same song can appear twice).
                             fun queuePosition(): Int {
                                 val localIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
@@ -3012,7 +3055,7 @@ internal fun ClassicQueueContent(
                                 val occurrence = localQueue.take(localIndex).count { it.track.id == item.id }
                                 return queueSnapshot.indices.filter { queueSnapshot[it].id == item.id }.getOrNull(occurrence) ?: localIndex
                             }
-                            val swipeEnabled = !isCurrent && !queueLocked && !reorderableLazyListState.isAnyItemDragging
+                            val swipeEnabled = !isCurrent && queueLocked && !reorderableLazyListState.isAnyItemDragging
                             // Swipe right: play this song next. Swipe left: take it out of the queue.
                             com.auralis.music.ui.components.SwipeableTrackContainer(
                                 onPlayNext = if (swipeEnabled && onReorderQueue != null) {
@@ -3027,6 +3070,15 @@ internal fun ClassicQueueContent(
                                         )
                                     }
                                 } else null,
+                                // Swipe left: the song goes to the end of the queue (it is already in it).
+                                onAddToQueue = if (swipeEnabled && onReorderQueue != null) {
+                                    {
+                                        val from = queuePosition()
+                                        val to = queueSnapshot.lastIndex
+                                        if (from >= 0 && to >= 0 && from != to) onReorderQueue(from, to)
+                                        com.auralis.music.ui.components.AppPillManager.showPill(str(R.string.added_to_queue_x, item.title))
+                                    }
+                                } else null,
                                 onRemoveFromPlaylist = if (swipeEnabled && onRemoveQueueItem != null) {
                                     { queuePosition().takeIf { it >= 0 }?.let { onRemoveQueueItem(it) } }
                                 } else null,
@@ -3038,43 +3090,17 @@ internal fun ClassicQueueContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(queueItemShape)
-                                    .pointerInput(queueItem.instanceId, queueLocked) {
-                                        if (queueLocked) return@pointerInput
-                                        awaitEachGesture {
-                                            awaitFirstDown(requireUnconsumed = false)
-                                            var longPressed = false
-                                            try {
-                                                withTimeout(350L) {
-                                                    waitForUpOrCancellation()
-                                                }
-                                            } catch (_: TimeoutCancellationException) {
-                                                longPressed = true
-                                                isRowHeld = true
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            }
-                                            if (longPressed) {
-                                                waitForUpOrCancellation()
-                                                isRowHeld = false
-                                            }
-                                        }
-                                    }
                                     .then(
-                                        if (!queueLocked) {
+                                        if (canDrag) {
                                             Modifier.longPressDraggableHandle(
                                                 enabled = true,
                                                 onDragStarted = {
-                                                    isRowHeld = true
-                                                    startDragIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
+                                                    userScrolledQueue = true
+                                                    queueReorder.start(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                 },
                                                 onDragStopped = {
-                                                    isRowHeld = false
                                                     lastDragEndTime = System.currentTimeMillis()
-                                                    val finalIdx = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
-                                                    val startIdx = startDragIndex
-                                                    if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                        onReorderQueue?.invoke(startIdx, finalIdx)
-                                                    }
-                                                    startDragIndex = -1
+                                                    queueReorder.finish(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                 }
                                             )
                                         } else {
@@ -3154,34 +3180,19 @@ internal fun ClassicQueueContent(
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                if (!queueLocked) {
+                                if (showDragHandle) {
                                     Box(
                                         modifier = Modifier
                                             .size(40.dp)
-                                            .pointerInput(queueItem.instanceId) {
-                                                awaitEachGesture {
-                                                    awaitFirstDown(requireUnconsumed = false)
-                                                    isHandleHeld = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    waitForUpOrCancellation()
-                                                    isHandleHeld = false
-                                                }
-                                            }
                                             .draggableHandle(
+                                                enabled = canDrag,
                                                 onDragStarted = {
-                                                    isHandleHeld = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    startDragIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
+                                                    userScrolledQueue = true
+                                                    queueReorder.start(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                 },
                                                 onDragStopped = {
-                                                    isHandleHeld = false
                                                     lastDragEndTime = System.currentTimeMillis()
-                                                    val finalIdx = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
-                                                    val startIdx = startDragIndex
-                                                    if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                        onReorderQueue?.invoke(startIdx, finalIdx)
-                                                    }
-                                                    startDragIndex = -1
+                                                    queueReorder.finish(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                 }
                                             ),
                                         contentAlignment = Alignment.Center
@@ -3404,7 +3415,7 @@ private fun openAudioOutputSettings(context: Context) {
 
 /** Section title row in the classic Queue ("History", "Continue Playing"). */
 @Composable
-private fun ClassicQueueSectionHeader(
+internal fun ClassicQueueSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,

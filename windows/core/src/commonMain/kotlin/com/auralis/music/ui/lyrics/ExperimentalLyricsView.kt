@@ -1090,6 +1090,11 @@ fun ExperimentalLyricsView(
                                     }
                                 }
 
+                                val prevLineItem = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
+                                val nextLineItem = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
+                                val isPrevSelected = prevLineItem != null && selectedIndices.contains(prevLineItem.index)
+                                val isNextSelected = nextLineItem != null && selectedIndices.contains(nextLineItem.index)
+
                                 ExperimentalLyricsLine(
                                     index = index,
                                     line = line,
@@ -1098,6 +1103,8 @@ fun ExperimentalLyricsView(
                                     isActiveLine = isActiveLine,
                                     bgVisible = bgVisible,
                                     isSelected = selectedIndices.contains(index),
+                                    isPrevSelected = isPrevSelected,
+                                    isNextSelected = isNextSelected,
                                     isSelectionModeActive = isSelectionModeActive,
                                     currentPositionState = currentPositionState,
                                     lyricsTextSize = baseLyricSize * (appearance.lyricsTextSize / 22f),
@@ -1357,7 +1364,9 @@ fun ExperimentalLyricsLine(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    nextLineTime: Long? = null
+    nextLineTime: Long? = null,
+    isPrevSelected: Boolean = false,
+    isNextSelected: Boolean = false
 ) {
     // Speaker-aware MetroLyrics layout (7.7). Only lines the source attributed to a vocalist in
     // a multi-speaker song carry a side; every other line (and every line of a song without
@@ -1387,11 +1396,28 @@ fun ExperimentalLyricsLine(
         MetroSpeakerChangeGap
     } else 0.dp
 
+    val isLineSelected = isSelected && isSelectionModeActive
+    val selectionShape = RoundedCornerShape(
+        topStart = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
+        topEnd = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
+        bottomStart = if (isLineSelected && isNextSelected) 0.dp else 18.dp,
+        bottomEnd = if (isLineSelected && isNextSelected) 0.dp else 18.dp
+    )
+    val selectionBgAlpha by animateFloatAsState(
+        targetValue = if (isLineSelected) 0.16f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "expSelectionBg"
+    )
+
     val itemModifier = modifier
         .fillMaxWidth()
         .onSizeChanged { onSizeChanged(it.height) }
-        .then(if (mouseHover) Modifier.padding(horizontal = 8.dp, vertical = 2.dp) else Modifier)
-        .then(if (isSpicy) Modifier else Modifier.clip(RoundedCornerShape(if (mouseHover) 16.dp else 8.dp)))
+        .then(if (mouseHover && !isLineSelected) Modifier.padding(horizontal = 8.dp, vertical = 2.dp) else Modifier)
+        .then(
+            if (isLineSelected || selectionBgAlpha > 0.005f) Modifier.clip(selectionShape)
+            else if (isSpicy) Modifier
+            else Modifier.clip(RoundedCornerShape(if (mouseHover) 16.dp else 8.dp))
+        )
         .combinedClickable(
             interactionSource = interactionSource,
             indication = if (mouseHover) null else LocalIndication.current,
@@ -1400,12 +1426,17 @@ fun ExperimentalLyricsLine(
             // recognizer keeps its release from becoming a click-to-seek gesture.
             onLongClick = if (LocalLyricsUi.current.lyricSelectionEnabled) onLongClick else ({})
         )
-        .drawBehind {
-            val fill = if (isSelected && isSelectionModeActive) Color.White.copy(alpha = 0.22f)
-                else Color.White.copy(alpha = hoverAlpha.value)
-            if (isSpicy) drawRoundRect(fill, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()))
-            else drawRect(fill)
-        }
+        .then(
+            if (selectionBgAlpha > 0.005f) {
+                Modifier.background(Color.White.copy(alpha = selectionBgAlpha), selectionShape)
+            } else {
+                Modifier.drawBehind {
+                    val fill = Color.White.copy(alpha = hoverAlpha.value)
+                    if (isSpicy) drawRoundRect(fill, cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()))
+                    else drawRect(fill)
+                }
+            }
+        )
         .then(
             if (speakerSide != null) {
                 // Keep the far side clear so a long line still visibly hugs its speaker's edge.
@@ -1535,7 +1566,9 @@ fun ExperimentalLyricsLine(
                 val inactiveAlpha = if (isSpicy) .51f else if (line.isBackground) 0.08f else 0.20f
                 val activeAlpha = if (isSpicy) { if (line.isBackground) SpicyLyricsPresentation.BACKGROUND_ALPHA else .85f } else 1.0f
                 val focusedAlpha = if (isSpicy) .4f else if (line.isBackground) 0.50f else 0.30f
-                val targetAlpha = if (mouseHover && hovered && !isActiveLine) {
+                val targetAlpha = if (isLineSelected) {
+                    if (line.isBackground) 0.85f else activeAlpha
+                } else if (mouseHover && hovered && !isActiveLine) {
                     if (isSpicy) activeAlpha else 0.55f
                 } else if (!isSynced) {
                     0.85f

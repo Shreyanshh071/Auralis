@@ -34,7 +34,7 @@ The user requested this handoff after reviewing the plan below. No Cloudflare li
 
 ## Workspace safety
 
-- Checkout: `/Users/sharthakjaiswal/Desktop/Auralis`; observed branch `macos`, HEAD `9a652c3f`. Recheck current state.
+- Checkout: `<repo-root>`; observed branch `macos`, HEAD `9a652c3f`. Recheck current state.
 - Read `AGENTS.md`, then inspect `git status --short` and relevant diffs before editing.
 - There is substantial unrelated, uncommitted macOS notch work alongside the sync fixes below. Preserve all of it; do not reset or overwrite changes.
 - `windows` and `windows/core` ship to BOTH Windows and macOS. Preserve shared desktop behavior and platform guards, bundled runtime, signing and SSL protections.
@@ -43,7 +43,7 @@ The user requested this handoff after reviewing the plan below. No Cloudflare li
 ## Verified findings and existing fixes
 
 1. Playlist/like sync exists on both Android and desktop and stores the library at Firestore `users/{uid}`.
-2. The supplied `/Users/sharthakjaiswal/Downloads/firebase-desktop.json` exactly matched `windows/local-resources/firebase-desktop.json`. Both target Android's project, `auralis-70cf8`. Wrong/missing Firebase configuration was not the cause.
+2. The supplied `~/Downloads/firebase-desktop.json` exactly matched `windows/local-resources/firebase-desktop.json`. Both target Android's project, `auralis-70cf8`. Wrong/missing Firebase configuration was not the cause.
 3. A live read using the saved Mac session refreshed authentication successfully, confirmed the expected UID, then returned HTTP 429 / `RESOURCE_EXHAUSTED` / `Quota exceeded.` This established quota exhaustion at diagnosis, NOT the precise quota metric or the feature consuming it. Recheck current conditions if necessary without exposing credentials.
 4. Existing Cloudflare WebSockets handle Auralis Connect playback/device/queue synchronization on BOTH Android and desktop. They do not handle account playlists or likes.
 5. Desktop previously checked remote history periodically, but fetched library changes only on startup/manual refresh/local edits. Failed startup restores were not retried automatically.

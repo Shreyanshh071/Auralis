@@ -1,7 +1,5 @@
 package com.auralis.music.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,33 +13,34 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Colours a page from one image (an artist's photo, an album's cover) instead of the app's theme.
- * Starts on the image's colours when it's in memory; otherwise eases over to them once they're ready.
+ * Cached colours are available immediately, and artwork decoding stays off the UI thread.
  */
 @Composable
 fun ArtworkThemed(artworkUrl: String?, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    // The card that opened the page already holds this image, so the first frame has its colours.
-    var palette by remember { mutableStateOf(ArtworkPaletteCache.getCachedOrExtractNow(context, artworkUrl)) }
+    var palette by remember { mutableStateOf(artworkUrl?.let(ArtworkPaletteCache::getCached)) }
     LaunchedEffect(artworkUrl) {
         if (artworkUrl.isNullOrBlank()) return@LaunchedEffect
-        val next = ArtworkPaletteCache.getCachedOrExtractNow(context, artworkUrl)
-            ?: runCatching { ArtworkPaletteCache.extractPalette(context, artworkUrl, artworkUrl) }.getOrNull()
-                ?.takeIf { it != ArtworkPaletteCache.defaultPalette && !it.isPlaceholder }
+        val next = withContext(Dispatchers.Default) {
+            ArtworkPaletteCache.getCachedOrExtractNow(context, artworkUrl)
+                ?: ArtworkPaletteCache.extractPalette(context, artworkUrl, artworkUrl)
+                    .takeIf { it != ArtworkPaletteCache.defaultPalette && !it.isPlaceholder }
+        }
         if (next != null) palette = next
     }
 
     val base = MaterialTheme.colorScheme
     val dark = base.background.luminance() < .5f
     val resolved = palette
-    val spec = tween<Color>(450)
-    val accent by animateColorAsState(resolved?.let { readableAccent(it.primary, dark) } ?: MaterialTheme.dynamicPrimary, spec, label = "pageAccent")
-    val background by animateColorAsState(
-        resolved?.let { lerp(if (dark) Color(0xFF0E0E11) else Color(0xFFFAFAFA), it.primary, if (dark) .11f else .07f) } ?: MaterialTheme.dynamicBackground,
-        spec, label = "pageBackground"
-    )
+    val accent = resolved?.let { readableAccent(it.primary, dark) } ?: MaterialTheme.dynamicPrimary
+    val background = resolved?.let {
+        lerp(if (dark) Color(0xFF0E0E11) else Color(0xFFFAFAFA), it.primary, if (dark) .11f else .07f)
+    } ?: MaterialTheme.dynamicBackground
     val onBackground = if (dark) Color(0xFFF4F4F6) else Color(0xFF18191E)
     val surface = lerp(background, onBackground, .06f)
     val scheme = if (resolved == null) base else base.copy(

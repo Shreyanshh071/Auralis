@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="launcher_classic" type="mipmap">@mipmap/app_icon_classic</item>
+    <item name="launcher_glass" type="mipmap">@mipmap/app_icon_glass</item>
+    <item name="launcher_sunset" type="mipmap">@mipmap/app_icon_sunset</item>
+    <item name="launcher_cloud" type="mipmap">@mipmap/app_icon_cloud</item>
+    <item name="launcher_cobalt" type="mipmap">@mipmap/app_icon_cobalt</item>
+    <item name="launcher_plum" type="mipmap">@mipmap/app_icon_plum</item>
+</resources>

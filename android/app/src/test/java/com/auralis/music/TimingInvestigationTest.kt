@@ -13,7 +13,7 @@ class TimingInvestigationTest {
         println("\n=======================================================")
         println("AUDIT 1: Radiohead - Creep (\"in a beautiful world\")")
         println("=======================================================")
-        val creepFile = File("c:/Users/shrey/OneDrive/Desktop/Auralis/creep_raw.ttml")
+        val creepFile = findLocalLyricsFixture("creep_raw.ttml")
         if (creepFile.exists()) {
             val lyrics = TtmlParser.parse(creepFile.readText(), LyricsProvider.BETTER_LYRICS)
             val line = lyrics.lines.firstOrNull { it.text.contains("beautiful", ignoreCase = true) }
@@ -44,7 +44,7 @@ class TimingInvestigationTest {
         println("\n=======================================================")
         println("AUDIT 2: Ravyn Lenae - Love Me Not (\"see, right now... / i'll meet you...\")")
         println("=======================================================")
-        val lmnFile = File("C:/Users/shrey/.gemini/antigravity-ide/brain/11fe7950-e4f6-477b-b08d-8884078404a2/scratch/love_me_not.ttml")
+        val lmnFile = findLocalLyricsFixture("scratch/love_me_not.ttml")
         if (lmnFile.exists()) {
             val lyrics = TtmlParser.parse(lmnFile.readText(), LyricsProvider.BETTER_LYRICS)
             val line = lyrics.lines.firstOrNull { it.text.contains("need you", ignoreCase = true) || it.text.contains("meet you", ignoreCase = true) }

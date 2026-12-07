@@ -186,7 +186,7 @@ class KaraokeSweepMonotonicityTest {
      */
     @Test
     fun `TTML Creep words have no overlapping durations`() {
-        val creepFile = java.io.File("c:/Users/shrey/OneDrive/Desktop/Auralis/creep_raw.ttml")
+        val creepFile = findLocalLyricsFixture("creep_raw.ttml")
         if (!creepFile.exists()) {
             println("creep_raw.ttml not found, skipping")
             return

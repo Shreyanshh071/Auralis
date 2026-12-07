@@ -7,6 +7,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,17 +29,20 @@ import androidx.compose.ui.unit.sp
 import com.auralis.music.R
 import com.auralis.music.ui.components.ArtworkCard
 
-import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicOnBackground
 import com.auralis.music.ui.theme.dynamicPrimary
-import com.auralis.music.ui.theme.dynamicSurface
 
 private const val GITHUB_REPO_URL = "https://github.com/Shreyanshh071/Auralis"
 private const val AURALIS_WEBSITE_URL = "https://auralis-self-nu.vercel.app/"
 private const val DEVELOPER_GITHUB_URL = "https://github.com/Shreyanshh071"
-private const val DEVELOPER_AVATAR_URL = "https://avatars.githubusercontent.com/u/319473344?v=4"
+private const val DEVELOPER_AVATAR_URL = "https://avatars.githubusercontent.com/u/319473344?v=4&s=200"
 private const val BUY_ME_A_CHAI_URL = "https://buymeachai.in/shreyanshh071"
 private const val DEVELOPER_DISCORD_URL = "https://discordapp.com/users/1494604092083802263"
+
+private val AboutCardShape = RoundedCornerShape(24.dp)
+private val AboutButtonShape = RoundedCornerShape(20.dp)
+private val VersionPillShape = RoundedCornerShape(12.dp)
+
 /** GitHub login and, when set, a display-name string; the avatar and link come from the login. */
 private data class Contributor(val login: String, val nameRes: Int? = null)
 
@@ -47,6 +51,17 @@ private val CONTRIBUTORS = listOf(
     Contributor("sharthak-sev"),
     Contributor("blitzuu"),
 )
+
+private fun openExternalUrl(context: android.content.Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, context.getString(R.string.unable_to_open_link), Toast.LENGTH_SHORT).show()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,25 +72,17 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val onBackground = MaterialTheme.dynamicOnBackground
-    val surfaceColor = MaterialTheme.dynamicSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val primaryColor = MaterialTheme.dynamicPrimary
-    val backgroundColor = MaterialTheme.dynamicBackground
-
-    fun openUrl(url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(context, str(R.string.unable_to_open_link), Toast.LENGTH_SHORT).show()
-        }
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val outlineBorder = remember(outlineVariant) {
+        BorderStroke(1.dp, outlineVariant.copy(alpha = 0.6f))
     }
+    val cardColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f)
 
     SettingsPage(title = str(R.string.about), onBack = onDismiss) {
         // ── 1. APP HERO HEADER ──
-        item(key = "about_hero") {
+        item(key = "about_hero", contentType = "about_hero") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
@@ -119,9 +126,9 @@ fun AboutScreen(
                 ) {
                     val currentVersion = remember { com.auralis.music.data.network.UpdateChecker.getCurrentVersion(context) }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = VersionPillShape,
                         color = Color.Transparent,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        border = outlineBorder
                     ) {
                         Text(
                             text = currentVersion,
@@ -134,9 +141,9 @@ fun AboutScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = VersionPillShape,
                         color = Color.Transparent,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        border = outlineBorder
                     ) {
                         Text(
                             text = "UNIVERSAL",
@@ -159,19 +166,19 @@ fun AboutScreen(
                     SocialDrawableIconButton(
                         drawableRes = R.drawable.ic_github,
                         contentDescription = str(R.string.github),
-                        onClick = { openUrl(GITHUB_REPO_URL) }
+                        onClick = { openExternalUrl(context, GITHUB_REPO_URL) }
                     )
 
                     SocialIconButton(
                         icon = Icons.Default.Language,
                         contentDescription = str(R.string.website),
-                        onClick = { openUrl(AURALIS_WEBSITE_URL) }
+                        onClick = { openExternalUrl(context, AURALIS_WEBSITE_URL) }
                     )
 
                     SocialIconButton(
                         icon = Icons.Default.LocalCafe,
                         contentDescription = str(R.string.buy_me_a_chai),
-                        onClick = { openUrl(BUY_ME_A_CHAI_URL) }
+                        onClick = { openExternalUrl(context, BUY_ME_A_CHAI_URL) }
                     )
                 }
 
@@ -183,9 +190,9 @@ fun AboutScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { openUrl(BUY_ME_A_CHAI_URL) },
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        onClick = { openExternalUrl(context, BUY_ME_A_CHAI_URL) },
+                        shape = AboutButtonShape,
+                        border = outlineBorder,
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = onBackground
                         ),
@@ -208,8 +215,8 @@ fun AboutScreen(
 
                     OutlinedButton(
                         onClick = onNavigateToUpdater,
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        shape = AboutButtonShape,
+                        border = outlineBorder,
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = onBackground
                         ),
@@ -236,8 +243,8 @@ fun AboutScreen(
                             Toast.makeText(context, str(R.string.diagnostic_report_copied), Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {}
                     },
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    shape = AboutButtonShape,
+                    border = outlineBorder,
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = onBackground
                     ),
@@ -255,207 +262,166 @@ fun AboutScreen(
         }
 
         // ── 2. LEAD DEVELOPER SECTION ──
-        item(key = "about_lead_developer") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        item(key = "about_lead_developer_header", contentType = "section_header") {
+            AboutSectionHeader(title = str(R.string.lead_developer), primaryColor = primaryColor)
+        }
+
+        item(key = "about_lead_developer", contentType = "person_card") {
+            ProfileCard(
+                avatarUrl = DEVELOPER_AVATAR_URL,
+                name = str(R.string.shreyansh),
+                role = str(R.string.creator_lead_developer),
+                cardColor = cardColor,
+                primaryColor = primaryColor,
+                onBackground = onBackground,
+                onSurfaceVariant = onSurfaceVariant
             ) {
-                // Header with accent divider line
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = str(R.string.lead_developer),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryColor,
-                        fontSize = 15.sp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    )
-                }
+                CircularActionDrawableButton(
+                    drawableRes = R.drawable.ic_github,
+                    border = outlineBorder,
+                    onClick = { openExternalUrl(context, DEVELOPER_GITHUB_URL) }
+                )
 
-                // Lead Developer Card
-                com.auralis.music.ui.glass.OptionalGlassCard(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
-                    border = null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Developer Avatar
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(2.dp, primaryColor.copy(alpha = 0.8f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ArtworkCard(
-                                url = DEVELOPER_AVATAR_URL,
-                                modifier = Modifier.fillMaxSize(),
-                                cornerRadius = 36.dp
-                            )
-                        }
+                CircularActionIconButton(
+                    icon = Icons.Default.Language,
+                    border = outlineBorder,
+                    onClick = { openExternalUrl(context, AURALIS_WEBSITE_URL) }
+                )
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Developer Name
-                        Text(
-                            text = str(R.string.shreyansh),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = onBackground,
-                            fontSize = 19.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Subtitle / Bio
-                        Text(
-                            text = str(R.string.creator_lead_developer),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        // Developer Social Icons Row
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularActionDrawableButton(
-                                drawableRes = R.drawable.ic_github,
-                                onClick = { openUrl(DEVELOPER_GITHUB_URL) }
-                            )
-
-                            CircularActionIconButton(
-                                icon = Icons.Default.Language,
-                                onClick = { openUrl(AURALIS_WEBSITE_URL) }
-                            )
-
-                            CircularActionDrawableButton(
-                                drawableRes = R.drawable.ic_discord,
-                                onClick = {
-                                    try {
-                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        val clip = android.content.ClipData.newPlainText("Discord Username", "shreyanshh12_3")
-                                        clipboard.setPrimaryClip(clip)
-                                        Toast.makeText(context, str(R.string.discord_user_shreyanshh12_3_copied_to_cl), Toast.LENGTH_SHORT).show()
-                                    } catch (_: Exception) {}
-                                    openUrl(DEVELOPER_DISCORD_URL)
-                                }
-                            )
-                        }
+                CircularActionDrawableButton(
+                    drawableRes = R.drawable.ic_discord,
+                    border = outlineBorder,
+                    onClick = {
+                        try {
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            val clip = android.content.ClipData.newPlainText("Discord Username", "shreyanshh12_3")
+                            clipboard.setPrimaryClip(clip)
+                            Toast.makeText(context, str(R.string.discord_user_shreyanshh12_3_copied_to_cl), Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {}
+                        openExternalUrl(context, DEVELOPER_DISCORD_URL)
                     }
-                }
+                )
             }
         }
 
         // ── 3. CONTRIBUTORS SECTION ──
-        item(key = "about_contributors") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        item(key = "about_contributors_header", contentType = "section_header") {
+            AboutSectionHeader(title = str(R.string.contributors), primaryColor = primaryColor)
+        }
+
+        items(
+            items = CONTRIBUTORS,
+            key = { "contributor_${it.login}" },
+            contentType = { "person_card" }
+        ) { person ->
+            val displayName = person.nameRes?.let { str(it) } ?: person.login
+            val profileUrl = remember(person.login) { "https://github.com/${person.login}" }
+            val avatarUrl = remember(person.login) { "https://github.com/${person.login}.png?size=200" }
+            ProfileCard(
+                avatarUrl = avatarUrl,
+                name = displayName,
+                role = str(R.string.contributor),
+                cardColor = cardColor,
+                primaryColor = primaryColor,
+                onBackground = onBackground,
+                onSurfaceVariant = onSurfaceVariant
             ) {
-                // Header with accent divider line
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = str(R.string.contributors),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryColor,
-                        fontSize = 15.sp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    )
-                }
-
-                CONTRIBUTORS.forEach { person ->
-                // Contributor Card
-                com.auralis.music.ui.glass.OptionalGlassCard(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
-                    border = null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Contributor Avatar
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(2.dp, primaryColor.copy(alpha = 0.8f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ArtworkCard(
-                                url = "https://github.com/${person.login}.png",
-                                modifier = Modifier.fillMaxSize(),
-                                cornerRadius = 36.dp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Contributor Name
-                        Text(
-                            text = person.nameRes?.let { str(it) } ?: person.login,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = onBackground,
-                            fontSize = 19.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Subtitle
-                        Text(
-                            text = str(R.string.contributor),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        // Contributor Social Icons Row
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularActionDrawableButton(
-                                drawableRes = R.drawable.ic_github,
-                                onClick = { openUrl("https://github.com/${person.login}") }
-                            )
-                        }
-                    }
-                }
-                }
+                CircularActionDrawableButton(
+                    drawableRes = R.drawable.ic_github,
+                    border = outlineBorder,
+                    onClick = { openExternalUrl(context, profileUrl) }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun AboutSectionHeader(title: String, primaryColor: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = primaryColor,
+            fontSize = 15.sp
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
+    }
+}
+
+@Composable
+private fun ProfileCard(
+    avatarUrl: String,
+    name: String,
+    role: String,
+    cardColor: Color,
+    primaryColor: Color,
+    onBackground: Color,
+    onSurfaceVariant: Color,
+    actions: @Composable RowScope.() -> Unit
+) {
+    com.auralis.music.ui.glass.OptionalGlassCard(
+        shape = AboutCardShape,
+        color = cardColor,
+        border = null,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(2.dp, primaryColor.copy(alpha = 0.8f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                ArtworkCard(
+                    url = avatarUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 36.dp,
+                    sizeToConstraints = true
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = onBackground,
+                fontSize = 19.sp
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = role,
+                style = MaterialTheme.typography.bodyMedium,
+                color = onSurfaceVariant,
+                fontSize = 13.sp
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
+            )
         }
     }
 }
@@ -501,12 +467,13 @@ private fun SocialDrawableIconButton(
 @Composable
 private fun CircularActionIconButton(
     icon: ImageVector,
+    border: BorderStroke,
     onClick: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = border,
         modifier = Modifier
             .size(42.dp)
             .clickable(onClick = onClick)
@@ -525,12 +492,13 @@ private fun CircularActionIconButton(
 @Composable
 private fun CircularActionDrawableButton(
     drawableRes: Int,
+    border: BorderStroke,
     onClick: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = border,
         modifier = Modifier
             .size(42.dp)
             .clickable(onClick = onClick)

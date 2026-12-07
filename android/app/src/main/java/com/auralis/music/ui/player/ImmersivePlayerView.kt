@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.zIndex
 import com.auralis.music.data.parser.WordTiming
 import com.auralis.music.domain.model.LyricLine
+import com.auralis.music.domain.model.ImmersiveBlendTarget
+import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
@@ -75,13 +77,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -109,6 +109,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -198,6 +199,14 @@ private val PLAY_TOUCH_SIZE = 92.dp
 private val PLAY_TOUCH_SIZE_TIGHT = 78.dp
 /** The expanded title starts no higher than this fraction of the sleeve (its faded foot). */
 private const val TITLE_MIN_SLEEVE_FRACTION = 0.86f
+
+/** What the deck's text fit depends on. */
+private data class DeckFitKey(val width: Int, val height: Int, val fontScale: Float, val inlineLyrics: Boolean)
+
+/** Fitted deck steps for this run of the app, so the player opens already fitted after the first time. */
+private object ImmersiveDeckFit {
+    val steps = java.util.concurrent.ConcurrentHashMap<DeckFitKey, Int>()
+}
 private const val DECK_MAX_STEP = 1 + PlayerFit.MAX_STEP
 private val HANDLE_STRIP_HEIGHT = 32.dp
 /** Rows fade out over this band above the controls, and are fully hidden beneath them. */
@@ -215,6 +224,7 @@ private val COMPACT_ART_CORNER = 12.dp
 @Composable
 fun ImmersivePlayerContainer(
     track: Track,
+    canvasBackdropEnabled: Boolean = false,
     /** The name under the finger. Read only by the title, so a swipe never rebuilds the rest of the player. */
     titleTrack: () -> Track = { track },
     onHeroSwipeStart: () -> Unit = {},
@@ -267,7 +277,13 @@ fun ImmersivePlayerContainer(
     // hero curve while the incoming body fades and glides up and the outgoing one fades out.
     val motion = rememberClassicPlayerMotion(currentTab, LocalReducedMotion.current)
     val sheetProgress = LocalPlayerSheetProgress.current
+    val canvasUrl = rememberCanvasBackdrop(track.takeIf { canvasBackdropEnabled }, uiState.lyrics?.spotifyTrackId)
     val heroProgress = motion.compactHeaderProgress
+    val lyricsBlurSuspended = remember(heroProgress) {
+        derivedStateOf {
+            heroProgress.value in 0.001f..ClassicPlayerViewportMotion.LyricsRevealStart
+        }
+    }
     val compactActionsEnabled by remember(heroProgress) { derivedStateOf { heroProgress.value > 0.5f } }
     val heroAtRest by remember(heroProgress) { derivedStateOf { heroProgress.value <= 0.001f } }
     val expandedTitleShown by remember(heroProgress) {
@@ -282,8 +298,11 @@ fun ImmersivePlayerContainer(
     // foot instead of climbing over the cover: 1 = gaps, 2-4 = the shared PlayerFit text steps.
     // Only ever rises for one screen size / font scale / lyric state, so it cannot oscillate.
     val fontScale = density.fontScale
-    var deckStep by remember(containerWidthPx, containerHeightPx, fontScale, uiState.showInlineLyrics) {
-        mutableIntStateOf(0)
+    // Starts at the step this screen already fitted to: re-fitting from 0 on every open cost one or
+    // two full re-layouts (~115 ms each on the release build) right after the sheet came to rest.
+    val deckFitKey = DeckFitKey(containerWidthPx, containerHeightPx, fontScale, uiState.showInlineLyrics)
+    var deckStep by remember(deckFitKey) {
+        mutableIntStateOf(ImmersiveDeckFit.steps[deckFitKey] ?: 0)
     }
     val deckTight = deckStep >= 1
     val playerFit = PlayerFit((deckStep - 1).coerceAtLeast(0))
@@ -391,7 +410,10 @@ fun ImmersivePlayerContainer(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned {
-                containerOriginInRoot = it.positionInRoot()
+                // Positions here are only ever compared with each other, and the whole sheet moves
+                // together, so they're kept from rest: writing them on every frame of the slide
+                // recomposed the player on every frame.
+                if (sheetProgress() >= 0.999f || containerOriginInRoot == Offset.Zero) containerOriginInRoot = it.positionInRoot()
                 containerWidthPx = it.size.width
                 containerHeightPx = it.size.height
             }
@@ -461,8 +483,24 @@ fun ImmersivePlayerContainer(
         } else {
         ImmersiveColorField(
             artworkUrl = track.thumbnail,
-            modifier = Modifier.graphicsLayer { alpha = sheetBackdropAlpha(sheetProgress()) }
+            modifier = Modifier.graphicsLayer { alpha = sheetBackdropAlpha(sheetProgress()) },
+            // The colours carry on from the sleeve's bottom edge; as the sleeve leaves for the
+            // compact header the seam rises with it, and the mesh fills the whole screen.
+            seam = {
+                if (hidePlayerThumbnail) 0f
+                else containerWidthPx * (1f - heroProgress.value.coerceIn(0f, 1f))
+            }
         )
+        }
+
+        if (canvasUrl != null) {
+            CanvasBackdropVideo(
+                trackId = track.id,
+                url = canvasUrl,
+                isPlaying = uiState.isPlaying && currentTab == NowPlayingTab.PLAYER,
+                blurred = currentTab != NowPlayingTab.PLAYER,
+                modifier = Modifier.graphicsLayer { alpha = sheetBackdropAlpha(sheetProgress()) }
+            )
         }
 
         // ── FULL-BLEED SLEEVE AT REST (runs up behind the status bar, swipes between songs) ──
@@ -501,6 +539,7 @@ fun ImmersivePlayerContainer(
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .hiddenWhileCanvasBackdrop(pageTrack.id) { 1f - sheetProgress() }
                         .graphicsLayer {
                             val pageOffset = kotlin.math.abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                                 .coerceIn(0f, 1f)
@@ -539,7 +578,7 @@ fun ImmersivePlayerContainer(
             modifier = Modifier
                 .fillMaxWidth()
                 // Behind the status bar and the handle strip, so both read on a white cover.
-                .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = HANDLE_STRIP_HEIGHT + 20.dp)))
+                .windowInsetsTopHeight(playerStatusBarInsets.add(WindowInsets(top = HANDLE_STRIP_HEIGHT + 20.dp)))
                 .graphicsLayer { alpha = (1f - 0.6f * heroProgress.value) * sheetChromeAlpha(sheetProgress()) }
                 .background(
                     Brush.verticalGradient(
@@ -552,8 +591,8 @@ fun ImmersivePlayerContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = sheetChromeAlpha(sheetProgress()) }
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(playerStatusBarInsets)
+                .windowInsetsPadding(playerNavigationBarInsets)
         ) {
             ImmersiveHandleStrip(
                 originText = str(
@@ -593,13 +632,16 @@ fun ImmersivePlayerContainer(
                                 // The title may sit on the sleeve's faded foot, not over the cover
                                 // itself. Measured only at rest on the player, where the deck is up.
                                 if (!heroAtRest || currentTab != NowPlayingTab.PLAYER || controlsHeightPx == 0 ||
-                                    containerWidthPx == 0 || hidePlayerThumbnail
+                                    containerWidthPx == 0 || hidePlayerThumbnail || sheetProgress() < 0.999f
                                 ) return@onGloballyPositioned
                                 val titleTop = coords.positionInRoot().y - containerOriginInRoot.y
                                 val composedStep = deckStep
                                 if (titleTop < containerWidthPx * TITLE_MIN_SLEEVE_FRACTION &&
                                     composedStep < DECK_MAX_STEP
-                                ) deckStep = composedStep + 1
+                                ) {
+                                    deckStep = composedStep + 1
+                                    ImmersiveDeckFit.steps[deckFitKey] = composedStep + 1
+                                }
                             }
                         )
                         Spacer(Modifier.height(if (deckTight) 8.dp else 18.dp))
@@ -612,7 +654,10 @@ fun ImmersivePlayerContainer(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = controlsAlpha }
+                            .graphicsLayer {
+                                alpha = controlsAlpha
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
                     ) {
                         ImmersiveCompactHeader(
                             track = track,
@@ -626,6 +671,13 @@ fun ImmersivePlayerContainer(
                             onClick = { onTabChange(NowPlayingTab.PLAYER) },
                             onShowTrackOptions = onShowTrackOptions
                         )
+                        val lyricsAlpha = {
+                            motion.lyricsAlpha.value * ClassicPlayerViewportMotion.lyricsRevealAlpha(heroProgress.value)
+                        }
+                        val maskControls = {
+                            controlsHeightPx > 0 && controlsReveal.value > 0.001f &&
+                                (motion.queueAlpha.value > 0.001f || lyricsAlpha() > 0.001f)
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -633,12 +685,15 @@ fun ImmersivePlayerContainer(
                                 .clipToBounds()
                                 // Lyrics and the queue run on under the controls; while those are up
                                 // the rows fade out where the panel starts and stay hidden beneath it.
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .graphicsLayer {
+                                    compositingStrategy = if (maskControls()) CompositingStrategy.Offscreen
+                                    else CompositingStrategy.Auto
+                                }
                                 .drawWithContent {
                                     drawContent()
                                     val panel = controlsHeightPx.toFloat()
                                     val reveal = controlsReveal.value
-                                    if (reveal > 0.001f && panel > 0f) {
+                                    if (maskControls()) {
                                         val top = size.height - panel
                                         val fade = CONTROLS_FADE_ABOVE.toPx()
                                         drawRect(
@@ -659,8 +714,14 @@ fun ImmersivePlayerContainer(
                                         .zIndex(if (currentTab == NowPlayingTab.LYRICS) 1f else 0f)
                                         // Parked while hidden: alpha 0 alone still takes touches.
                                         .offset { IntOffset(0, if (motion.lyricsLayerOnScreen.value) 0 else HiddenLayerOffsetPx) }
+                                        .drawWithContent {
+                                            if (motion.lyricsLayerOnScreen.value && heroProgress.value > ClassicPlayerViewportMotion.LyricsRevealStart) {
+                                                drawContent()
+                                            }
+                                        }
                                         .graphicsLayer {
-                                            alpha = motion.lyricsAlpha.value
+                                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                                            alpha = lyricsAlpha()
                                             translationY = motion.lyricsTranslationYDp.value.dp.toPx()
                                         }
                                         .padding(horizontal = SIDE_GUTTER - 8.dp)
@@ -672,6 +733,7 @@ fun ImmersivePlayerContainer(
                                             })
                                         }
                                 ) {
+                                    HiddenLayerMotion(motion.lyricsLayerOnScreen, lyricsBlurSuspended) {
                                     SyncedLyricsView(
                                         lyrics = uiState.lyrics,
                                         positionState = lyricsPositionState,
@@ -692,6 +754,7 @@ fun ImmersivePlayerContainer(
                                         isBuffering = uiState.isBuffering,
                                         audioLeadingSilenceMs = uiState.audioLeadingSilenceMs
                                     )
+                                    }
                                 }
                             }
                             if (queueLayerShown) {
@@ -702,7 +765,9 @@ fun ImmersivePlayerContainer(
                                         // Parked while hidden: an invisible row's options button
                                         // otherwise sits over the title's and opens the wrong song.
                                         .offset { IntOffset(0, if (motion.queueLayerOnScreen.value) 0 else HiddenLayerOffsetPx) }
+                                        .drawWithContent { if (motion.queueLayerOnScreen.value) drawContent() }
                                         .graphicsLayer {
+                                            compositingStrategy = CompositingStrategy.ModulateAlpha
                                             alpha = motion.queueAlpha.value
                                             translationY = motion.queueTranslationYDp.value.dp.toPx()
                                         }
@@ -742,6 +807,7 @@ fun ImmersivePlayerContainer(
                                         showBottomBar = false,
                                         showPlaybackControls = false,
                                         queueListState = queueListState,
+                                        hostControlsShown = controlsVisible,
                                         listBottomPadding = controlsHeightDp + CONTROLS_FADE_ABOVE,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -773,7 +839,10 @@ fun ImmersivePlayerContainer(
                             // Keep the last measured height, so nothing above resizes as they hide.
                             .onSizeChanged { if (it.height > 0) controlsHeightPx = it.height }
                             .padding(horizontal = SIDE_GUTTER)
-                            .graphicsLayer { alpha = controlsAlpha }
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                alpha = controlsAlpha
+                            }
                             // Any touch on the controls restarts the idle timer, without taking the touch.
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
@@ -823,7 +892,7 @@ fun ImmersivePlayerContainer(
                             modifier = Modifier
                                 .testTag("immersiveScrubber")
                                 .onGloballyPositioned {
-                                    scrubberTopInRoot = it.positionInRoot().y
+                                    if (sheetProgress() >= 0.999f || scrubberTopInRoot == null) scrubberTopInRoot = it.positionInRoot().y
                                 }
                         )
 
@@ -844,27 +913,26 @@ fun ImmersivePlayerContainer(
                         ImmersiveVolumeRow()
 
                         Spacer(Modifier.height(if (deckTight) 4.dp else 10.dp))
+
+                        // Part of the deck, as in the classic player: scrolling the queue or lyrics
+                        // hides the whole panel and the list runs to the bottom of the screen.
+                        ImmersiveActionRow(
+                            lyricsOpen = currentTab == NowPlayingTab.LYRICS,
+                            queueOpen = currentTab == NowPlayingTab.QUEUE,
+                            onToggleLyrics = {
+                                onTabChange(if (currentTab == NowPlayingTab.LYRICS) NowPlayingTab.PLAYER else NowPlayingTab.LYRICS)
+                            },
+                            onToggleQueue = {
+                                onTabChange(if (currentTab == NowPlayingTab.QUEUE) NowPlayingTab.PLAYER else NowPlayingTab.QUEUE)
+                            }
+                        )
+
+                        // Room the reference keeps under the row (its output caption sits here); the first
+                        // thing a short screen gives back.
+                        Spacer(Modifier.height(if (deckTight) 12.dp else 44.dp))
                     }
                 }
             }
-
-            ImmersiveActionRow(
-                lyricsOpen = currentTab == NowPlayingTab.LYRICS,
-                queueOpen = currentTab == NowPlayingTab.QUEUE,
-                onToggleLyrics = {
-                    onTabChange(if (currentTab == NowPlayingTab.LYRICS) NowPlayingTab.PLAYER else NowPlayingTab.LYRICS)
-                },
-                onToggleQueue = {
-                    onTabChange(if (currentTab == NowPlayingTab.QUEUE) NowPlayingTab.PLAYER else NowPlayingTab.QUEUE)
-                },
-                modifier = Modifier
-                    .padding(horizontal = SIDE_GUTTER)
-                    .graphicsLayer { alpha = controlsAlpha }
-            )
-
-            // Room the reference keeps under the row (its output caption sits here); the first
-            // thing a short screen gives back.
-            Spacer(Modifier.height(if (deckTight) 12.dp else 44.dp))
         }
 
         if (showLyricsProviders) {
@@ -912,8 +980,7 @@ fun ImmersivePlayerContainer(
                         shape = RoundedCornerShape((compactCornerPx / s) * p)
                         clip = true
                     }
-                    .heroFadeMask { heroProgress.value }
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                    .heroFadeMask { heroProgress.value },
                 cornerRadius = 0.dp,
                 elevation = 0.dp,
                 contentDescription = track.title,
@@ -940,18 +1007,16 @@ private fun Modifier.heroFadeMask(solidity: () -> Float): Modifier = this
         val firm = solidity().coerceIn(0f, 1f)
         compositingStrategy = if (firm < 1f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }
-    .drawWithContent {
-        drawContent()
-        val firm = solidity().coerceIn(0f, 1f)
-        if (firm < 1f) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Black, Color.Black.copy(alpha = firm)),
-                    startY = size.height * (1f - HERO_FADE_FRACTION),
-                    endY = size.height
-                ),
-                blendMode = BlendMode.DstIn
-            )
+    .drawWithCache {
+        val mask = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, Color.Black),
+            startY = size.height * (1f - HERO_FADE_FRACTION),
+            endY = size.height
+        )
+        onDrawWithContent {
+            drawContent()
+            val fade = 1f - solidity().coerceIn(0f, 1f)
+            if (fade > 0f) drawRect(mask, alpha = fade, blendMode = BlendMode.DstOut)
         }
     }
 
@@ -1032,6 +1097,7 @@ private fun ImmersiveTitleBlock(
     onArtistClick: ((Artist) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val blendArtist = ImmersiveBlendTarget.ARTIST in LocalAppearanceSettings.current.immersiveBlendTargets
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -1064,11 +1130,11 @@ private fun ImmersiveTitleBlock(
                 )
                 Text(
                     text = shown.artist,
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = if (blendArtist) VibrantInk else Color.White.copy(alpha = 0.62f),
                     fontSize = 18.sp * fit.artistScale,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(
+                    modifier = Modifier.vibrantChrome(blendArtist).clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
@@ -1174,6 +1240,7 @@ private fun ImmersiveCircleGlyph(
     onClick: () -> Unit,
     enabled: Boolean = true
 ) {
+    val blend = ImmersiveBlendTarget.UTILITIES in LocalAppearanceSettings.current.immersiveBlendTargets
     val haptic = LocalHapticFeedback.current
     Box(
         modifier = Modifier
@@ -1191,7 +1258,12 @@ private fun ImmersiveCircleGlyph(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (blend) VibrantInk else Color.White,
+            modifier = Modifier.size(19.dp).vibrantChrome(blend)
+        )
     }
 }
 
@@ -1502,7 +1574,10 @@ private fun ImmersiveThinBar(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     idleHeight: Dp = 7.dp,
-    activeHeight: Dp = 12.dp
+    activeHeight: Dp = 12.dp,
+    trackColor: Color = Color.White.copy(alpha = 0.22f),
+    fillColor: Color = Color.White.copy(alpha = 0.9f),
+    activeFillColor: Color = Color.White
 ) {
     var touching by remember { mutableStateOf(false) }
     val thickness by animateDpAsState(
@@ -1551,7 +1626,7 @@ private fun ImmersiveThinBar(
         val top = (size.height - barHeight) / 2f
         val radius = CornerRadius(barHeight / 2f)
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
+            color = trackColor,
             topLeft = Offset(0f, top),
             size = Size(size.width, barHeight),
             cornerRadius = radius
@@ -1559,7 +1634,7 @@ private fun ImmersiveThinBar(
         val fraction = value().coerceIn(0f, 1f)
         if (fraction > 0f) {
             drawRoundRect(
-                color = Color.White.copy(alpha = if (touching) 1f else 0.9f),
+                color = if (touching) activeFillColor else fillColor,
                 topLeft = Offset(0f, top),
                 size = Size((size.width * fraction).coerceAtLeast(barHeight), barHeight),
                 cornerRadius = radius
@@ -1582,7 +1657,9 @@ private fun ImmersiveScrubber(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val blend = ImmersiveBlendTarget.PROGRESS in LocalAppearanceSettings.current.immersiveBlendTargets
     val posMs = positionState.value
+    val tint = if (blend) SliderBackdropInk else Color.White
     // Where the finger last was. The position state only reports the scrub point while
     // scrubbing is on, so it can't be read back after scrubbing has been switched off.
     var targetMs by remember { mutableStateOf<Long?>(null) }
@@ -1603,11 +1680,11 @@ private fun ImmersiveScrubber(
         currentPosMs = posMs,
         totalDurationMs = durationMs,
         sliderStyle = sliderStyle,
-        activeTrackColor = Color.White,
-        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-        thumbColor = Color.White,
-        textColor = Color.White.copy(alpha = 0.55f),
-        modifier = modifier.fillMaxWidth()
+        activeTrackColor = tint,
+        inactiveTrackColor = tint.copy(alpha = if (blend) 0.60f else 0.28f),
+        thumbColor = tint,
+        textColor = tint.copy(alpha = if (blend) 0.85f else 0.65f),
+        modifier = modifier.fillMaxWidth().sliderBackdropBlend(enabled = blend)
     )
 }
 
@@ -1620,6 +1697,9 @@ private fun ImmersiveTransportRow(
     onNext: () -> Unit,
     playTouchSize: Dp = PLAY_TOUCH_SIZE
 ) {
+    val blendTargets = LocalAppearanceSettings.current.immersiveBlendTargets
+    val blendPlayPause = ImmersiveBlendTarget.PLAY_PAUSE in blendTargets
+    val blendSkip = ImmersiveBlendTarget.SKIP in blendTargets
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceAround,
@@ -1629,18 +1709,24 @@ private fun ImmersiveTransportRow(
             icon = R.drawable.ic_transport_previous,
             contentDescription = str(R.string.previous),
             size = SKIP_GLYPH_SIZE,
+            blend = blendSkip,
             heightScale = 0.85f,
             onClick = onPrevious
         )
         if (isLoading) {
             Box(Modifier.size(playTouchSize), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(38.dp))
+                CircularProgressIndicator(
+                    color = if (blendPlayPause) VibrantInk else Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(38.dp).vibrantChrome(blendPlayPause)
+                )
             }
         } else {
             TransportGlyph(
                 icon = if (isPlaying) R.drawable.ic_transport_pause else R.drawable.ic_transport_play,
                 contentDescription = if (isPlaying) str(R.string.pause) else str(R.string.play),
                 size = PLAY_GLYPH_SIZE,
+                blend = blendPlayPause,
                 touchSize = playTouchSize,
                 onClick = onPlayPause
             )
@@ -1649,6 +1735,7 @@ private fun ImmersiveTransportRow(
             icon = R.drawable.ic_transport_next,
             contentDescription = str(R.string.next),
             size = SKIP_GLYPH_SIZE,
+            blend = blendSkip,
             heightScale = 0.85f,
             onClick = onNext
         )
@@ -1660,6 +1747,7 @@ private fun TransportGlyph(
     @androidx.annotation.DrawableRes icon: Int,
     contentDescription: String,
     size: Dp,
+    blend: Boolean,
     onClick: () -> Unit,
     touchSize: Dp = size,
     heightScale: Float = 1f
@@ -1689,13 +1777,14 @@ private fun TransportGlyph(
         Icon(
             painter = androidx.compose.ui.res.painterResource(icon),
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = if (blend) VibrantInk else Color.White,
             modifier = Modifier
                 .size(size)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale * heightScale
                 }
+                .vibrantChrome(blend)
         )
     }
 }
@@ -1733,14 +1822,16 @@ private fun ImmersiveVolumeRow() {
 
 @Composable
 private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Unit, onFinish: () -> Unit) {
+    val blend = ImmersiveBlendTarget.VOLUME in LocalAppearanceSettings.current.immersiveBlendTargets
+    val tint = if (blend) SliderBackdropInk else Color.White
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().sliderBackdropBlend(enabled = blend),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             Icons.AutoMirrored.Rounded.VolumeDown,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
+            tint = tint.copy(alpha = 0.85f),
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(10.dp))
@@ -1751,13 +1842,16 @@ private fun ImmersiveVolumeControls(volume: () -> Float, onChange: (Float) -> Un
             activeHeight = 10.dp,
             onChange = onChange,
             onFinish = onFinish,
+            trackColor = tint.copy(alpha = if (blend) 0.60f else 0.22f),
+            fillColor = tint.copy(alpha = 0.90f),
+            activeFillColor = tint,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(10.dp))
         Icon(
             Icons.AutoMirrored.Rounded.VolumeUp,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
+            tint = tint.copy(alpha = 0.85f),
             modifier = Modifier.size(20.dp)
         )
     }
@@ -1801,6 +1895,7 @@ private fun RoundActionGlyph(
     highlighted: Boolean,
     onClick: () -> Unit
 ) {
+    val blend = ImmersiveBlendTarget.UTILITIES in LocalAppearanceSettings.current.immersiveBlendTargets
     val haptic = LocalHapticFeedback.current
     val disc by animateFloatAsState(if (highlighted) 0.20f else 0f, tween(180), label = "actionDisc")
     Box(
@@ -1821,8 +1916,8 @@ private fun RoundActionGlyph(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White.copy(alpha = if (highlighted) 1f else 0.75f),
-            modifier = Modifier.size(26.dp)
+            tint = if (blend && !highlighted) VibrantInk else Color.White,
+            modifier = Modifier.size(26.dp).vibrantChrome(blend)
         )
     }
 }

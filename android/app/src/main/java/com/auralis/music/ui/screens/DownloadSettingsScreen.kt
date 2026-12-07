@@ -31,7 +31,7 @@ fun DownloadSettingsScreen(onDismiss: () -> Unit) {
     val settings by dataStore.settingsFlow.collectAsState(initial = DownloadMetadataSettings())
     val update: (DownloadMetadataChoice) -> Unit = { choice -> scope.launch { dataStore.setChoice(choice) } }
 
-    SettingsPage(title = str(R.string.downloads), onBack = onDismiss) {
+    SettingsPage(progressiveBlur = true, title = str(R.string.downloads), onBack = onDismiss) {
         item(key = "group_metadata") {
             SettingsGroup(str(R.string.metadata)) {
                 SettingsSwitchRow(Icons.Default.Image, str(R.string.metadata_cover_artwork), str(R.string.metadata_cover_artwork_hint), settings.choice.coverArt, { update(settings.choice.copy(coverArt = it)) })

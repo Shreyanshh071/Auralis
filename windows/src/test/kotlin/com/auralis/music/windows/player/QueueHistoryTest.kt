@@ -2,9 +2,15 @@ package com.auralis.music.windows.player
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import com.auralis.music.desktop.playback.DesktopPlaybackController.Queue
 import com.auralis.music.domain.model.Track
+import com.auralis.music.ui.components.LocalOptionsSheetHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
@@ -53,6 +59,80 @@ class QueueHistoryTest {
             runBlocking { state.scrollToItem(0) }
             repeat(5) { scene.render((it + 10) * 16_666_667L).close() }
             assertEquals("history_header", state.layoutInfo.visibleItemsInfo.first().key)
+        } finally { scene.close() }
+    }
+
+    @Test fun rowOptionsOpenTheSongMenuWithoutPlayingTheTrack() {
+        val state = LazyListState()
+        var menuTrack: Track? = null
+        var removeFromQueue: (() -> Unit)? = null
+        var removedIndex: Int? = null
+        var playedIndex: Int? = null
+        val scene = ImageComposeScene(400, 600, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                QueueList(Queue(tracks.take(3), 0), false, { playedIndex = it }, { removedIndex = it },
+                    {}, {}, listState = state, songMenu = { track, remove, _ ->
+                        menuTrack = track
+                        removeFromQueue = remove
+                    })
+            }
+        }
+        try {
+            scene.render(0L).close()
+            val row = state.layoutInfo.visibleItemsInfo.first { it.key == "u1:song1" }
+            val dots = Offset(378f, row.offset + row.size / 2f)
+            scene.sendPointerEvent(PointerEventType.Press, dots, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, dots, type = PointerType.Mouse)
+            scene.render(16_666_667L).close()
+            assertEquals(tracks[1], menuTrack)
+            assertNull(playedIndex)
+            assertNotNull(removeFromQueue).invoke()
+            assertEquals(1, removedIndex)
+        } finally { scene.close() }
+    }
+
+    @Test fun wheelOverTheQueueScrollsOnTheFirstEventAndFadesTheSongMenu() {
+        val state = LazyListState()
+        var opened = false
+        var shown = false
+        var dismissed = false
+        val scene = ImageComposeScene(400, 400, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                QueueList(Queue(tracks, 0), false, {}, {}, {}, {}, listState = state, songMenu = { _, _, dismiss ->
+                    opened = true
+                    checkNotNull(LocalOptionsSheetHost.current)({
+                        dismissed = true
+                        dismiss()
+                    }) {
+                        shown = true
+                        Text("Song actions")
+                    }
+                })
+            }
+        }
+        try {
+            var frame = 0L
+            fun render() { scene.render(frame++ * 16_666_667L).close() }
+            render()
+            val row = state.layoutInfo.visibleItemsInfo.first { it.key == "u1:song1" }
+            val dots = Offset(378f, row.offset + row.size / 2f)
+            scene.sendPointerEvent(PointerEventType.Press, dots, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, dots, type = PointerType.Mouse)
+            Snapshot.sendApplyNotifications()
+            repeat(6) { render() }
+            assertTrue(opened, "Clicking the row's three dots should open the song menu")
+            assertTrue(shown, "The song popup should be open before sending the wheel event")
+
+            val queuePosition = Offset(30f, 200f)
+            scene.sendPointerEvent(PointerEventType.Move, queuePosition, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Scroll, queuePosition, type = PointerType.Mouse,
+                scrollDelta = Offset(0f, 1f))
+            Snapshot.sendApplyNotifications()
+            repeat(4) { render() }
+            assertTrue(state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0)
+            assertFalse(dismissed, "The menu should still be fading")
+            repeat(12) { render() }
+            assertTrue(dismissed)
         } finally { scene.close() }
     }
 

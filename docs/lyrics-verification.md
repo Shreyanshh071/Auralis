@@ -9,7 +9,7 @@ long or truncated console output is never the only copy.
 
 | Field | Value |
 |---|---|
-| Repository | `C:\Users\shrey\OneDrive\Desktop\Auralis` |
+| Repository | `<repo-root>` |
 | Branch | `main` |
 | Git HEAD at verification | `ceeac2fde7a9a9e6c8f148ab5fa9e191af053f5d` |
 | Scope covered by this entry | Phase 1 (clock + provider selection), Phase 2 (duration contract + cache) |
@@ -436,7 +436,7 @@ verification.
 Command:
 
 ```bash
-"/c/Users/shrey/AppData/Local/Android/Sdk/platform-tools/adb.exe" devices -l
+"/c/Users/<user>/AppData/Local/Android/Sdk/platform-tools/adb.exe" devices -l
 ```
 
 Timestamp: `2026-09-03T16:07Z`
@@ -445,7 +445,7 @@ Result:
 ```
 Android Debug Bridge version 1.0.41
 Version 37.0.1-15733141
-Installed as C:\Users\shrey\AppData\Local\Android\Sdk\platform-tools\adb.exe
+Installed as %LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe
 Running on Windows 10.0.26200
 --- devices ---
 * daemon not running; starting now at tcp:5037
@@ -479,19 +479,19 @@ transitions, and word-synced providers winning where they have data.
 Install:
 
 ```bash
-"/c/Users/shrey/AppData/Local/Android/Sdk/platform-tools/adb.exe" install -r android/app/build/outputs/apk/debug/app-debug.apk
+"/c/Users/<user>/AppData/Local/Android/Sdk/platform-tools/adb.exe" install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Capture logs while testing:
 
 ```bash
-"/c/Users/shrey/AppData/Local/Android/Sdk/platform-tools/adb.exe" logcat -v time > docs/verification-logs/device-logcat.txt
+"/c/Users/<user>/AppData/Local/Android/Sdk/platform-tools/adb.exe" logcat -v time > docs/verification-logs/device-logcat.txt
 ```
 
 Record device identity:
 
 ```bash
-"/c/Users/shrey/AppData/Local/Android/Sdk/platform-tools/adb.exe" shell getprop ro.product.model
+"/c/Users/<user>/AppData/Local/Android/Sdk/platform-tools/adb.exe" shell getprop ro.product.model
 ```
 
 Checks, each to be appended to this file with its actual observation:
@@ -711,13 +711,13 @@ Phase 3 implements the live on-screen word-by-word / syllable karaoke renderer i
 
 | Field | Value |
 |---|---|
-| Repository | `C:\Users\shrey\OneDrive\Desktop\Auralis` |
+| Repository | `<repo-root>` |
 | Branch | `main` |
 | Host OS | Windows 11 Home Single Language 10.0.26200 |
 | Java / Gradle | OpenJDK 21.0.12.1 / Gradle 8.11.1 / Kotlin 2.0.21 / Compose BOM 2024.12.01 |
 | Physical Device Attached | **Yes** |
 | Device Model | **Motorola Edge 50 Fusion** (`cuscoi_g` / `motorola edge 50 fusion`) |
-| Device Serial | `ZA222LJBW2` |
+| Device Serial | `<device-serial>` |
 | Android OS Version | **Android 16** (`ro.build.version.release = 16`) |
 
 ---
@@ -772,7 +772,7 @@ Command:
 
 Installed to hardware:
 ```powershell
-adb -s ZA222LJBW2 install -r -d android/app/build/outputs/apk/debug/app-debug.apk
+adb -s <device-serial> install -r -d android/app/build/outputs/apk/debug/app-debug.apk
 # Performing Streamed Install -> Success
 ```
 
@@ -835,7 +835,7 @@ In `LyricLineRow`, composable branch selection was guarded by `if (isCurrent && 
 2. Computed `wordLayouts` directly when `onTextLayout` receives `textLayoutResult`.
 3. In `updateWordHighlightPath`, ensured fully sung single-line words append matching bounding rects for visual continuity across word boundaries.
 
-#### Visual Verification on Motorola Edge 50 Fusion (`ZA222LJBW2`)
+#### Visual Verification on Motorola Edge 50 Fusion (`<device-serial>`)
 Tested live on *Radiohead — Creep* (191/191 BetterLyrics word timings):
 * **Target Line**: `"I wish I was special"`
 * **Screenshot A (Early in line)**: `"I w"` highlighted in bright luminous white; remainder `"ish I was special"` dimmed.

@@ -32,13 +32,6 @@ object PlaylistDownloadNotifications {
         currentIndex: Int? = null
     ): Notification {
         createChannel(context)
-        val cancel = PendingIntent.getBroadcast(
-            context, id(job.jobId),
-            Intent(context, PlaylistDownloadActionReceiver::class.java)
-                .setAction(PlaylistDownloadActionReceiver.ACTION_CANCEL)
-                .putExtra(PlaylistDownloadActionReceiver.EXTRA_JOB_ID, job.jobId),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val currentProgress = (currentIndex ?: (job.completedCount + job.failedCount)).coerceIn(0, total)
         val text = buildString {
             if (currentProgress > 0) {
@@ -56,10 +49,36 @@ object PlaylistDownloadNotifications {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancel)
+            .addAction(android.R.drawable.ic_media_pause, "Pause", action(context, job.jobId, PlaylistDownloadActionReceiver.ACTION_PAUSE, 2))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", action(context, job.jobId, PlaylistDownloadActionReceiver.ACTION_CANCEL, 0))
             .setContentIntent(openApp(context, job.jobId))
             .build()
     }
+
+    /** A paused download can be swiped away; it waits in Downloads to be resumed. */
+    fun paused(context: Context, job: PlaylistDownloadJobEntity, total: Int): Notification {
+        createChannel(context)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_auralis)
+            .setContentTitle("Paused · ${job.playlistName}")
+            .setContentText("${job.completedCount} of $total songs downloaded")
+            .setProgress(total.coerceAtLeast(1), job.completedCount.coerceIn(0, total.coerceAtLeast(1)), false)
+            .setOngoing(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .addAction(android.R.drawable.ic_media_play, "Resume", action(context, job.jobId, PlaylistDownloadActionReceiver.ACTION_RESUME, 3))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", action(context, job.jobId, PlaylistDownloadActionReceiver.ACTION_CANCEL, 0))
+            .setContentIntent(openApp(context, job.jobId))
+            .build()
+    }
+
+    private fun action(context: Context, jobId: String, action: String, slot: Int): PendingIntent = PendingIntent.getBroadcast(
+        context, id(jobId) + slot,
+        Intent(context, PlaylistDownloadActionReceiver::class.java)
+            .setAction(action)
+            .putExtra(PlaylistDownloadActionReceiver.EXTRA_JOB_ID, jobId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     fun finished(context: Context, job: PlaylistDownloadJobEntity, total: Int): Notification {
         createChannel(context)

@@ -82,19 +82,32 @@ class PlaylistDownloadRepository(private val context: Context) {
         status: PlaylistDownloadStatus,
         currentTrackId: String? = null,
         offlineEnabled: Boolean = job.offlineEnabled
+    ): PlaylistDownloadJobEntity = write(job, results, status.name, currentTrackId, offlineEnabled)
+
+    /** Keeps what finished so far; resuming downloads only the rest. */
+    suspend fun markPaused(job: PlaylistDownloadJobEntity, results: List<TrackDownloadResult>): PlaylistDownloadJobEntity =
+        write(job, results, PlaylistDownloadCoordinator.PAUSED, null, job.offlineEnabled)
+
+    private suspend fun write(
+        job: PlaylistDownloadJobEntity,
+        results: List<TrackDownloadResult>,
+        status: String,
+        currentTrackId: String?,
+        offlineEnabled: Boolean
     ): PlaylistDownloadJobEntity = job.copy(
         resultsJson = json.encodeToString(results),
-        status = status.name,
+        status = status,
         completedCount = results.count { it.outcome in SUCCESS_OUTCOMES },
         failedCount = results.count { it.outcome == DownloadOutcome.FAILURE },
         skippedCount = results.count { it.outcome in setOf(DownloadOutcome.ALREADY_DOWNLOADED, DownloadOutcome.SKIPPED) },
         currentTrackId = currentTrackId,
-        cancelRequested = status == PlaylistDownloadStatus.CANCELLED,
+        cancelRequested = status == PlaylistDownloadStatus.CANCELLED.name,
         offlineEnabled = offlineEnabled,
         updatedAt = System.currentTimeMillis()
     ).also { dao.update(it) }
 
     suspend fun requestCancel(jobId: String) = dao.requestCancel(jobId, System.currentTimeMillis())
+    suspend fun requestPause(jobId: String): Boolean = dao.requestPause(jobId, System.currentTimeMillis()) > 0
     suspend fun setOfflineEnabled(playlistId: String, enabled: Boolean) =
         dao.setOfflineEnabled(playlistId, enabled, System.currentTimeMillis())
     suspend fun delete(jobId: String) = dao.delete(jobId)

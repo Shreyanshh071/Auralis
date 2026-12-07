@@ -660,7 +660,7 @@
     <string name="signed_in_to_youtube">YouTube में साइन इन है</string>
     <string name="not_signed_in_to_youtube">YouTube में साइन इन नहीं है</string>
     <string name="sign_out_of_youtube">YouTube से साइन आउट करें</string>
-    <string name="your_youtube_sign_in_stays_on_this_devic">आपका YouTube साइन-इन इसी डिवाइस पर रहता है। यह सिर्फ़ उम्र-प्रतिबंधित संगीत डाउनलोड करने और आपकी प्लेलिस्ट इंपोर्ट करने के लिए इस्तेमाल होता है, और कभी Auralis सर्वर पर नहीं भेजा जाता।</string>
+    <string name="your_youtube_sign_in_stays_on_this_devic">आपका YouTube साइन-इन इसी डिवाइस पर रहता है। Auralis इसका इस्तेमाल YouTube के साथ प्रीमियम ऑडियो, उम्र-प्रतिबंधित संगीत और आपकी प्लेलिस्ट के लिए करता है।</string>
     <string name="instrumental">♪ इंस्ट्रुमेंटल ♪</string>
     <string name="sync_offset_x_ms">सिंक ऑफ़सेट: %1$sms</string>
     <string name="t_500ms_2">+500ms</string>

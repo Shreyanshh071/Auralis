@@ -95,6 +95,15 @@ class DesktopDownloads(
         mutable.value = entries.value.filterNot { it.key == entry.key } + entry
         if (save) persist()
     }
+    /**
+     * A transfer's own status change, dropped once that transfer was cancelled or replaced: a cancelled
+     * one still returning from a blocking lookup used to bring its removed song back as "downloading"
+     * forever (user report 2026-11-29).
+     */
+    @Synchronized private fun updateOwned(entry: Entry, owner: Job?, save: Boolean = true) {
+        if (owner == null || running[entry.key] !== owner) return
+        update(entry, save)
+    }
     @Synchronized private fun persist() {
         root.mkdirs()
         val array = JSONArray().apply { entries.value.forEach { e -> put(JSONObject()
@@ -144,7 +153,7 @@ class DesktopDownloads(
                         }
                     }
                     if (lastError != null) {
-                        update(e.copy(status = "FAILED", error = lastError.message ?: "Download failed"))
+                        updateOwned(e.copy(status = "FAILED", error = lastError.message ?: "Download failed"), currentCoroutineContext()[Job])
                     }
                 }
             }
@@ -193,7 +202,8 @@ class DesktopDownloads(
 
     /** Transfers [url] (a file, or another catalog's HLS playlist) and publishes it as [e]'s file. */
     private suspend fun save(e: Entry, track: Track, url: String, source: String) {
-        update(e.copy(status = "DOWNLOADING", source = source))
+        val owner = currentCoroutineContext()[Job]
+        updateOwned(e.copy(status = "DOWNLOADING", source = source), owner)
         val client = NetworkClientProvider.okHttpClient.newBuilder()
             .followRedirects(true)
             .readTimeout(readTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -206,7 +216,7 @@ class DesktopDownloads(
         var lastUpdate = 0L
         val progress = { bytes: Long, total: Long ->
             if (System.currentTimeMillis() - lastUpdate > 250) {
-                update(e.copy(status = "DOWNLOADING", bytes = bytes, total = total, source = source), false)
+                updateOwned(e.copy(status = "DOWNLOADING", bytes = bytes, total = total, source = source), owner, false)
                 lastUpdate = System.currentTimeMillis()
             }
         }
@@ -224,8 +234,12 @@ class DesktopDownloads(
             val relative = "$stem.${container.extension}"
             val dest = safeFile(relative, base)
             currentCoroutineContext().ensureActive()
-            Files.move(partial.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            update(e.copy(status = "COMPLETED", file = relative, bytes = count, total = count, source = source))
+            synchronized(this) {
+                // A cancelled transfer leaves no file behind and records nothing.
+                if (running[e.key] !== owner) throw CancellationException("Download cancelled")
+                Files.move(partial.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                updateOwned(e.copy(status = "COMPLETED", file = relative, bytes = count, total = count, source = source), owner)
+            }
         } finally {
             partial.delete()
         }

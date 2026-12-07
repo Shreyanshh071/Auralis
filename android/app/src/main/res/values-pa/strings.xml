@@ -660,7 +660,7 @@
     <string name="signed_in_to_youtube">YouTube ਵਿੱਚ ਸਾਈਨ ਇਨ ਹੈ</string>
     <string name="not_signed_in_to_youtube">YouTube ਵਿੱਚ ਸਾਈਨ ਇਨ ਨਹੀਂ</string>
     <string name="sign_out_of_youtube">YouTube ਤੋਂ ਸਾਈਨ ਆਊਟ ਕਰੋ</string>
-    <string name="your_youtube_sign_in_stays_on_this_devic">ਤੁਹਾਡਾ YouTube ਸਾਈਨ-ਇਨ ਇਸੇ ਡਿਵਾਈਸ \'ਤੇ ਰਹਿੰਦਾ ਹੈ। ਇਹ ਸਿਰਫ਼ ਉਮਰ-ਪਾਬੰਦੀ ਵਾਲਾ ਸੰਗੀਤ ਡਾਊਨਲੋਡ ਕਰਨ ਅਤੇ ਤੁਹਾਡੀਆਂ ਪਲੇਲਿਸਟਾਂ ਇੰਪੋਰਟ ਕਰਨ ਲਈ ਵਰਤਿਆ ਜਾਂਦਾ ਹੈ, ਅਤੇ ਕਦੇ Auralis ਸਰਵਰਾਂ ਨੂੰ ਨਹੀਂ ਭੇਜਿਆ ਜਾਂਦਾ।</string>
+    <string name="your_youtube_sign_in_stays_on_this_devic">ਤੁਹਾਡਾ YouTube ਸਾਈਨ-ਇਨ ਇਸੇ ਡਿਵਾਈਸ \'ਤੇ ਰਹਿੰਦਾ ਹੈ। Auralis ਇਸਨੂੰ YouTube ਨਾਲ ਪ੍ਰੀਮੀਅਮ ਆਡੀਓ, ਉਮਰ-ਪਾਬੰਦੀ ਵਾਲੇ ਸੰਗੀਤ ਅਤੇ ਤੁਹਾਡੀਆਂ ਪਲੇਲਿਸਟਾਂ ਲਈ ਵਰਤਦਾ ਹੈ।</string>
     <string name="instrumental">♪ ਸਾਜ਼ ♪</string>
     <string name="sync_offset_x_ms">ਸਿੰਕ ਆਫ਼ਸੈੱਟ: %1$sms</string>
     <string name="t_500ms_2">+500ms</string>

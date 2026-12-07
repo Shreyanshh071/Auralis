@@ -1,7 +1,13 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,29 +33,31 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.R
+import com.auralis.music.ui.components.AuralisSwitch
 import com.auralis.music.ui.components.bottomChromePadding
 import com.auralis.music.ui.glass.FloatingPageButton
+import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.OptionalGlassCard
 import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.PageGlowTopFade
@@ -90,15 +98,23 @@ internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    progressiveBlur: Boolean = false,
     actions: @Composable RowScope.(backdrop: Backdrop) -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
     val background = MaterialTheme.dynamicBackground
     val section = LocalSettingsSection.current
     val listBackdrop = rememberLayerBackdrop()
+    val glassEnabled = LocalLiquidGlass.current != null
     val listState = rememberLazyListState()
+    val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = bottomChromePadding().calculateBottomPadding()
+    // The titles fade on their own graphics layers. A theme switch made while this page sits
+    // hidden under a pushed page (alpha 0) left those layers showing the old colours: white on a
+    // light page, dark on a dark one. Keying them on the colours rebuilds them with the new ones.
+    val titleColor = MaterialTheme.colorScheme.onBackground
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     OptionalGlassPage(
         background = background,
@@ -108,11 +124,14 @@ internal fun SettingsPage(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop),
+            modifier = Modifier.fillMaxSize()
+                .then(if (glassEnabled) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                .scrollHeaderSource(headerBlur),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             item(key = "settings_page_header", contentType = "header") {
+                key(titleColor, hintColor, background) {
                 Column(
                     Modifier
                         .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
@@ -130,23 +149,28 @@ internal fun SettingsPage(
                         text = title,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = titleColor,
                         fontSize = 32.sp,
                         lineHeight = 36.sp
                     )
                     section.hint?.let { hint ->
                         Spacer(Modifier.height(4.dp))
-                        Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                        Text(hint, color = hintColor, fontSize = 14.sp)
                     }
+                }
                 }
             }
             content()
         }
-        PageGlowTopFade(
-            height = statusBar + HeaderHeight,
-            background = background,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
+        if (headerBlur != null) {
+            ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
+        } else key(background) {
+            PageGlowTopFade(
+                height = statusBar + HeaderHeight,
+                background = background,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
         FloatingPageButton(
             Icons.AutoMirrored.Filled.ArrowBack,
             str(R.string.back),
@@ -158,9 +182,9 @@ internal fun SettingsPage(
             Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) { actions(listBackdrop) }
-        Text(
+        key(titleColor) { Text(
             text = title,
-            color = MaterialTheme.colorScheme.onBackground,
+            color = titleColor,
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
             maxLines = 1,
@@ -178,7 +202,7 @@ internal fun SettingsPage(
                     alpha = scrolled
                     translationY = (1f - scrolled) * 8.dp.toPx()
                 }
-        )
+        ) }
     }
 }
 
@@ -360,26 +384,32 @@ internal fun SettingsSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: ((Boolean) -> Unit)?
 ) {
-    val accent = MaterialTheme.dynamicPrimary
-    SettingsRow(icon, title, subtitle, onClick = { onCheckedChange(!checked) }) {
-        Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            thumbContent = if (checked) {
-                { Icon(Icons.Default.Check, null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
-            } else null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedIconColor = accent,
-                checkedTrackColor = accent,
-                checkedBorderColor = accent,
-                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                uncheckedTrackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .08f),
-                uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant
+    val enabled = onCheckedChange != null
+    val interactions = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                interactionSource = interactions,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                role = Role.Switch,
+                onValueChange = { onCheckedChange?.invoke(it) }
             )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsRowIcon(icon, busy = false)
+        Spacer(Modifier.width(14.dp))
+        SettingsRowText(title, subtitle, Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        AuralisSwitch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            interactionSource = interactions
         )
     }
 }

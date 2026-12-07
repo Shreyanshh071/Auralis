@@ -36,15 +36,35 @@ private const val COVER_SETTLE_MS = 350L
 /** Animated cover videos kept on disk, so a replayed song's loop shows without downloading again. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object AnimatedCoverVideoCache {
-    private const val MAX_BYTES = 200L * 1024 * 1024
+    private val evictor = com.auralis.music.data.service.ResizableLruEvictor(200L * 1024 * 1024)
     @Volatile private var cache: androidx.media3.datasource.cache.SimpleCache? = null
 
     fun get(context: android.content.Context): androidx.media3.datasource.cache.SimpleCache = cache ?: synchronized(this) {
-        cache ?: androidx.media3.datasource.cache.SimpleCache(
-            java.io.File(context.applicationContext.cacheDir, "animated-covers"),
-            androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(MAX_BYTES),
-            androidx.media3.database.StandaloneDatabaseProvider(context.applicationContext)
-        ).also { cache = it }
+        cache ?: run {
+            val limitBytes = com.auralis.music.data.datastore.StorageDataStore.cachedMotionCacheMb(context) * 512L * 1024L
+            androidx.media3.datasource.cache.SimpleCache(
+                java.io.File(context.applicationContext.cacheDir, "animated-covers"),
+                evictor,
+                androidx.media3.database.StandaloneDatabaseProvider(context.applicationContext)
+            ).also {
+                cache = it
+                evictor.setMaxBytes(limitBytes, it)
+            }
+        }
+    }
+
+    fun setMaxBytes(context: android.content.Context, bytes: Long) {
+        evictor.setMaxBytes(bytes.coerceAtLeast(32L * 1024 * 1024), get(context))
+    }
+
+    fun sizeBytes(context: android.content.Context): Long =
+        runCatching { get(context).cacheSpace }.getOrDefault(0L)
+
+    fun clear(context: android.content.Context): Long {
+        val c = get(context)
+        val before = c.cacheSpace
+        for (key in c.keys.toList()) runCatching { c.removeResource(key) }
+        return before - c.cacheSpace
     }
 }
 

@@ -27,7 +27,6 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import sh.calvin.reorderable.rememberScroller
 import com.auralis.music.ui.components.QueueTrackItem
 import com.auralis.music.ui.components.createQueueTrackItem
-import com.auralis.music.ui.components.syncLocalQueueWithSnapshot
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import androidx.compose.ui.draw.clipToBounds
 import com.auralis.music.domain.model.QueueOperations
@@ -50,16 +49,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -93,11 +88,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -112,6 +106,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GTranslate
@@ -142,6 +138,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -161,6 +158,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -213,6 +211,9 @@ import com.auralis.music.ui.theme.dynamicPalette
 import com.auralis.music.ui.theme.motionTween
 import com.auralis.music.ui.viewmodel.PlayerUiState
 internal const val SWIPE_SETTLE_MS = 600L
+
+internal val LocalPlayerSliderBlend = compositionLocalOf { false }
+internal val LocalPlayerSliderTint = compositionLocalOf { Color.White }
 
 enum class NowPlayingTab {
     LYRICS,
@@ -374,6 +375,7 @@ fun NowPlayingModal(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     renderBackground: Boolean = true,
+    canvasBackdropEnabled: Boolean = false,
     currentQuality: AudioQuality = AudioQuality.AUTO,
     onAudioQualityChange: (AudioQuality) -> Unit = {},
     isTrackPinned: ((String) -> Boolean)? = null,
@@ -947,6 +949,19 @@ fun NowPlayingModal(
         val style = PlayerBackgroundStyle.fromKey(appearance.playerBackgroundStyle)
         if (style == PlayerBackgroundStyle.APPLE_MUSIC) PlayerBackgroundStyle.GRADIENT else style
     }
+    val playerDesign = PlayerDesign.fromDisplayName(appearance.playerDesign)
+    val backdropPalette = if (renderBackground) {
+        artworkBackgroundPalette.takeIf { !it.isDefault } ?: extractedColors
+    } else {
+        sharedPalette
+    }
+    val blendClassicSliders = playerBgStyle != PlayerBackgroundStyle.FOLLOW_THEME ||
+        CanvasBackdrop.isShowing(activeTrack.id)
+    val classicSliderTint = when {
+        blendClassicSliders -> SliderBackdropInk
+        MaterialTheme.dynamicBackground.luminance() > 0.45f -> Color.Black
+        else -> Color.White
+    }
 
     // Vibrant gradient palette derived from artwork colors
     val fullGradStops = remember(extractedColors) {
@@ -1000,16 +1015,16 @@ fun NowPlayingModal(
         // 1. DYNAMIC BACKGROUND RENDERING (Follow theme, Gradient, Blur, Glow Motion, Apple Music, Live Mesh)
         // ====================================================================
         // The immersive player paints its own backdrop from the cover; the background style is not used there.
-        if (renderBackground && PlayerDesign.fromDisplayName(appearance.playerDesign) != PlayerDesign.IMMERSIVE) {
+        if (renderBackground && playerDesign != PlayerDesign.IMMERSIVE) {
             NowPlayingDynamicBackground(
                 style = playerBgStyle,
                 activeTrack = activeTrack,
-                committedPalette = artworkBackgroundPalette.takeIf { !it.isDefault } ?: extractedColors,
+                committedPalette = backdropPalette,
                 isPlaying = uiState.isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (PlayerDesign.fromDisplayName(appearance.playerDesign) == PlayerDesign.OLD) {
+                        if (playerDesign == PlayerDesign.OLD) {
                             Modifier.hazeSource(state = classicLyricsHazeState, zIndex = 0f)
                         } else Modifier
                     )
@@ -1019,14 +1034,14 @@ fun NowPlayingModal(
         // ====================================================================
         // 2. FOREGROUND CONTENT (MODERN VS CLASSIC DESIGN)
         // ====================================================================
-        when (PlayerDesign.fromDisplayName(appearance.playerDesign)) {
+        when (playerDesign) {
             PlayerDesign.NEW -> {
             val modernPlayerContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(playerStatusBarInsets)
+                    .windowInsetsPadding(playerNavigationBarInsets)
                     .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -1237,29 +1252,14 @@ fun NowPlayingModal(
             val tabBodyEnter = auralisContentEnter()
             val tabBodyExit = auralisContentExit()
             val tabReducedMotion = LocalReducedMotion.current
-            AnimatedContent(
-                targetState = currentTab,
+            // Tabs are built once and kept: switching only slides and fades bodies that already
+            // exist. Rebuilding the queue (125 songs) or the lyrics on every switch, inside an
+            // AnimatedContent, was what made switching lag.
+            NowPlayingTabHost(
+                currentTab = currentTab,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                transitionSpec = {
-                    if (tabReducedMotion) {
-                        tabBodyEnter togetherWith tabBodyExit using SizeTransform(clip = false)
-                    } else {
-                        // Shared-axis: the new tab arrives from the side of the tab you tapped
-                        // (Lyrics | Queue | Player) and settles with a long decelerating glide;
-                        // the old one slips the other way and fades out quickly.
-                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                        val glide = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-                        val enter = androidx.compose.animation.slideInHorizontally(tween(420, easing = glide)) { w -> direction * w / 4 } +
-                            fadeIn(tween(260, delayMillis = 60, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.96f, animationSpec = tween(420, easing = glide))
-                        val exit = androidx.compose.animation.slideOutHorizontally(tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing)) { w -> -direction * w / 8 } +
-                            fadeOut(tween(160, easing = androidx.compose.animation.core.FastOutLinearInEasing))
-                        enter togetherWith exit using SizeTransform(clip = false)
-                    }
-                },
-                label = "nowPlayingTabBody"
+                    .fillMaxWidth()
             ) { tab ->
                 when (tab) {
                 // ============================================================
@@ -1324,26 +1324,30 @@ fun NowPlayingModal(
                         }.toMutableStateList()
                     }
 
+                    // Opens on Continue Playing, with History (if any) just above it.
                     val initialScrollIndex = remember {
                         val activeIdx = QueueOperations.findActiveTrackIndex(
                             queue = queueSnapshot,
                             currentTrack = uiState.currentTrack,
                             currentIndex = queueCurrentIndex
-                        )
-                        if (activeIdx >= 0) {
-                            QueueOperations.calculateScrollIndex(
-                                targetIndex = activeIdx,
-                                visibleItemCount = 6,
-                                queueSize = queueSnapshot.size
-                            )
-                        } else {
-                            0
-                        }
+                        ).coerceAtLeast(0)
+                        val played = (0 until activeIdx).count { it in uiState.listenedQueueIndices }
+                        if (played > 0) played + 1 else 0
                     }
 
                     val queueListState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
-                    var startDragIndex by remember { mutableIntStateOf(-1) }
+                    val queueReorder = remember { PlayerQueueReorder() }
                     var lastDragEndTime by remember { mutableLongStateOf(0L) }
+                    // Reordering starts locked, as in the old and immersive players: handles and
+                    // long-press drag only while the lock beside Continue Playing is open.
+                    var queueLocked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+
+                    val playingTrack = uiState.currentTrack
+                    val liveActiveQueueIndex = if (playingTrack == null) 0 else QueueOperations.findActiveTrackIndex(
+                        queue = queueSnapshot,
+                        currentTrack = playingTrack,
+                        currentIndex = queueCurrentIndex
+                    ).coerceAtLeast(0)
 
                     val edgeScrollSpeed = with(density) { 45.dp.toPx() }
                     val scroller = rememberScroller(
@@ -1354,44 +1358,65 @@ fun NowPlayingModal(
                         lazyListState = queueListState,
                         scroller = scroller
                     ) { from, to ->
-                        val fromIndex = from.index
-                        val toIndex = to.index
-                        if (fromIndex in localQueue.indices && toIndex in localQueue.indices) {
-                            localQueue.add(toIndex, localQueue.removeAt(fromIndex))
+                        if (!queueLocked && queueReorder.move(from.key, to.key, localQueue)) {
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                         }
                     }
 
-                    LaunchedEffect(queueSnapshot) {
-                        syncLocalQueueWithSnapshot(localQueue, queueSnapshot, reorderableLazyListState.isAnyItemDragging)
+                    SyncPlayerQueueOrder(queueReorder, localQueue, queueSnapshot)
+
+                    val activeQueueIndex = queueReorder.currentIndex(liveActiveQueueIndex)
+                    val listened = queueReorder.listenedIndices(uiState.listenedQueueIndices)
+                    val historyIndices = (0 until activeQueueIndex).filter { it in listened }
+                    val historyItems = historyIndices.mapNotNull { localQueue.getOrNull(it) }
+                    val historyCount = historyItems.size
+                    val continueHeaderIndex = if (historyCount > 0) historyCount + 1 else 0
+
+                    // History stays tucked above until the list is pulled down. A short queue can't
+                    // scroll Continue Playing to the top on its own (the list stops at its end), so
+                    // its end gets just enough room to let it; same as the Classic queue.
+                    var viewportHeightPx by remember(queueListState) { mutableIntStateOf(0) }
+                    var continueSectionHeightPx by remember(queueListState, historyCount, localQueue.size) { mutableIntStateOf(0) }
+                    LaunchedEffect(queueListState, historyCount, localQueue.size) {
+                        snapshotFlow { if (queueReorder.isDragging) null else queueListState.layoutInfo }.collect { info ->
+                            if (info == null) return@collect
+                            if (info.totalItemsCount == 0) return@collect
+                            viewportHeightPx = info.viewportSize.height
+                            val header = info.visibleItemsInfo.firstOrNull { it.index == continueHeaderIndex }
+                            val last = info.visibleItemsInfo.firstOrNull { it.index == info.totalItemsCount - 1 }
+                            if (header != null && last != null) {
+                                continueSectionHeightPx = last.offset + last.size - header.offset
+                            }
+                        }
+                    }
+                    val extraBottomPaddingPx = if (continueSectionHeightPx > 0) {
+                        (viewportHeightPx - continueSectionHeightPx).coerceAtLeast(0)
+                    } else 0
+                    var userScrolledQueue by remember(queueListState) { mutableStateOf(false) }
+                    LaunchedEffect(queueListState) {
+                        snapshotFlow { queueListState.isScrollInProgress }.collect { if (it) userScrolledQueue = true }
+                    }
+                    // Once the room exists, land on Continue Playing (unless the user already moved).
+                    LaunchedEffect(extraBottomPaddingPx) {
+                        if (!userScrolledQueue && !reorderableLazyListState.isAnyItemDragging) {
+                            queueListState.scrollToItem(continueHeaderIndex)
+                        }
                     }
 
-                    // Auto-scroll queue to currently playing song when Queue becomes active or active track changes
-                    val playingTrackId = uiState.currentTrack?.id
-                    LaunchedEffect(playingTrackId) {
-                        val playingTrack = uiState.currentTrack ?: return@LaunchedEffect
-                        val activeIndex = QueueOperations.findActiveTrackIndex(
-                            queue = localQueue.map { it.track },
-                            currentTrack = playingTrack,
-                            currentIndex = queueCurrentIndex
-                        )
-                        if (activeIndex >= 0) {
-                            val approxItemHeight = with(density) { 68.dp.roundToPx() }
-                            val visibleCount = if (queueListState.layoutInfo.visibleItemsInfo.isNotEmpty()) {
-                                queueListState.layoutInfo.visibleItemsInfo.size
-                            } else if (queueListState.layoutInfo.viewportSize.height > 0 && approxItemHeight > 0) {
-                                (queueListState.layoutInfo.viewportSize.height / approxItemHeight).coerceAtLeast(1)
-                            } else {
-                                6
-                            }
-                            val targetScrollIndex = QueueOperations.calculateScrollIndex(
-                                targetIndex = activeIndex,
-                                visibleItemCount = visibleCount,
-                                queueSize = localQueue.size
-                            )
-                            if (!reorderableLazyListState.isAnyItemDragging) {
-                                queueListState.scrollToItem(targetScrollIndex)
-                            }
+                    // When the song changes, the played one moves up into History; bring Continue
+                    // Playing back to the top once the rows have finished sliding.
+                    val latestContinueHeaderIndex by rememberUpdatedState(continueHeaderIndex)
+                    var lastPlayingQueuePosition by remember { mutableStateOf(playingTrack?.id to queueCurrentIndex) }
+                    LaunchedEffect(playingTrack?.id, queueCurrentIndex) {
+                        val position = (playingTrack?.id ?: return@LaunchedEffect) to queueCurrentIndex
+                        if (position == lastPlayingQueuePosition) return@LaunchedEffect
+                        lastPlayingQueuePosition = position
+                        if (reorderableLazyListState.isAnyItemDragging) return@LaunchedEffect
+                        kotlinx.coroutines.delay(PlayerTransitionMotion.QueuePlacementMillis.toLong() + 40L)
+                        if (queueReorder.isDragging || queueReorder.pending != null) return@LaunchedEffect
+                        val target = latestContinueHeaderIndex
+                        if (queueListState.firstVisibleItemIndex != target || queueListState.firstVisibleItemScrollOffset != 0) {
+                            queueListState.animateScrollToItem(target)
                         }
                     }
 
@@ -1402,7 +1427,8 @@ fun NowPlayingModal(
                                 val info = queueListState.layoutInfo
                                 val start = info.visibleItemsInfo.firstOrNull()?.index ?: 0
                                 val end = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                                (start..end).mapNotNull { localQueue.getOrNull(it)?.track }
+                                // By key: the section headers shift list positions off the queue's.
+                                info.visibleItemsInfo.mapNotNull { visible -> localQueue.firstOrNull { it.instanceId == visible.key }?.track }
                             }.distinctUntilChanged()
                                 .collect { visibleTracks ->
                                     withContext(Dispatchers.IO) {
@@ -1426,46 +1452,48 @@ fun NowPlayingModal(
                             .graphicsLayer { alpha = controlsAlpha }
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Text(
-                                text = str(R.string.up_next_x_songs, localQueue.size),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-
+                            // No "Up Next" count here: the old and immersive players open straight on
+                            // Continue Playing, and the tab already shows the queue size.
+                            Spacer(Modifier.height(8.dp))
                             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                                 LazyColumn(
                                     state = queueListState,
                                     modifier = Modifier.fillMaxSize(),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                        bottom = with(density) { extraBottomPaddingPx.toDp() }
+                                    ),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    items(
-                                        items = localQueue,
-                                        key = { it.instanceId },
-                                        contentType = { "queue_track" }
-                                    ) { item ->
-                                        val isCurrent = item.track.id == uiState.currentTrack?.id
+                                    // History: only songs that actually played. Songs jumped over are skipped, not history.
+                                    val queueRow: @Composable androidx.compose.foundation.lazy.LazyItemScope.(QueueTrackItem, Boolean) -> Unit = { item, inHistory ->
+                                        val isCurrent = localQueue.getOrNull(activeQueueIndex)?.instanceId == item.instanceId
                                         val primaryColor = MaterialTheme.colorScheme.primary
+                                        val showDragHandle = !queueLocked && !inHistory && !isCurrent && onReorderQueue != null
+                                        val canDrag = showDragHandle && queueReorder.pending == null
 
                                         ReorderableItem(
                                             state = reorderableLazyListState,
                                             key = item.instanceId,
+                                            enabled = canDrag,
                                             animateItemModifier = Modifier.animateItem(
                                                 fadeInSpec = null,
-                                                placementSpec = PlayerTransitionMotion.queuePlacement,
+                                                // A song that has just become History jumps to its place above
+                                                // instead of sliding up through the songs below.
+                                                placementSpec = when {
+                                                    inHistory -> null
+                                                    queueLocked -> PlayerTransitionMotion.queuePlacement
+                                                    else -> PlayerTransitionMotion.queueDragPlacement
+                                                },
                                                 fadeOutSpec = null
                                             )
                                         ) { isDragging ->
-                                            var isHandleHeld by remember { mutableStateOf(false) }
-                                            var isRowHeld by remember { mutableStateOf(false) }
                                             fun queuePosition(): Int {
                                                 val localIndex = localQueue.indexOfFirst { it.instanceId == item.instanceId }
                                                 if (localIndex < 0) return -1
                                                 val occurrence = localQueue.take(localIndex).count { it.track.id == item.track.id }
                                                 return queueSnapshot.indices.filter { queueSnapshot[it].id == item.track.id }.getOrNull(occurrence) ?: localIndex
                                             }
-                                            val swipeEnabled = !isCurrent && !reorderableLazyListState.isAnyItemDragging
+                                            val swipeEnabled = !isCurrent && queueLocked && !reorderableLazyListState.isAnyItemDragging
                                             // Swipe right: play this song next. Swipe left: take it out of the queue.
                                             com.auralis.music.ui.components.SwipeableTrackContainer(
                                                 onPlayNext = if (swipeEnabled && onReorderQueue != null) {
@@ -1480,6 +1508,15 @@ fun NowPlayingModal(
                                                         )
                                                     }
                                                 } else null,
+                                                // Swipe left: the song goes to the end of the queue (it is already in it).
+                                                onAddToQueue = if (swipeEnabled && onReorderQueue != null) {
+                                                    {
+                                                        val from = queuePosition()
+                                                        val to = queueSnapshot.lastIndex
+                                                        if (from >= 0 && to >= 0 && from != to) onReorderQueue(from, to)
+                                                        com.auralis.music.ui.components.AppPillManager.showPill(str(R.string.added_to_queue_x, item.track.title))
+                                                    }
+                                                } else null,
                                                 onRemoveFromPlaylist = if (swipeEnabled && onRemoveQueueItem != null) {
                                                     { queuePosition().takeIf { it >= 0 }?.let { onRemoveQueueItem(it) } }
                                                 } else null,
@@ -1491,40 +1528,15 @@ fun NowPlayingModal(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(queueItemShape)
-                                                    .pointerInput(item.instanceId) {
-                                                        awaitEachGesture {
-                                                            awaitFirstDown(requireUnconsumed = false)
-                                                            var longPressed = false
-                                                            try {
-                                                                withTimeout(350L) {
-                                                                    waitForUpOrCancellation()
-                                                                }
-                                                            } catch (_: TimeoutCancellationException) {
-                                                                longPressed = true
-                                                                isRowHeld = true
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            }
-                                                            if (longPressed) {
-                                                                waitForUpOrCancellation()
-                                                                isRowHeld = false
-                                                            }
-                                                        }
-                                                    }
                                                     .longPressDraggableHandle(
-                                                        enabled = true,
+                                                        enabled = canDrag,
                                                         onDragStarted = {
-                                                            isRowHeld = true
-                                                            startDragIndex = localQueue.indexOfFirst { it.instanceId == item.instanceId }
+                                                            userScrolledQueue = true
+                                                            queueReorder.start(item.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                         },
                                                         onDragStopped = {
-                                                            isRowHeld = false
                                                             lastDragEndTime = System.currentTimeMillis()
-                                                            val finalIdx = localQueue.indexOfFirst { it.instanceId == item.instanceId }
-                                                            val startIdx = startDragIndex
-                                                            if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                                onReorderQueue?.invoke(startIdx, finalIdx)
-                                                            }
-                                                            startDragIndex = -1
+                                                            queueReorder.finish(item.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                         }
                                                     )
                                                     .clickable(
@@ -1533,7 +1545,8 @@ fun NowPlayingModal(
                                                         enabled = !reorderableLazyListState.isAnyItemDragging && (System.currentTimeMillis() - lastDragEndTime > 450L)
                                                     ) {
                                                         if (System.currentTimeMillis() - lastDragEndTime <= 450L) return@clickable
-                                                        val actualIndex = queueSnapshot.indexOfFirst { it.id == item.track.id }.takeIf { it >= 0 } ?: localQueue.indexOfFirst { it.instanceId == item.instanceId }
+                                                        // This row's own occurrence: the same song can sit in the queue twice.
+                                                        val actualIndex = queuePosition()
                                                         if (actualIndex >= 0) {
                                                             skipPagerAnimation = true
                                                             com.auralis.music.ui.theme.ArtworkPaletteCache.updateForTrack(context, item.track)
@@ -1602,34 +1615,19 @@ fun NowPlayingModal(
                                                     )
                                                 }
 
-                                                // Drag Handle (comfortable hit area, visual grip)
-                                                Box(
+                                                // Drag Handle (comfortable hit area, visual grip), only while unlocked.
+                                                if (showDragHandle) Box(
                                                     modifier = Modifier
                                                         .size(40.dp)
-                                                        .pointerInput(item.instanceId) {
-                                                            awaitEachGesture {
-                                                                awaitFirstDown(requireUnconsumed = false)
-                                                                isHandleHeld = true
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                waitForUpOrCancellation()
-                                                                isHandleHeld = false
-                                                            }
-                                                        }
                                                         .draggableHandle(
+                                                            enabled = canDrag,
                                                             onDragStarted = {
-                                                                isHandleHeld = true
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                startDragIndex = localQueue.indexOfFirst { it.instanceId == item.instanceId }
+                                                                userScrolledQueue = true
+                                                                queueReorder.start(item.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                             },
                                                             onDragStopped = {
-                                                                isHandleHeld = false
                                                                 lastDragEndTime = System.currentTimeMillis()
-                                                                val finalIdx = localQueue.indexOfFirst { it.instanceId == item.instanceId }
-                                                                val startIdx = startDragIndex
-                                                                if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                                    onReorderQueue?.invoke(startIdx, finalIdx)
-                                                                }
-                                                                startDragIndex = -1
+                                                                queueReorder.finish(item.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                             }
                                                         ),
                                                     contentAlignment = Alignment.Center
@@ -1645,6 +1643,48 @@ fun NowPlayingModal(
                                             }
                                         }
                                     }
+                                    if (historyCount > 0) {
+                                        item(key = "queue_history_header", contentType = "queue_header") {
+                                            ClassicQueueSectionHeader(
+                                                title = str(R.string.history),
+                                                modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+                                            )
+                                        }
+                                        items(items = historyItems, key = { it.instanceId }, contentType = { "queue_track" }) { queueRow(it, true) }
+                                    }
+                                    item(key = "queue_continue_header", contentType = "queue_header") {
+                                        ClassicQueueSectionHeader(
+                                            title = str(R.string.continue_playing),
+                                            modifier = Modifier
+                                                .animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+                                                .padding(top = if (historyCount > 0) 10.dp else 0.dp),
+                                            action = {
+                                                IconButton(
+                                                    onClick = {
+                                                        queueLocked = !queueLocked
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (queueLocked) str(R.string.queue_locked) else str(R.string.queue_unlocked_drag_the_handles_to_reord),
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (queueLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                                        contentDescription = if (queueLocked) str(R.string.unlock_queue_reordering) else str(R.string.lock_queue_reordering),
+                                                        tint = if (queueLocked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                    items(
+                                        items = localQueue.subList(activeQueueIndex.coerceAtMost(localQueue.size), localQueue.size).toList(),
+                                        key = { it.instanceId },
+                                        contentType = { "queue_track" }
+                                    ) { queueRow(it, false) }
                                 }
                             }
                         }
@@ -2123,6 +2163,8 @@ fun NowPlayingModal(
             CompositionLocalProvider(
                 LocalClassicLyricsHazeState provides classicLyricsHazeState,
                 LocalLyricsSourcePicker provides { showLyricsProviders = true },
+                LocalPlayerSliderBlend provides blendClassicSliders,
+                LocalPlayerSliderTint provides classicSliderTint,
                 LocalConnectDevicesAction provides { showConnectSheet = true }
             ) {
                 ClassicPlayerContainer(
@@ -2178,6 +2220,7 @@ fun NowPlayingModal(
             PlayerDesign.IMMERSIVE -> {
                 ImmersivePlayerContainer(
                     track = activeTrack,
+                    canvasBackdropEnabled = canvasBackdropEnabled,
                     titleTrack = { shownTrack },
                     onHeroSwipeStart = { userSwipedPager = true },
                     uiState = uiState,
@@ -2238,7 +2281,9 @@ fun NowPlayingModal(
         if (currentTab != NowPlayingTab.LYRICS) com.auralis.music.ui.connect.ConnectPlayerBar(
             accent = animatedPrimaryColor,
             onOpen = { showConnectSheet = true },
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp)
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(playerNavigationBarInsets)
+                .padding(bottom = 64.dp)
         )
     }
 

@@ -28,7 +28,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.FileProvider
-import androidx.core.graphics.drawable.toBitmap
 import com.auralis.music.R
 import java.io.File
 import java.io.FileOutputStream
@@ -77,7 +76,7 @@ object LyricCardRenderer {
         val padH = 18 * U
         val padTop = 18 * U
         val padBottom = 18 * U
-        val brandHeight = 22 * U
+        val brandHeight = 25 * U
         val gapBrandToLyrics = 16 * U
         val gapLyricsToFooter = 20 * U
         val footerHeight = 44 * U
@@ -136,31 +135,15 @@ object LyricCardRenderer {
             }
         )
 
-        // ── Brand mark, top-right ──
-        val logoDiameter = brandHeight
-        val logoLeft = CARD_WIDTH - padH - logoDiameter
-        val logoCx = logoLeft + logoDiameter / 2f
-        val logoCy = padTop + logoDiameter / 2f
-        canvas.drawCircle(logoCx, logoCy, logoDiameter / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.argb(64, 255, 255, 255)
-        })
-        try {
-            val glyph = (logoDiameter * 0.58f).toInt()
-            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_notification)
-                ?.toBitmap(glyph, glyph, Bitmap.Config.ARGB_8888)
-                ?.let {
-                    canvas.drawBitmap(it, logoCx - glyph / 2f, logoCy - glyph / 2f, Paint(Paint.ANTI_ALIAS_FLAG))
-                    it.recycle()
-                }
-        } catch (_: Exception) {}
-        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.WHITE
-            textSize = 11.5f * U
-            typeface = titleTypeface
-            letterSpacing = 0.12f
-            textAlign = Paint.Align.RIGHT
-        }
-        canvas.drawText("AURALIS", logoLeft - 8 * U, baselineCentered(brandPaint, logoCy), brandPaint)
+        // ── Brand badge, top-right ──
+        drawBrandBadge(
+            context = context,
+            canvas = canvas,
+            rightEdge = CARD_WIDTH - padH,
+            topEdge = padTop,
+            badgeHeight = brandHeight,
+            titleTypeface = titleTypeface
+        )
 
         // ── Lyrics ──
         val lyricsTop = padTop + brandHeight + gapBrandToLyrics
@@ -284,6 +267,110 @@ object LyricCardRenderer {
     private fun baselineCentered(paint: Paint, centerY: Float): Float {
         val fm = paint.fontMetrics
         return centerY - (fm.ascent + fm.descent) / 2f
+    }
+
+    /** Draws a unified Liquid Glass pill containing the crisp Auralis vector emblem and wordmark. */
+    private fun drawBrandBadge(
+        context: Context,
+        canvas: Canvas,
+        rightEdge: Float,
+        topEdge: Float,
+        badgeHeight: Float,
+        titleTypeface: Typeface
+    ) {
+        val brandText = "AURALIS"
+        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(245, 255, 255, 255)
+            textSize = 10.2f * U
+            typeface = titleTypeface
+            letterSpacing = 0.12f
+            textAlign = Paint.Align.LEFT
+        }
+
+        val iconDrawable = try {
+            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_auralis_tour_logo)?.mutate()?.apply {
+                setTint(AndroidColor.argb(248, 255, 255, 255))
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        val iconHeight = 14f * U
+        val iconWidth = if (iconDrawable != null) iconHeight * (560f / 540f) else 0f
+        val iconGap = if (iconDrawable != null) 6.5f * U else 0f
+        val padStart = if (iconDrawable != null) 9.5f * U else 12f * U
+        val padEnd = 10.5f * U
+        val textWidth = brandPaint.measureText(brandText)
+
+        val pillWidth = padStart + iconWidth + iconGap + textWidth + padEnd
+        val pillRect = RectF(rightEdge - pillWidth, topEdge, rightEdge, topEdge + badgeHeight)
+        val pillRadius = badgeHeight / 2f
+        val pillCy = pillRect.centerY()
+
+        // Subtle dark ambient backing so the glass capsule stays legible on bright album art.
+        canvas.drawRoundRect(
+            pillRect,
+            pillRadius,
+            pillRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.argb(72, 8, 8, 12)
+            }
+        )
+        // Soft top-to-bottom frosted highlight.
+        canvas.drawRoundRect(
+            pillRect,
+            pillRadius,
+            pillRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    pillRect.left, pillRect.top,
+                    pillRect.left, pillRect.bottom,
+                    intArrayOf(
+                        AndroidColor.argb(42, 255, 255, 255),
+                        AndroidColor.argb(14, 255, 255, 255),
+                        AndroidColor.argb(22, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+        // Specular hairline rim.
+        val inset = 0.45f * U
+        canvas.drawRoundRect(
+            RectF(pillRect.left + inset, pillRect.top + inset, pillRect.right - inset, pillRect.bottom - inset),
+            pillRadius - inset,
+            pillRadius - inset,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 0.9f * U
+                shader = LinearGradient(
+                    pillRect.left, pillRect.top,
+                    pillRect.left, pillRect.bottom,
+                    AndroidColor.argb(96, 255, 255, 255),
+                    AndroidColor.argb(28, 255, 255, 255),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+
+        if (iconDrawable != null) {
+            val iconLeft = (pillRect.left + padStart).toInt()
+            val iconTop = (pillCy - iconHeight / 2f).toInt()
+            iconDrawable.setBounds(
+                iconLeft,
+                iconTop,
+                (iconLeft + iconWidth).toInt(),
+                (iconTop + iconHeight).toInt()
+            )
+            iconDrawable.draw(canvas)
+        }
+
+        val textBounds = Rect()
+        brandPaint.getTextBounds(brandText, 0, brandText.length, textBounds)
+        val textBaseline = pillCy - (textBounds.top + textBounds.bottom) / 2f
+        val textX = pillRect.left + padStart + iconWidth + iconGap
+        canvas.drawText(brandText, textX, textBaseline, brandPaint)
     }
 
     private fun centerCropSource(srcW: Int, srcH: Int, dst: RectF): Rect {

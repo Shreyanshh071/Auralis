@@ -1,17 +1,18 @@
 package com.auralis.music.ui.explore
 
+import com.auralis.music.ui.theme.LocalReducedMotion
+import com.auralis.music.ui.theme.detailPageTransition
+import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.rememberScrollHeaderBlur
+import com.auralis.music.ui.glass.scrollHeaderSource
+
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.theme.dynamicPrimary
-import com.auralis.music.ui.theme.auralisDetailBackwardEnter
-import com.auralis.music.ui.theme.auralisDetailBackwardExit
-import com.auralis.music.ui.theme.auralisDetailForwardEnter
-import com.auralis.music.ui.theme.auralisDetailForwardExit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -110,7 +111,6 @@ import com.auralis.music.ui.theme.GlassBorderHairline
 import com.auralis.music.ui.screens.ArtistScreen
 import com.auralis.music.ui.theme.AuralisDuration
 import com.auralis.music.ui.theme.AuralisEasing
-import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.theme.auralisContentEnter
 import com.auralis.music.ui.theme.auralisContentExit
 import com.auralis.music.ui.theme.auralisIconSwapEnter
@@ -179,7 +179,14 @@ fun ExploreScreen(
     onBack: () -> Unit = {},
     isInListenTogetherRoom: Boolean = false,
     onRecommendToRoom: ((Track) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    /** Explore sections under recent searches and recently played (see [searchExploreSections]). */
+    exploreChips: List<com.auralis.music.domain.model.HomeChip> = emptyList(),
+    quickPicks: List<Track> = emptyList(),
+    topArtists: List<com.auralis.music.domain.recommendations.ArtistAffinity> = emptyList(),
+    homeSections: List<com.auralis.music.domain.model.HomeSection> = emptyList(),
+    loadChipSections: (suspend (com.auralis.music.domain.model.HomeChip) -> List<com.auralis.music.domain.model.HomeSection>)? = null,
+    modifier: Modifier = Modifier,
+    animateDetailNavigation: Boolean = true
 ) {
     val themePrimary = MaterialTheme.dynamicPrimary
     val themeBackground = MaterialTheme.dynamicBackground
@@ -188,6 +195,14 @@ fun ExploreScreen(
     val retryScope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     var selectedTrackForMenu by remember { mutableStateOf<Track?>(null) }
+    // The search page's own mood chip; Home keeps its own selection.
+    var exploreChipTitle by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val exploreChip = exploreChips.firstOrNull { it.title == exploreChipTitle }
+    val exploreChipSections by androidx.compose.runtime.produceState<List<com.auralis.music.domain.model.HomeSection>?>(null, exploreChip) {
+        value = null
+        val chip = exploreChip ?: return@produceState
+        value = runCatching { loadChipSections?.invoke(chip) }.getOrNull().orEmpty()
+    }
 
     val handleTrackClick: (Track, List<Track>) -> Unit = { track, list ->
         if (!uiState.isSearching) {
@@ -215,10 +230,7 @@ fun ExploreScreen(
         onAlbumClick(album)
     }
 
-    val detailForwardEnter = auralisDetailForwardEnter()
-    val detailForwardExit = auralisDetailForwardExit()
-    val detailBackwardEnter = auralisDetailBackwardEnter()
-    val detailBackwardExit = auralisDetailBackwardExit()
+    val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
 
     val currentDetail = uiState.detailStack.lastOrNull() ?: when {
         uiState.selectedArtistPage != null -> com.auralis.music.ui.viewmodel.ExploreDetail.Artist(uiState.selectedArtistPage, uiState.isLoadingArtist)
@@ -262,18 +274,14 @@ fun ExploreScreen(
     }
 
     AnimatedContent(
+        modifier = Modifier.fillMaxSize(),
         targetState = detailKey,
         transitionSpec = {
             val initialDepth = depthMap[initialState] ?: 0
             val targetDepth = depthMap[targetState] ?: 0
             val isNavigatingBack = targetDepth < initialDepth || (targetState == null && initialState != null)
 
-            // Unclipped: the artist page runs up behind the status bar.
-            (if (isNavigatingBack) {
-                detailBackwardEnter togetherWith detailBackwardExit
-            } else {
-                detailForwardEnter togetherWith detailForwardExit
-            }).using(androidx.compose.animation.SizeTransform(clip = false))
+            detailPageTransition(isBack = isNavigatingBack, reducedMotion = reducedDetailMotion)
         },
         label = "SearchDetailTransition"
     ) { targetKey ->
@@ -290,6 +298,7 @@ fun ExploreScreen(
 com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.artistPage.artist.thumbnail?.takeIf(String::isNotBlank) ?: renderedDetail.artistPage.bannerUrl) {
                         ArtistScreen(
                             artistPage = renderedDetail.artistPage,
+
                             isLoading = renderedDetail.isLoading,
                             loadFailed = renderedDetail.loadFailed,
                             onRetry = { retryScope.launch { onRefresh() } },
@@ -401,13 +410,9 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                             )
                         }
                 ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-            ) {
-                // ================================================================
-                // 1. TOP MINIMALIST SEARCH BAR (Back Arrow + Input + Globe Icon)
-                // ================================================================
+            val headerBlur = rememberScrollHeaderBlur()
+            val searchBarHeight = 64.dp
+            val searchHeader: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -547,12 +552,18 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                     }
                 }
 
+            }
+            Column(Modifier.fillMaxSize()) {
+                if (headerBlur == null) searchHeader()
                 val catalogStatus by com.auralis.music.data.datastore.CatalogSettingsStore.status.collectAsState()
-                if (uiState.hasSubmittedSearch && catalogStatus != null) {
+                val showCatalogStatus = uiState.hasSubmittedSearch && catalogStatus != null
+                if (showCatalogStatus) {
+                    if (headerBlur != null) Spacer(Modifier.height(searchBarHeight))
                     Text(catalogStatus.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                if (headerBlur == null || showCatalogStatus) Spacer(Modifier.height(6.dp))
+                val bodyTopPadding = if (headerBlur != null && !showCatalogStatus) searchBarHeight + 6.dp else 0.dp
 
                 // ================================================================
                 // 2. SEARCH BODY: SPINNER | RESULTS | LIVE SUGGESTIONS
@@ -569,7 +580,7 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                 AnimatedContent(
                     targetState = bodyState,
                     transitionSpec = { bodyEnter togetherWith bodyExit using SizeTransform(clip = false) },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur),
                     label = "searchBodyTransition"
                 ) { targetBody ->
                     val isCurrentTarget = targetBody == bodyState
@@ -594,7 +605,7 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = 40.dp),
+                                    .padding(top = 40.dp + bodyTopPadding),
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 CircularProgressIndicator(
@@ -616,14 +627,15 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                                 onAddToQueue = onAddToQueue,
                                 onMenuClick = { track -> selectedTrackForMenu = track },
                                 onArtistClick = handleOpenArtist,
-                                onPlaylistClick = handleOpenAlbum
+                                onPlaylistClick = handleOpenAlbum,
+                                topPadding = bodyTopPadding
                             )
                         }
                         SearchBodyState.SUGGESTIONS -> {
                             val animateItems = !LocalReducedMotion.current
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp),
+                                contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp + bodyTopPadding),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 // 1. Live Autocomplete Text Suggestions
@@ -792,12 +804,36 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                                             }
                                         }
                                     }
+                                    searchExploreSections(
+                                        content = SearchExploreContent(
+                                            chips = exploreChips,
+                                            selectedChip = exploreChip,
+                                            chipSections = exploreChipSections,
+                                            quickPicks = quickPicks,
+                                            topArtists = topArtists,
+                                            homeSections = homeSections
+                                        ),
+                                        actions = SearchExploreActions(
+                                            onChip = { exploreChipTitle = it?.title },
+                                            onPlay = handleTrackClick,
+                                            onTrackMenu = { selectedTrackForMenu = it },
+                                            onStartRadio = onStartRadio,
+                                            onOpenArtist = handleOpenArtist,
+                                            onOpenAlbum = handleOpenAlbum
+                                        ),
+                                        currentTrackId = currentTrackId,
+                                        isPlaying = isPlaying
+                                    )
                                 }
                             }
                         }
                     }
                 }
     }
+    }
+    if (headerBlur != null) {
+        ScrollHeaderBlur(headerBlur, themeBackground, headerHeight = searchBarHeight)
+        searchHeader()
     }
     }
     }
@@ -897,7 +933,8 @@ private fun SearchResultsView(
     onAddToQueue: ((Track) -> Unit)? = null,
     onMenuClick: (Track) -> Unit,
     onArtistClick: (Artist) -> Unit,
-    onPlaylistClick: (PlaylistResult) -> Unit
+    onPlaylistClick: (PlaylistResult) -> Unit,
+    topPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val allArtists = (listOfNotNull(results.primaryArtist) + results.artists).distinctBy { it.id }
     // A single's release card is not an album: it is never listed (or opened) as one.
@@ -917,7 +954,7 @@ private fun SearchResultsView(
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 4.dp),
+        contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 4.dp + topPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // A real failure stays visible; still-loading details don't get a row of their own.
@@ -1324,7 +1361,7 @@ private fun SuggestedArtistRow(artist: Artist, onClick: () -> Unit, modifier: Mo
 
 /** A section title with an optional text action on the right ("Clear all"). */
 @Composable
-private fun SearchSectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
+internal fun SearchSectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1356,16 +1393,17 @@ private fun SearchSectionHeader(title: String, action: String? = null, onAction:
 /** A recently played song: square art, title and artist under it. Tap plays, long-press opens its menu. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RecentlyPlayedCard(
+internal fun RecentlyPlayedCard(
     track: Track,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    artSize: androidx.compose.ui.unit.Dp = 124.dp
 ) {
     Column(
         modifier = Modifier
-            .width(132.dp)
+            .width(artSize + 8.dp)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(4.dp)
@@ -1373,7 +1411,7 @@ private fun RecentlyPlayedCard(
         Box {
             com.auralis.music.ui.components.ArtworkCard(
                 url = track.thumbnail,
-                modifier = Modifier.size(124.dp),
+                modifier = Modifier.size(artSize),
                 cornerRadius = 14.dp,
                 contentDescription = track.title,
                 fallbackTrack = track
@@ -1494,10 +1532,10 @@ private fun SearchCard(
 }
 
 @Composable
-private fun SearchArtwork(url: String?, description: String, size: androidx.compose.ui.unit.Dp, round: Boolean) {
+private fun SearchArtwork(url: String?, description: String, size: androidx.compose.ui.unit.Dp, round: Boolean, modifier: Modifier = Modifier) {
     if (url.isNullOrBlank()) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .size(size)
                 .clip(if (round) CircleShape else RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
@@ -1509,7 +1547,7 @@ private fun SearchArtwork(url: String?, description: String, size: androidx.comp
         ArtworkCard(
             sizeToConstraints = true,
             url = url,
-            modifier = Modifier.size(size).then(if (round) Modifier.clip(CircleShape) else Modifier),
+            modifier = Modifier.size(size).then(modifier).then(if (round) Modifier.clip(CircleShape) else Modifier),
             cornerRadius = if (round) size / 2 else 14.dp,
             contentDescription = description
         )

@@ -6,6 +6,9 @@ import com.auralis.music.ui.i18n.str
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.auralis.music.ui.components.AuralisSwitch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -296,7 +299,7 @@ fun SettingsSwitchCard(
             .clip(RoundedCornerShape(14.dp))
             .background(surfaceVariant)
             .border(1.dp, outline.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-            .clickable { onCheckedChange(!isChecked) }
+            .toggleable(value = isChecked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -321,27 +324,11 @@ fun SettingsSwitchCard(
                     fontSize = 12.sp
                 )
             }
-            Switch(
+            AuralisSwitch(
                 checked = isChecked,
-                onCheckedChange = onCheckedChange,
-                thumbContent = if (isChecked) {
-                    {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                } else null,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = primaryColor,
-                    checkedTrackColor = primaryColor.copy(alpha = 0.45f),
-                    checkedBorderColor = primaryColor,
-                    uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                )
+                onCheckedChange = null,
+                accent = primaryColor,
+                foreground = onSurface
             )
         }
     }

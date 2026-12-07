@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 
 /**
- * The user's own YouTube sign-in, used only to unlock age-restricted songs.
+ * The user's own YouTube sign-in, used for account features and authenticated playback.
  *
  * Auralis sign-in (email or Google through Firebase) never gives YouTube a session: age-restricted
  * videos answer "Sign in to confirm your age" to every signed-out client, so the only way to play
@@ -15,7 +15,7 @@ import java.security.MessageDigest
  * ([com.auralis.music.ui.screens.YouTubeSignInScreen]) and its cookies are kept here.
  *
  * The cookie stays on this phone: app-private storage, app backup disabled, never uploaded to
- * Auralis's servers. It is sent only to YouTube, and only for songs YouTube says need an age check.
+ * Auralis's servers. It is sent only to YouTube.
  */
 object YouTubeSession {
     /** Where Android keeps the session (SharedPreferences file name). */
@@ -61,11 +61,13 @@ object YouTubeSession {
     val isSignedIn: Boolean get() = _signedIn.value
 
     @Synchronized fun save(cookie: String, visitorData: String, authUser: String, accountLabel: String, dataSyncId: String = "") {
-        val changed = this.cookie != cookie || this.authUser != authUser.filter(Char::isDigit).ifBlank { "0" }
+        val selectedUser = authUser.filter(Char::isDigit).ifBlank { "0" }
+        val selectedDataSyncId = normalizeDataSyncId(dataSyncId)
+        val changed = this.cookie != cookie || this.authUser != selectedUser || this.dataSyncId != selectedDataSyncId
         this.cookie = cookie
         this.visitorData = visitorData
-        this.authUser = authUser.filter(Char::isDigit).ifBlank { "0" }
-        this.dataSyncId = normalizeDataSyncId(dataSyncId)
+        this.authUser = selectedUser
+        this.dataSyncId = selectedDataSyncId
         prefs?.putStrings(linkedMapOf(
             KEY_COOKIE to cookie,
             KEY_VISITOR_DATA to visitorData,

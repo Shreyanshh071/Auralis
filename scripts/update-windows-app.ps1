@@ -19,7 +19,8 @@ param(
     [switch]$ClearArtworkCache,
     [switch]$NoLaunch,
     [switch]$SkipStartupCache,
-    [string]$Note = "auto"
+    [string]$Note = "auto",
+    [int]$KeepCheckpoints = 3
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,12 +77,25 @@ if (Test-Path $appDataDir) {
     $backupDir = "$backupBaseDir\before-$cleanNote-$timestamp\Auralis"
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
     Write-Host "==> Backing up user data to $backupDir..." -ForegroundColor Cyan
-    # Lyrics are a refetchable cache with a hard provider retention limit, not backup data.
-    Get-ChildItem -LiteralPath $appDataDir | Where-Object { $_.Name -ne 'lyrics' } | ForEach-Object {
+    # Lyrics and artwork/network caches are refetchable, so skip them in update checkpoints.
+    Get-ChildItem -LiteralPath $appDataDir | Where-Object { $_.Name -notin @('lyrics', 'artwork-cache', 'cache') } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $backupDir -Recurse -Force
     }
     $backupCount = (Get-ChildItem -Path $backupDir -Recurse -File).Count
     Write-Host "    Preserved $backupCount data files." -ForegroundColor Green
+
+    if ($KeepCheckpoints -ge 1 -and (Test-Path -LiteralPath $backupBaseDir)) {
+        $oldCheckpoints = Get-ChildItem -LiteralPath $backupBaseDir -Directory |
+            Where-Object { $_.Name -like 'before-*' } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -Skip $KeepCheckpoints
+        foreach ($old in $oldCheckpoints) {
+            Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($oldCheckpoints) {
+            Write-Host "    Pruned $($oldCheckpoints.Count) older checkpoint(s); keeping latest $KeepCheckpoints." -ForegroundColor DarkGray
+        }
+    }
 }
 
 # 5. Stop running process

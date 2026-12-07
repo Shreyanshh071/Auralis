@@ -53,6 +53,10 @@ interface PlaylistDownloadJobDao {
     @Query("UPDATE playlist_download_jobs SET cancelRequested = 1, status = 'CANCELLED', currentTrackId = NULL, offlineEnabled = 0, updatedAt = :now WHERE jobId = :jobId")
     suspend fun requestCancel(jobId: String, now: Long)
 
+    /** Pauses only a download that is running and not being cancelled; returns the rows changed. */
+    @Query("UPDATE playlist_download_jobs SET status = 'PAUSED', currentTrackId = NULL, updatedAt = :now WHERE jobId = :jobId AND status = 'DOWNLOADING' AND cancelRequested = 0")
+    suspend fun requestPause(jobId: String, now: Long): Int
+
     @Query("UPDATE playlist_download_jobs SET offlineEnabled = :enabled, updatedAt = :now WHERE playlistId = :playlistId")
     suspend fun setOfflineEnabled(playlistId: String, enabled: Boolean, now: Long)
 }

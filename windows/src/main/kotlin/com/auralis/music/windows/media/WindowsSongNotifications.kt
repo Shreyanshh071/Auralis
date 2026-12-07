@@ -9,7 +9,9 @@ import kotlinx.coroutines.*
 import java.awt.KeyboardFocusManager
 import java.awt.Window
 import java.io.File
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 
 /** Treat owned popups as part of Auralis, rather than as another foreground application. */
@@ -41,6 +43,21 @@ internal object WindowsSongNotifications {
 /** WinRT is supplied by Windows; no web service, account, or additional package is needed. */
 internal object WindowsToast {
     const val APP_ID = "Auralis.Desktop"
+
+    // Give Windows a new icon URI whenever the bundled artwork changes.
+    private val notificationIcon: File? by lazy {
+        javaClass.classLoader.getResourceAsStream("auralis_logo.png")?.use { input ->
+            val bytes = input.readBytes()
+            val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            File(desktopAppDataDir(), "notification-icon-$hash.png").apply {
+                if (!isFile || !readBytes().contentEquals(bytes)) {
+                    parentFile.mkdirs()
+                    writeBytes(bytes)
+                }
+            }
+        }
+    }
+
     fun send(title: String, body: String, appId: String = APP_ID, tag: String = "now-playing", verifyAndRemove: Boolean = false) {
         require(appId.matches(Regex("[A-Za-z0-9.-]+")))
         require(tag.matches(Regex("[A-Za-z0-9-]{1,64}")))
@@ -48,12 +65,9 @@ internal object WindowsToast {
         Advapi32Util.registryCreateKey(HKEY_CURRENT_USER, key)
         Advapi32Util.registrySetStringValue(HKEY_CURRENT_USER, key, "DisplayName", "Auralis")
         Advapi32Util.registrySetIntValue(HKEY_CURRENT_USER, key, "ShowInSettings", 1)
-        val icon = File(desktopAppDataDir(), "notification-icon.png")
-        if (!icon.exists()) javaClass.classLoader.getResourceAsStream("auralis_logo.png")?.use { input ->
-            icon.parentFile.mkdirs()
-            icon.outputStream().use { input.copyTo(it) }
+        notificationIcon?.takeIf(File::isFile)?.let { icon ->
+            Advapi32Util.registrySetStringValue(HKEY_CURRENT_USER, key, "IconUri", icon.absolutePath)
         }
-        if (icon.isFile) Advapi32Util.registrySetStringValue(HKEY_CURRENT_USER, key, "IconUri", icon.absolutePath)
         val payload = Base64.getEncoder().encodeToString(xml(title, body).toByteArray(Charsets.UTF_8))
         // Only validated identifiers and base64 enter executable source. Song metadata is XML data.
         val script = """

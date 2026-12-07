@@ -131,10 +131,10 @@ object AuralisConnect : ConnectHook {
         if (started) return
         started = true
         appContext = context.applicationContext
-        // Device sync is on by default; turning it off is remembered across launches.
+        // Only join the account's playback session after this device has opted in.
         _deviceSyncEnabled.value = deviceSyncAvailable &&
             appContext.getSharedPreferences("auralis_connect", Context.MODE_PRIVATE)
-                .getBoolean("realtime_transport", true)
+                .getBoolean("realtime_transport", false)
         player = AuralisAudioPlayer.getInstance(appContext)
         player.connectHook = this
         try {

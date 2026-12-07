@@ -294,7 +294,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Uses the phone's 18 dp blur, 1.5 saturation, rounded-rectangle refraction shader (20 dp height / 28 dp amount), depth and chromatic dispersion on Skia. Tint remains 38% dark; the existing spring swell, pointer light and selected pill remain.
 - Removed History and Profile from the dock. Home, Library, Wrapped and Settings remain.
 - Verified with an ImageComposeScene render over alternating 8 px stripes: significantly reduced stripe variation within the dock, and changing the page from orange to blue updates the glass. Inspected both PNGs under windows/build/screens/dock-glass. Focused DockGlassRenderTest and MSI packaging passed (1m33s).
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-dock-glass-20261012-134357.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-dock-glass-20261012-134357.
 
 ## Familiar Artists missing portraits â€” 2026-10-12
 
@@ -302,65 +302,65 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Portrait lookup now runs independently through the existing Wikipedia artist image source while YouTube resolves the channel. Successful channel/photo results are saved to cache/artist-portraits.properties and immediately reused on startup; channel-only replies preserve an existing portrait. Missing results retry after a minute rather than being permanently cached.
 - Wikipedia follows title redirects, allows five seconds per request, and propagates cancellation.
 - Three focused checks passed: portrait publication while YouTube waits, persistence/retry/cancellation, and live download/decoding of all six screenshot artists (Tame Impala, Sidney Gish, TV Girl, Pawan Singh, Ravyn Lenae, The Police). Image sizes ranged from 829x1105 to 1280x1600. MSI packaging passed.
-- Full data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-artist-photos-20261012-135604.
+- Full data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-artist-photos-20261012-135604.
 - Final app startup check caught the imported uppercase credit PAWAN SINGH. Independent portrait queries now title-case all-uppercase credits for Wikipedia without changing the displayed artist name. The live check uses that exact uppercase input.
-- Final installation backup: C:\Users\shrey\Downloads\Auralis-checkpoints\before-artist-photos-20261012-140025.
+- Final installation backup: %USERPROFILE%\Downloads\Auralis-checkpoints\before-artist-photos-20261012-140025.
 
 ## Playlist cover background while idle â€” 2026-10-12
 
 - When the player has no current track, the open playlist supplies the app's existing blurred artwork backdrop and palette. Reads the selected playlist live, so opening another playlist updates the background and leaving its page returns to the normal idle background.
 - Uses the playlist cover first, then a track thumbnail when the cover is absent. Browse playlist/album pages also supply their own cover. A loaded song retains the existing song-background behaviour.
 - Rendered and visually inspected the real playlist detail screen with its blurred cover behind the header and track table: windows/build/screens/playlist-header.png. Compilation, preview rendering and MSI packaging passed. No new tests for this reversible presentation change.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-playlist-idle-20261012-140715.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-playlist-idle-20261012-140715.
 
 ## Automatic artwork backgrounds in every theme â€” 2026-10-12
 
 - Removed the Liquidify gate from the app artwork backdrop: current-song artwork now supplies the changing blurred background in every theme mode. An open playlist/album cover remains the fallback when no current artwork is available.
 - Removed the obsolete Liquidify background switch from Themes and colours and described the automatic behaviour there. Search surfaces also use their artwork treatment independently of the old preference.
 - Compilation and MSI packaging passed (1m44s). Existing artwork renderer and light/dark foreground handling are reused; no new test for this small presentation setting change.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-always-artwork-20261012-141241.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-always-artwork-20261012-141241.
 
 ## Remove Windows artwork toggles â€” 2026-10-12
 
 - Removed Hide player artwork, Crop player artwork and Black mini-player from Windows Appearance settings.
 - Windows full-screen player always displays its standard cover, and the bottom player bar uses its normal theme surface. Removed the hidden-cover-only transport row and black-bar theme override, so old saved values cannot activate the removed features.
 - No remaining references to these three preference fields in windows/src/main. Compilation and MSI packaging passed (1m43s). Android and the shared backup preference format were kept intact.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-remove-artwork-options-20261012-141657.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-remove-artwork-options-20261012-141657.
 
 ## Compact card follows selected lyric style â€” 2026-10-12
 
 - The compact sidebar now observes the live appearance store directly, including detached lyric windows. Fluid and Apple render surrounding lines through their own renderers; the distance blur and Metro intro flag are now limited to MetroLyrics.
 - The selected style changes in the open card without reopening it. Inactive Fluid uses the lightweight text path, preserving its glyph-cache performance.
 - All three SidebarWordLyricsTest checks passed: renderer switching, pause/seek/rest timing, and the whole compact card switching from the live store even when its parent supplies Metro defaults. Inspected Fluid/Apple card renders under windows/build/screens/compact-card-styles. MSI packaging passed (2m11s).
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-card-style-20261012-145935.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-card-style-20261012-145935.
 
 ## Replace library sidebar with navigation â€” 2026-10-12
 
 - Replaced the left playlist list with Home, Library, History and Downloads rows, using Auralis typography and the existing translucent artwork surface. Selected row has a rounded highlight; the panel remains collapsible.
 - Library clears the selected playlist/smart collection and opens the overview. History opens listening history. Downloads opens the existing downloaded smart collection. Home and History clear any browse overlay. Playlists remain available through Library.
 - Compilation and MSI packaging passed (2m45s). No new tests for this reversible navigation UI change.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-navigation-sidebar-20261012-150441.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-navigation-sidebar-20261012-150441.
 
 ## Continuous playlist backdrop â€” 2026-10-12
 
 - Removed the playlist hero's separately enlarged/blurred cover and heavy black gradient. The header now exposes the same app-owned blurred artwork as the song list, eliminating the duplicated cover crops and hard split at the header boundary.
 - Current-song artwork therefore flows through the header during playback; when the player is empty, the playlist cover fills the existing single app backdrop. The foreground playlist cover and controls remain intact.
 - Visually inspected windows/build/screens/playlist-header.png: continuous colours behind header and track list with readable text. Preview rendering, compilation and MSI packaging passed (5m44s).
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-continuous-playlist-20261012-151226.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-continuous-playlist-20261012-151226.
 
 ## Restore pointer input after Alt+Tab â€” 2026-10-12
 
 - Replaced the previous windowActivated-only, null-focus-owner recovery (which walked only first children) with activation and windowGainedFocus listeners. They run after AWT activation, verify the app is active/focused, locate the actual Skia surface across all component branches, and request focus if the window/container owns it.
 - Refreshes the current pointer position by dispatching a mouse-move event to the component beneath it. Does not move the cursor, synthesize a click, or activate an unfocused app; owned popups keep focus. Listeners are removed on disposal.
 - Compilation and MSI packaging passed. WindowInputRestoreTest passed on the AWT event thread and verifies Skia targeting past unrelated first children. Actual user Alt+Tab interaction was not automated in this session.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-input-restore-20261012-151817.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-input-restore-20261012-151817.
 
 ## Ten Familiar Artists in horizontal carousel â€” 2026-10-12
 
 - Raised the Familiar Artists output limit from six to ten (ranked by the listener's play counts).
 - Replaced the responsive multi-row grid with a LazyRow of 4:5 posters. Width adapts to the panel (180â€“252 dp), keeps cards readable, and scrolls horizontally. Previous/More artists arrow controls sit at the right below the posters and move three positions, with availability based on actual scroll bounds.
 - Compilation and MSI packaging passed (2m39s). No new tests for this reversible layout change.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-ten-artists-20261012-152311.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-ten-artists-20261012-152311.
 
 ## Home Shortcuts section â€” 2026-10-12
 
@@ -368,7 +368,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Added Shortcuts below the Home greeting, with 64 dp wide tiles, circular artist artwork, horizontal scrolling, Add picker with filtering and duplicate prevention, and remove controls. Uses HomeViewModel's existing persisted pinned-item storage.
 - Picker includes local playlists, saved artists and Familiar Artists. Local playlist tiles open the app's playlist page rather than remote album browsing. Current library metadata updates pinned covers/names/song counts.
 - Compiled, rendered and visually inspected windows/build/screens/shortcuts.png. MSI packaging passed (2m46s).
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-shortcuts-20261012-153146.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-shortcuts-20261012-153146.
 
 ## Sidebar local and YouTube Music playlist creation â€” 2026-10-12
 
@@ -377,7 +377,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Device creation uses the existing local library repository and opens the created playlist. Busy state prevents repeat clicks/dismissal during writes; name validation and inline errors keep unconfirmed requests from being reported as success. YouTube creation waits for verified account loading to finish.
 - Seven YouTubeLibraryTest checks passed, including private create payload, selected auth-user/page, normalized browse ID, blank names and missing playlistId. Tests use fake transport; no live test playlist was created. Visually inspected windows/build/screens/create-playlist.png. Compilation/render/MSI build passed (3m9s).
 - Initial normal shutdown did not close Auralis; user explicitly authorized stopping its processes before installation.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-create-playlist-20261012-154107.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-create-playlist-20261012-154107.
 
 ## Real Windows downloads and grouped offline library â€” 2026-10-12
 
@@ -388,7 +388,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Playback now prefers an indexed local file and bypasses network matching/stream relay. Live validation downloaded the complete 4,838,193-byte Tere Liye WebM into windows/build/download-live; muted VLC played it from disk with the resolver configured to fail if used (position 1,522 ms, duration 279,841 ms). This caught and fixed VLC's Windows file-URI handling: local playback uses the native absolute path.
 - Three focused tests passed: live complete file/offline playback, mock transfer/group/restart/error/truncation/removal checks, and safe Windows names. Visually inspected windows/build/screens/downloads-groups.png. Final MSI build passed (2m41s).
 - Previous placeholder clicks cannot be recovered as audio downloads; the user must queue those songs again.
-- Full app-data backup before installation: C:\Users\shrey\Downloads\Auralis-checkpoints\before-downloads-20261012-161116.
+- Full app-data backup before installation: %USERPROFILE%\Downloads\Auralis-checkpoints\before-downloads-20261012-161116.
 
 ## Liquid glass options and search popups â€” 2026-10-12
 
@@ -396,14 +396,14 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Added one app-only display-list source, recorded only while popups are open. Options and search draw the correctly positioned region through the same 18 dp blur, 1.5 saturation and Kyant refraction/chromatic glass shader used by the phone/dock. Text and controls render afterward, sharp; menu layout is retained.
 - Compose desktop popup coordinates already include the popup position. Actual Popup rendering tests caught double-offset sampling and an empty display-list recording; both corrected before release. Verified spatial crop, striped-background blur, live page changes, sharp foreground detail and recording cleanup on dismissal. Existing dock rendering check also passed.
 - No GPU screenshot readback; capture uses Compose graphics layers. MSI is installed only after a full app-data backup and data/hash checks.
-- Full app-data backup: C:\Users\shrey\Downloads\Auralis-checkpoints\before-popup-glass-20261012-163348. Installed main/core jars match the release; all 68 checked data files preserved.
+- Full app-data backup: %USERPROFILE%\Downloads\Auralis-checkpoints\before-popup-glass-20261012-163348. Installed main/core jars match the release; all 68 checked data files preserved.
 
 ## Playlist header sizing â€” 2026-10-12
 
 - Increased Windows playlist covers from 156 to 184 dp and names from 26 to 32 sp, retaining Auralis typography.
 - Reduced the header content's bottom inset from 24 to 8 dp, shifting cover/details down 16 dp and reducing the gap above track headings.
 - Visually inspected the rendered playlist-header.png; build and installer verification recorded below.
-- Render/MSI build passed (5m39s). Installed with full backup at C:\Users\shrey\Downloads\Auralis-checkpoints\before-playlist-size-20261012-164305; all 68 checked data files preserved.
+- Render/MSI build passed (5m39s). Installed with full backup at %USERPROFILE%\Downloads\Auralis-checkpoints\before-playlist-size-20261012-164305; all 68 checked data files preserved.
 
 ## Artwork colour fidelity â€” 2026-10-12
 
@@ -411,7 +411,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Matched Liquify's static-cover pipeline: centred cover, 7 dp blur, 45% brightness; neutral dark/light glass overlays instead of blending the accent palette into page surfaces. Accent colours and full-player blur defaults are retained. Applies automatically to song and idle-playlist covers across Windows modes.
 - Reference: https://github.com/NMWplays/Liquify/blob/main/user.css (.liquify-bg-layer).
 - Two ArtworkPageThemeTest checks passed, including rendered white-with-red-detail and blue covers, neutral panels, 45% pixel brightness and song-switch hue preservation. Inspected neutral-page.png and blue-page.png under windows/build/screens/artwork-colours.
-- Installed successfully; full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-artwork-colours-20261012-172801; all 69 checked data files preserved.
+- Installed successfully; full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-artwork-colours-20261012-172801; all 69 checked data files preserved.
 
 ## Queued Windows navigation, Home, Library and downloads refinements â€” 2026-10-12
 
@@ -423,7 +423,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Missing playlist covers use four distinct song covers (or the first available cover for fewer than four), with a cached composite for animated backgrounds. Download cards use playlist cover metadata persisted in the download index; Individual songs use the track-art collage. Folder cards include the artwork, folder badge, saved count and options menu.
 - Focused tests passed: bidirectional mouse drag without accidental card activation; ordinary card click; Library source/filter/account-playlist merge; downloads transfer/group/reload/error/removal and cover persistence; seven YouTube account/create tests; search popup motion; actual rendered four-cover artwork, single playlist artwork, shortcut menu/removal and moving cover background. Existing live download/offline playback verification is documented above.
 - Inspected shortcuts.png and folder-artwork.png under windows/build/screens/queued-ui and downloads-groups.png. Synthetic colour fixtures deliberately make artwork sourcing and animation measurable.
-- Final MSI build passed (1m38s). Installed after normal app shutdown with full backup at C:\Users\shrey\Downloads\Auralis-checkpoints\before-queued-ui-20261012-174924; all 69 checked data files preserved. Installed main/core jars match the release, desktop shortcut retained, and reopened Auralis window responds.
+- Final MSI build passed (1m38s). Installed after normal app shutdown with full backup at %USERPROFILE%\Downloads\Auralis-checkpoints\before-queued-ui-20261012-174924; all 69 checked data files preserved. Installed main/core jars match the release, desktop shortcut retained, and reopened Auralis window responds.
 - Startup verification encountered external YouTube HTTP 403/network backoff and account-sync database write-bandwidth limits. Live remote sync could not be confirmed during this run; account-playlist merge, cache persistence and creation behavior were verified with focused tests. Cached account playlists remain available in Library.
 
 ## Explicit YouTube playlist selection correction â€” 2026-10-12
@@ -432,26 +432,26 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - After a successful YouTube playlist creation through Auralis, retain just that confirmed playlist using the same stable imported:youtube_music:<remote ID> repository identity as selected imports. It survives restart and repeat retention does not duplicate it.
 - User identified the existing creation as the empty aaaaa playlist with the default icon (VLPLcHketZqCSmc), distinguished from another aaaaa playlist with artwork. Restore only that exact playlist after a full backup; no remote playlists are deleted or changed.
 - Four LibraryFiltersTest checks passed, including persistence after the repository's asynchronous write, no duplicate on repeat creation retention, explicit import preservation and exclusion of an unselected account playlist. Build/install verification follows.
-- MSI build passed (2m23s); installed after normal shutdown with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-explicit-playlists-20261012-184842. All 69 checked data files matched before the intentional one-playlist recovery. Recovery verified that all existing Library content was unchanged and added only the selected empty aaaaa entry. Installed app jar matches the release.
+- MSI build passed (2m23s); installed after normal shutdown with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-explicit-playlists-20261012-184842. All 69 checked data files matched before the intentional one-playlist recovery. Recovery verified that all existing Library content was unchanged and added only the selected empty aaaaa entry. Installed app jar matches the release.
 
 ## Stronger Shortcut glow â€” 2026-10-12
 
 - User clarified that the moving glow should increase, rather than card dimensions. Increased only Shortcut aura brightness from 0.45 to 0.78 and saturation from 1.4 to 1.7. Existing animation, card dimensions, text, artwork, full player and sidebar rendering retain their settings.
 - This is a visual parameter adjustment; package compilation and installed-code/data verification follow.
-- MSI build passed (2m36s); installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-shortcut-glow-20261012-185525. All 69 checked data files preserved and installed app code matches release.
+- MSI build passed (2m36s); installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-shortcut-glow-20261012-185525. All 69 checked data files preserved and installed app code matches release.
 
 ## Search Back navigation â€” 2026-10-12
 
 - Focusing title-bar search via Ctrl+F or Home's search action no longer navigates to an empty Search page before a query is submitted.
 - Navigation entries now retain the committed search query, independently of edits/clearing in the title bar. Back/Forward restores that submitted query/results when necessary, without adding a recent-history entry. Distinct submitted queries retain their own route identity; album/artist pages keep the query they came from.
 - Three DesktopNavigationTest checks passed, covering multiple queries, result-to-album Back/Forward, Home return, forward-history truncation and metadata loading without extra navigation steps.
-- MSI build passed (2m40s). Installed after normal shutdown with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-search-navigation-20261012-190102; all 69 checked data files preserved and installed app code matches the release.
+- MSI build passed (2m40s). Installed after normal shutdown with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-search-navigation-20261012-190102; all 69 checked data files preserved and installed app code matches the release.
 
 ## Restore soft song-synced browsing blur â€” 2026-10-12
 
 - The colour-fidelity adjustment reduced browsing blur too far to 7 dp, leaving enlarged cover details visible. Restored the previous 48 dp blur and 1.10x image overscan for the app background. It continues following the current song (or idle playlist) across modes; neutral overlays and 45% brightness preserve the colour correction.
 - Both ArtworkPageThemeTest checks passed (47s build/test), verifying neutral glass locals, no red/pink tint from sparse artwork accents, expected brightness and hue after switching covers. Inspected the rendered blue-page.png and confirmed its soft blurred field.
-- MSI build passed (2m32s); installed after normal shutdown with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-background-blur-20261012-190609. All 70 checked data files preserved; installed code matches release.
+- MSI build passed (2m32s); installed after normal shutdown with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-background-blur-20261012-190609. All 70 checked data files preserved; installed code matches release.
 
 ## Windows taskbar preview playback controls â€” 2026-10-12
 
@@ -459,7 +459,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Routes THBN_CLICKED through the existing root-window procedure, dispatching playback to Swing. Registers on taskbar readiness and recreates after Explorer's TaskbarButtonCreated notification; delayed readiness falls back to updating an existing toolbar. Disposal hides buttons, detaches the listener and releases COM/icon resources.
 - Native integration check uses a disposable undecorated window and real Explorer COM calls/WM_COMMAND messages. Verified registration, command delivery, no-track and end-of-queue behavior, unrelated-message pass-through and cleanup. COM uses the multithreaded apartment: the initial STA setup on the Java event thread exposed an AWT toolkit shutdown hang during testing, corrected before release.
 - Reference: https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-thumbbaraddbuttons and THUMBBUTTON layout documentation.
-- Final native integration check passed (17s), including a delayed taskbar-ready message; MSI build passed (2m25s). Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-taskbar-controls-20261012-192056; all 70 checked data files preserved and installed app code matches release.
+- Final native integration check passed (17s), including a delayed taskbar-ready message; MSI build passed (2m25s). Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-taskbar-controls-20261012-192056; all 70 checked data files preserved and installed app code matches release.
 
 
 ## 2026-10-12: Artist pages during background cooldown
@@ -468,14 +468,14 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Scoped explicit artist-page requests independently of that background cooldown, including channel resolution and song fallback. The coroutine scope ends when the page request ends; ordinary searches/imports remain paused, and actual server errors still propagate to the existing Retry UI. Added artist-specific diagnostic logging without account data.
 - Regression coverage verifies that an artist without a channel ID resolves and loads during the cooldown while an ordinary request still fails before reaching the transport. An opt-in live check covers Tame Impala, TV Girl and Sidney Gish during the same cooldown.
 - Verification: AURALIS_VERIFY_ARTIST_PAGES=1 ./gradlew.bat :windows:test --tests *ArtistPageLoadingTest* passed both tests (4m52s rebuild; 4.1s test execution). Live responses were HTTP 200: Tame Impala five songs/seven albums; TV Girl five songs/eight albums; Sidney Gish five songs/two albums. The same cooldown reproduction failed before the fix with zero HTTP requests.
-- Packaging/install: :windows:packageMsi succeeded in 3m7s. Installed 1.0.0 after normal shutdown with backup C:/Users/shrey/Downloads/Auralis-checkpoints/before-artist-pages-20261012-193741; all 70 checked data files and the existing shortcut were preserved. Installed app and shared-core jars match the tested build; the reopened window responds and taskbar controls register. Final deterministic test rerun passed in 10s; the opt-in live check was skipped on that final run, after passing with all three artists above. Genuine YouTube HTTP 403 responses can still occur; this fix removes the unrelated local cooldown rejection and does not claim to eliminate server throttling.
+- Packaging/install: :windows:packageMsi succeeded in 3m7s. Installed 1.0.0 after normal shutdown with backup %USERPROFILE%/Downloads/Auralis-checkpoints/before-artist-pages-20261012-193741; all 70 checked data files and the existing shortcut were preserved. Installed app and shared-core jars match the tested build; the reopened window responds and taskbar controls register. Final deterministic test rerun passed in 10s; the opt-in live check was skipped on that final run, after passing with all three artists above. Genuine YouTube HTTP 403 responses can still occur; this fix removes the unrelated local cooldown rejection and does not claim to eliminate server throttling.
 
 
 ## 2026-10-12: Account panel transition
 
 - The title-bar account popup now fades, slides slightly down and expands from its top-right anchor over 240ms, with a shorter 150ms closing transition. The glass surface, dimensions and account actions are unchanged.
 - Keep the popup composed through its exit instead of removing it immediately; release popup focus as soon as dismissal starts, and reset Manage accounts when reopening. The transition can reverse when reopened during dismissal.
-- Verification: desktop compilation and :windows:packageMsi passed (3m25s). Installed 1.0.0 after normal shutdown; backup C:/Users/shrey/Downloads/Auralis-checkpoints/before-account-animation-20261012-194525. All 70 checked data files and the existing shortcut were preserved, and the installed app jar matches the build. No live account mutations were performed.
+- Verification: desktop compilation and :windows:packageMsi passed (3m25s). Installed 1.0.0 after normal shutdown; backup %USERPROFILE%/Downloads/Auralis-checkpoints/before-account-animation-20261012-194525. All 70 checked data files and the existing shortcut were preserved, and the installed app jar matches the build. No live account mutations were performed.
 
 
 ## 2026-10-12: Compact menus anchored to song clicks
@@ -483,7 +483,7 @@ Compilation and MSI packaging passed in 1m32s. Installed after a normal close an
 - Reduced the existing glass options menu uniformly by 12 percent (approximately 334px wide at 100 percent display scale), preserving its layout, actions and glass rendering.
 - Capture the initiating press at the app root in Compose window pixels before child click handlers run. Both options popup hosts use that captured point instead of polling the later OS cursor/focused window; a cursor move after the click no longer moves the menu. Initial-pass recording does not consume the press. Existing edge flipping/clamping keeps menus on screen.
 - :windows:test --tests *SongMenuPositionTest* passed all four tests in 25s, including a real Compose pointer/click test at 150 percent density with nested padding, cursor movement after clicking, a second song click, bottom-right flipping and a small-window constraint.
-- Packaging/install: :windows:packageMsi passed in 2m35s. Installed 1.0.0 after normal shutdown with backup C:/Users/shrey/Downloads/Auralis-checkpoints/before-compact-song-menu-20261012-195206; all 70 checked data files and the existing shortcut were preserved. Installed app code matches the release.
+- Packaging/install: :windows:packageMsi passed in 2m35s. Installed 1.0.0 after normal shutdown with backup %USERPROFILE%/Downloads/Auralis-checkpoints/before-compact-song-menu-20261012-195206; all 70 checked data files and the existing shortcut were preserved. Installed app code matches the release.
 
 
 ## 2026-10-12: Automatic single-song queue
@@ -506,7 +506,7 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Live artist browsing passed after increasing the initial browse timeout to twelve seconds: Tame Impala returned 100 songs/seven albums, TV Girl 80/eight, and Sidney Gish 27/two. YouTube still intermittently answers 403 to artist search; the exact-name fallback resolved the channel. Explicit Retry now drops its cached page so it can fetch the missing catalogue again.
 - Installation is deliberately pending while the owner is playing Valorant. No app restart or new test windows were opened after that instruction.
 - Final :windows:packageMsi passed in 1m54s. MSI ProductVersion is 1.0.0; SHA-256 is 94CB239AA243DB516FFF6CA863C6EC490D34E842D587143621278E68E0BEA449. The queued-fixes installer helper and the previous installed-version rollback MSI are prepared in windows/build.
-- Installed on the owner's explicit request at 2026-10-12 22:18 IST after normal app shutdown. Backup: C:/Users/shrey/Downloads/Auralis-checkpoints/before-queued-fixes-20261012-221828. All 70 checked data files and the existing shortcut were preserved; installed application and core jar hashes match the build. NVIDIA software rendering remains pending its native performance check.
+- Installed on the owner's explicit request at 2026-10-12 22:18 IST after normal app shutdown. Backup: %USERPROFILE%/Downloads/Auralis-checkpoints/before-queued-fixes-20261012-221828. All 70 checked data files and the existing shortcut were preserved; installed application and core jar hashes match the build. NVIDIA software rendering remains pending its native performance check.
 - NVIDIA experiment remains pending: OpenGL and Direct3D both load nvspcap64.dll; software rendering avoids it, but the native glass diagnostic measured only five frames in five seconds. Cached low-resolution cover motion retains the effect and rendered 30 offscreen frames in 1173ms; a native performance check is still required. The installer retains GPU rendering, and NVIDIA's game overlay settings have not been changed.
 
 ### Native NVIDIA investigation after the owner finished gaming
@@ -523,19 +523,19 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - The centered modal uses a separate popup scene, excludes its scrim/panel from page capture, dismisses on Escape or background click, and scrolls in small windows. Playlist creation's busy/error and destination behaviour remain intact.
 - Three render checks passed (two centered/create-dialog checks plus the existing popup backdrop check): correct backdrop region and colours, sharp foreground, capture cleanup and live page updates. Inspected the dark-theme New playlist rendering.
 - NVIDIA's global hint/overlay settings remain unchanged at the user's request. The Auralis-only overlay issue is unresolved; the slow software-rendering experiment was not installed.
-- MSI package passed (1m10s), SHA256 80E7B8853F035CA698F6470DA53051F0D919C3E562E7478E5BF7468A452EC9C4. Installed after normal shutdown with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-glass-dialogs-20261012-234957. All 70 checked data files preserved; installed main/core jars match the build; desktop shortcut retained and Auralis reopened.
+- MSI package passed (1m10s), SHA256 80E7B8853F035CA698F6470DA53051F0D919C3E562E7478E5BF7468A452EC9C4. Installed after normal shutdown with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-glass-dialogs-20261012-234957. All 70 checked data files preserved; installed main/core jars match the build; desktop shortcut retained and Auralis reopened.
 
 ## Tighten Squiggly seekbar waves — 2026-10-12
 
 - Replaced the Windows Squiggly slider's 80 raw-pixel wavelength with 28 dp spacing, bringing the widely spaced desktop peaks closer to the phone's appearance. The shared player/style-preview slider uses the same spacing at each desktop density. Preserved wave height, playhead and the original 3 1/3 second animation cycle.
 - Existing seekbar checks passed for both animated styles: movement during playback, flattening after pause, and seeking with the loaded song's duration. Inspected the Squiggly preview; MSI package passed (2m22s combined verification/build).
-- Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-squiggly-spacing-20261012-235516. All 73 checked data files preserved, desktop shortcut retained, installed main/core jars match the build and Auralis reopened.
+- Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-squiggly-spacing-20261012-235516. All 73 checked data files preserved, desktop shortcut retained, installed main/core jars match the build and Auralis reopened.
 
 ## Muted inactive lyric hover — 2026-10-13
 
 - Full-player and sidebar inactive lyric hover now uses 55% text opacity instead of full singing white, retaining the existing rounded highlight and removing blur only from the hovered row. Active lyrics remain bright. Sidebar word hover no longer lights future unsung words.
 - Hover render checks passed for both full player and sidebar: muted but readable text, row highlight, click-to-seek callback and active-line brightness. Existing sidebar word/style checks also passed; inspected the full-player hover PNG.
-- MSI build passed (2m29s) and installed after normal shutdown with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-lyric-hover-20261013-000437. All 73 checked data files preserved; installed main/core jars match the build; desktop shortcut retained and Auralis relaunched.
+- MSI build passed (2m29s) and installed after normal shutdown with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-lyric-hover-20261013-000437. All 73 checked data files preserved; installed main/core jars match the build; desktop shortcut retained and Auralis relaunched.
 
 ## Blend sidebar lyrics card into artwork — 2026-10-13
 
@@ -547,13 +547,13 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Lyrics text size and line spacing now keep pointer changes in local slider state and persist once on release, avoiding per-move storage writes and app-wide appearance recomposition. Labels update with the pointer immediately. Appearance writes are serialized and use the latest stored settings to avoid stale copies overwriting other choices.
 - Sidebar lyrics now apply the selected text size and line spacing for plain, MetroLyrics, Fluid and letter renderers, preserving the existing 24sp default scale.
 - Pointer gesture check passed with delayed persistence: no commits while dragging, one final commit, and final value follows the pointer. Existing sidebar word/style and lyric hover checks also passed (five checks total). Includes the previously reviewed 7% lyrics-card tint update.
-- MSI build passed (2m25s); installed the combined slider/tint update with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-settings-sliders-20261013-001507. All 73 checked data files preserved; main/core jars match the build and the desktop shortcut is retained.
+- MSI build passed (2m25s); installed the combined slider/tint update with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-settings-sliders-20261013-001507. All 73 checked data files preserved; main/core jars match the build and the desktop shortcut is retained.
 
 ## Brighter song-synced app background — 2026-10-13
 
 - Raised browsing artwork brightness from 45% to 68%, keeping the 48dp blur, 1.10x overscan, current-song switching and neutral translucent page surfaces.
 - Both artwork theme render checks passed: expected brighter white/blue cover pixels, preserved blue hue after song change and neutral panels without accent tint contamination.
-- MSI package passed (1m58s); installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-background-brightness-20261013-001949. All 73 checked data files preserved; installed app jar matches the build, desktop shortcut retained and Auralis relaunched.
+- MSI package passed (1m58s); installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-background-brightness-20261013-001949. All 73 checked data files preserved; installed app jar matches the build, desktop shortcut retained and Auralis relaunched.
 
 ## Progressive artist overview and complete-page recovery — 2026-10-13
 
@@ -572,25 +572,25 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Ported the phone's fourteen-page Wrapped story, brown/gold animated background, floating shapes, count-up numbers, display font, cover/ranking pages and explicit playlist save. Desktop opens it over the app, with Previous/Next, keyboard navigation and Escape. Stats come from measured current-year listens; songs rank by play count then listened time; album/artist rankings use measured time. Artist portraits resolve separately. Included the font's SIL OFL notice.
 - Focused checks passed for queue jumps/duplicate occurrences, initial scroll and upward history access, live fullscreen settings, radio expansion/repeat behaviour, Wrapped year filtering/rankings and representative story rendering, actual dropdown backdrop sampling, lyric hover and shortcut hover/click guards. Rendered Wrapped, dropdown and shortcut previews were inspected.
 - NVIDIA overlay remains unresolved under the requested Auralis-only constraint. GPU backends inject the capture module; native software artwork/glass rendering was too slow in prior checks. NVIDIA staff document a global hint-notification workaround (https://forums.developer.nvidia.com/t/how-to-prevent-in-game-overlay-from-triggering/256026/10), which the owner explicitly declined. No game or global overlay settings changed.
-- Final single-line spacing, live settings, shortcut hover/click guard and revised seekbar preview checks passed; MSI package succeeded. Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-queued-fixes-20261013-011043. All 73 checked data files preserved; main/core jars match the build, shortcut retained, and Auralis reopened with a responding main window. Version remains 1.0.0.
+- Final single-line spacing, live settings, shortcut hover/click guard and revised seekbar preview checks passed; MSI package succeeded. Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-queued-fixes-20261013-011043. All 73 checked data files preserved; main/core jars match the build, shortcut retained, and Auralis reopened with a responding main window. Version remains 1.0.0.
 
 ## Center Wrapped rankings â€” 2026-10-13
 
 - Centered the shared songs/albums/artists ranking block under its heading. The block fits its content up to 560dp; rows align consistently and long labels ellipsize within the available window width.
 - Rendered and inspected the ranking preview: numbering, covers and labels form a compact centered list rather than beginning at the window's left edge.
-- Wrapped render check and MSI package passed. Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-wrapped-centering-20261013-095554; all 74 checked data files preserved, installed main/core jars match the build, and Auralis reopened with a responding main window. Version 1.0.0 and existing shortcut retained.
+- Wrapped render check and MSI package passed. Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-wrapped-centering-20261013-095554; all 74 checked data files preserved, installed main/core jars match the build, and Auralis reopened with a responding main window. Version 1.0.0 and existing shortcut retained.
 
 ## Retain unplayed songs when jumping through the queue â€” 2026-10-13
 
 - Reviewed the owner's phone video and corrected the local queue transition: unheard songs between the current position and a tapped song move behind the selection in their existing order. They remain visible in Continue Playing and can be played next, while only occurrences that reached PLAYING contribute to history.
 - Preserved heard-song ordering for Previous/Next and repeat navigation. Clear history now removes heard occurrences while retaining unheard tracks and the current song's listening state. Active room queues retain the host's shared positions.
 - Added regressions for jumping 1 to 3, subsequent playback of retained song 2, partly heard/skipped history, duplicate recordings, skipping before playback starts, clearing history and repeated backward navigation.
-- All 13 focused queue/repeat/radio checks passed and MSI package succeeded. Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-queue-retention-20261013-100934; all 74 checked data files preserved, main/core jars verified against the build, and Auralis reopened responding. Version 1.0.0 and the existing shortcut retained.
+- All 13 focused queue/repeat/radio checks passed and MSI package succeeded. Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-queue-retention-20261013-100934; all 74 checked data files preserved, main/core jars verified against the build, and Auralis reopened responding. Version 1.0.0 and the existing shortcut retained.
 
 ## Extend Add-shortcut hover to the right â€” 2026-10-13
 
 - Shortcut candidates now fill the dialog's available content width instead of stopping at a fixed 420dp, extending the highlight toward the right edge. Increased the row's right padding from 8dp to 20dp so Add has more highlighted space after it.
-- Existing hover/click-guard render check and MSI package passed. Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-shortcut-hover-width-20261013-101422; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- Existing hover/click-guard render check and MSI package passed. Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-shortcut-hover-width-20261013-101422; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Faster timestamp seeking â€” 2026-10-13
 
@@ -599,7 +599,7 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Reduced VLC's loopback-relay network buffer from 1500ms to 300ms, keeping the larger buffer for direct remote URLs and precise timestamp seeking.
 - Relay regression passed against a throttled range server: exact bytes for random/overlapping/cross-block/end ranges, repeated cache hits without re-fetching, and maximum upstream requests of 32 KiB. Cached overlap returned in 1ms.
 - Native muted VLC playback check passed using a generated 180-second WebM/Opus fixture served at 160 KiB/s. Seeking to 30/140/60/20 seconds and waiting for audio position to advance another 250ms took 815/1045/858/839ms. These are controlled local-source timings, not a guarantee for an uncached YouTube server. MSI package passed.
-- Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-seek-cache-20261013-102735; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-seek-cache-20261013-102735; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Smooth hover feedback throughout the desktop UI â€” 2026-10-13
 
@@ -607,12 +607,12 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Standard controls animate in draw nodes rather than recomposing surrounding pages each frame. Slider/switch hover follows the thumb; slider shape state remains stable while dragging. Existing responsive slider persistence is retained.
 - Custom shortcut, account, sign-in, library sidebar, search and artist controls now interpolate their highlight/tint colours. Sidebar lyrics scrollbar fades instead of popping in. Existing player, dock and lyric hover transitions remain active.
 - Focused checks passed for intermediate hover colours on entry and exit, immediate row/icon/menu clicks, full shortcut highlighting and pinned-row guards, account row edge coverage/exit cleanup, and one settings persistence write after dragging.
-- Final row/icon/menu/surface fade and immediate-click checks passed alongside shortcut, account and slider gesture checks; MSI package passed. Installed with full backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-smooth-hover-20261013-105303; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- Final row/icon/menu/surface fade and immediate-click checks passed alongside shortcut, account and slider gesture checks; MSI package passed. Installed with full backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-smooth-hover-20261013-105303; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Lower Squiggly wave height â€” 2026-10-13
 
 - Reduced Squiggly amplitude from 6px to 3px, keeping the 48dp wavelength, stroke and animation unchanged. The playhead height follows the smaller amplitude.
-- Existing Squiggly preview render passed and was visually inspected; MSI package passed. Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-wave-height-20261013-110242. All 78 checked data files preserved, installed main/core jars verified, and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- Existing Squiggly preview render passed and was visually inspected; MSI package passed. Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-wave-height-20261013-110242. All 78 checked data files preserved, installed main/core jars verified, and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Instrumental dots throughout songs and Slim hover thickness â€” 2026-10-13
 
@@ -620,24 +620,24 @@ Installed the MSI on 2026-10-12. Backup: before-auto-radio-20261012-201222. All 
 - Shared break generation respects overlapping lead/background vocal ends. Existing thresholds remain: at least 5 seconds after a supplied vocal end, or at least 10 seconds between line starts when only line timing is available. The latter uses a display-only sung-length estimate. Fullscreen dots no longer disappear solely because automatic scrolling is disabled.
 - Slim progress tracks now animate from 5.5dp to 8dp over 180ms on hover/drag and ease back on exit. Seeking remains immediate.
 - Seven focused checks passed: break windows/overlapping vocals, repeated sidebar breaks and outro, skip/backward seeking, dot motion/pause behavior, existing sidebar renderers and live settings, and Slim intermediate hover thickness/exit/immediate click. Inspected later-break and outro render previews; MSI package passed.
-- Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-interludes-20261013-112103; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and shortcut retained.
+- Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-interludes-20261013-112103; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and shortcut retained.
 
 ## Thicker cover volume slider â€” 2026-10-13
 
 - Increased the fullscreen cover's vertical volume track from 8dp to 14dp normally, and from 14dp to 20dp on hover/drag. Retained the 180ms transition and 28dp interaction area.
-- MSI build passed. Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-volume-width-20261013-112451; all 78 checked data files preserved, installed app jar verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- MSI build passed. Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-volume-width-20261013-112451; all 78 checked data files preserved, installed app jar verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Compact Listen Together popup and corrected hover scope - 2026-10-13
 
 - Listen Together now opens a centered 488dp glass dialog over the current view from both title-bar and library entry points, using the same LiquidPopupSurface capture/blur as search recommendations. Removed the page destination. Kept the existing theme and room backend; compact Join/Host tabs, code/name fields, room members, guest controls, recommendations and leaving/ending rooms remain available. Closing the popup keeps the room connected.
 - At the user's explicit request, reversed the broad app-wide hover-control update from 8c84886 after inspecting the corrected 10.6-second recording Auralis 2026.10.13 - 10.15.49.01.mp4. Removed its control wrappers and global indication overrides. Added direct 180ms background transitions to the shortcut candidates and compact recent-song rows shown in that recording instead.
 - Focused checks passed for old/new row cross-fades, immediate song clicks, menu clicks without playing the parent row, shortcut full-row/pinned behavior, compact popup dimensions, Host/Create/Leave/Close actions. Inspected Join/Host/connected glass renders. MSI package passed.
-- Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-together-popup-20261013-115433; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
+- Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-together-popup-20261013-115433; all 78 checked data files preserved, installed main/core jars verified and Auralis reopened responding. Version 1.0.0 and existing shortcut retained.
 
 ## Listen Together signed-in name autofill - 2026-10-13
 
 - Prefill the editable room display name from the active signed-in YouTube identity, falling back to the Auralis profile display name. Signed-out/unnamed users retain Listener. Late-loading profile names update the untouched field; manual edits are retained across tab switches and profile updates.
-- Existing compact popup check passed with Shreyanshh prefilled and received by Create room, together with Host/Leave/Close actions. MSI build passed. Installed with backup C:\Users\shrey\Downloads\Auralis-checkpoints\before-together-name-20261013-120523; all 78 checked data files preserved, installed app jar verified and Auralis reopened responding. Version 1.0.0 and shortcut retained.
+- Existing compact popup check passed with Shreyanshh prefilled and received by Create room, together with Host/Leave/Close actions. MSI build passed. Installed with backup %USERPROFILE%\Downloads\Auralis-checkpoints\before-together-name-20261013-120523; all 78 checked data files preserved, installed app jar verified and Auralis reopened responding. Version 1.0.0 and shortcut retained.
 
 ## 2026-10-13 â€” Windows Listen Together Android parity
 
@@ -649,19 +649,19 @@ Verification: all 16 permission combinations, stale and denied command replay pr
 
 Pixies remaster 6VG6gIvcjU8 remains pending: the initial stored YouTube session was rejected. After the user reconnected, account verification and the exact player response succeeded (16 formats). The existing extractor could not decode the new web URL. An experimental local V8 decoder read the current player but its audio URLs were refused; subsequent checks again reported the stored session as signed out. No experimental decoder or authenticated playback change is in this release. Its source is preserved under ignored windows/build/pixies-decoder-work for continuation; no credentials or signed URLs were copied into those files.
 
-Installation verified: Auralis 1.0.0 MSI installed; main jar hash matches the packaged source. Backup: C:/Users/shrey/Downloads/Auralis-checkpoints/before-together-parity-20261013-140805. All 78 checked non-cache data files and the existing desktop shortcut were preserved.
+Installation verified: Auralis 1.0.0 MSI installed; main jar hash matches the packaged source. Backup: %USERPROFILE%/Downloads/Auralis-checkpoints/before-together-parity-20261013-140805. All 78 checked non-cache data files and the existing desktop shortcut were preserved.
 
 ## 2026-10-13 â€” Saved artists appear in Library
 
 The artist menu already persisted saved artists, but Library rendered only playlists/albums. Added saved artists to the unfiltered Library and an Artists pill, with circular cropped portraits, centered names and stored subscriber counts (Artist fallback when unknown). List view, local search and Library sorting also apply; clicking opens the saved artist's page. Existing saves become visible without resaving. Familiar-artist lookup and save actions now retain subscriber metadata when supplied by the provider. The Artists empty state explains how to save an artist.
 
-Verified compilation, headless Library rendering (windows/build/screens/library-artists.png), the existing LibraryFiltersTest (4 passing) and FamiliarArtistLookupTest (2 passing, 1 previously ignored). Installed Auralis 1.0.0; 78 checked data files and the desktop shortcut preserved. Backup: C:/Users/shrey/Downloads/Auralis-checkpoints/before-library-artists-20261013-141647. Only this task's changes are staged in files with pre-existing unrelated modifications.
+Verified compilation, headless Library rendering (windows/build/screens/library-artists.png), the existing LibraryFiltersTest (4 passing) and FamiliarArtistLookupTest (2 passing, 1 previously ignored). Installed Auralis 1.0.0; 78 checked data files and the desktop shortcut preserved. Backup: %USERPROFILE%/Downloads/Auralis-checkpoints/before-library-artists-20261013-141647. Only this task's changes are staged in files with pre-existing unrelated modifications.
 
 ## 2026-10-13 â€” Smoother lyric hover from the supplied video
 
 Reviewed Desktop 2026.10.13 - 14.04.40.02.mp4, comparing the first app and Auralis after Alt+Tab. The sidebar previously used a stronger 16% highlight over 140ms, and hovering anywhere in its viewport removed blur from every inactive line. Highlights now use 10% white over a 260ms eased fade (sidebar and fullscreen); sidebar text fades over 260ms and its selected row sharpens over 320ms. Only the hovered line comes into focus. Background/opacity/blur animation values are read during drawing or by a stable graphics layer rather than rebuilding the lyric text layout for each hover frame. Fullscreen progressive blur also keeps its graphics layer present throughout the transition.
 
-Verification: rendered LyricHoverRenderTest passed for inactive readability, active brightness and seek clicks in both layouts; SidebarLyricHoverTest passed intermediate fade-in/fade-out shade, rounded corners, hover without seeking and one seek per click; SidebarWordLyricsTest passed for the supported word-timed styles. This is renderer verification, not a measured comparison of GPU frame rates with the reference app. Installed 1.0.0 MSI, matching main/core jars, responding app window, 78 data files and desktop shortcut preserved. Backup: C:/Users/shrey/Downloads/Auralis-checkpoints/before-lyric-hover-motion-20261013-143047.
+Verification: rendered LyricHoverRenderTest passed for inactive readability, active brightness and seek clicks in both layouts; SidebarLyricHoverTest passed intermediate fade-in/fade-out shade, rounded corners, hover without seeking and one seek per click; SidebarWordLyricsTest passed for the supported word-timed styles. This is renderer verification, not a measured comparison of GPU frame rates with the reference app. Installed 1.0.0 MSI, matching main/core jars, responding app window, 78 data files and desktop shortcut preserved. Backup: %USERPROFILE%/Downloads/Auralis-checkpoints/before-lyric-hover-motion-20261013-143047.
 
 ## 2026-10-13 â€” Compact sidebar lyric spacing
 
@@ -669,7 +669,7 @@ Compared the three supplied sidebar screenshots. Removed excess space in intro/i
 
 Verified compilation and visually inspected the rendered dot-to-text and between-row spacing. Font size and line-height preferences continue to control the text. This request changes sidebar layout spacing, with no timing logic change.
 
-Installed Auralis 1.0.0 with matching main/core jars; all 78 checked data files and the desktop shortcut preserved. Backup: C:/Users/shrey/Downloads/Auralis-checkpoints/before-lyrics-spacing-20261013-144835.
+Installed Auralis 1.0.0 with matching main/core jars; all 78 checked data files and the desktop shortcut preserved. Backup: %USERPROFILE%/Downloads/Auralis-checkpoints/before-lyrics-spacing-20261013-144835.
 
 ### 2026-10-13: Import playlists popup
 - Windows opens Import playlists in the existing compact liquid glass dialog, keeping the current page behind it.
@@ -756,7 +756,7 @@ Installed Auralis 1.0.0 with matching main/core jars; all 78 checked data files 
 ### Familiar Artists gap reduction (2026-10-13)
 - Relocated shelf chevrons next to the "Familiar Artists" header title and eliminated the bottom trailing controls row, removing ~56 dp of empty vertical space.
 - Decreased vertical spacing between Home shelves from 34 dp to 24 dp.
-- Verified all home shelf unit and layout tests pass. Installed and launched in the local Windows app (`C:\Users\shrey\AppData\Local\Auralis\Auralis.exe`) with user data backed up and verified.
+- Verified all home shelf unit and layout tests pass. Installed and launched in the local Windows app (`%LOCALAPPDATA%\Auralis\Auralis.exe`) with user data backed up and verified.
 
 ### Home cover resolution and song deduplication (2026-10-13)
 - Fixed YouTube thumbnail filename replacement across InnerTubeClient, PlaylistThumbnails, and ArtworkUrls to prevent `replace("default.jpg", "hqdefault.jpg")` from generating 404 `hqhqdefault.jpg` URLs.

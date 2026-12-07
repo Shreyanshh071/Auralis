@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.discordDataStore: DataStore<Preferences> by preferencesDataStore(name = "discord_rpc_preferences")
+internal val Context.discordDataStore: DataStore<Preferences> by preferencesDataStore(name = "discord_rpc_preferences")
 
 class DiscordRpcDataStore(private val context: Context) {
 

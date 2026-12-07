@@ -17,7 +17,7 @@ class UpdateReleasePickTest {
 
     @Test fun `a newer Windows release isn't offered to phones`() {
         val latest = pick(
-            release("windows-v1.2.0", asset("Auralis-1.2.0.msi")),
+            release("windows-v1.2.0", asset("Auralis-1.2.0.msi"), asset("Auralis-v1.2.0-universal.apk")),
             release("v1.1.4", asset("Auralis-1.1.4.apk"))
         )
         assertEquals("1.1.4", latest?.version)

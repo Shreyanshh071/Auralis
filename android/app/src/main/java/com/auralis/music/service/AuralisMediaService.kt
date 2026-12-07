@@ -98,7 +98,8 @@ class AuralisMediaService : MediaLibraryService() {
         }
     }
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var lastArtworkUrl: String? = null
+    @Volatile private var lastArtworkUrl: String? = null
+    private val sessionPlayerListeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
     private var currentArtworkBitmap: Bitmap? = null
     private var currentActiveMediaItem: androidx.media3.common.MediaItem? = null
     private var currentActiveMetadata: androidx.media3.common.MediaMetadata? = null
@@ -313,6 +314,19 @@ class AuralisMediaService : MediaLibraryService() {
                 return super.getPlaylistMetadata()
             }
 
+            // Track the session's own listeners: Media3 only re-reads metadata for the system
+            // media panel on onMediaMetadataChanged / item / timeline events, never on
+            // playlistMetadata. Artwork that loads after the stream starts must be announced here.
+            override fun addListener(listener: Player.Listener) {
+                super.addListener(listener)
+                sessionPlayerListeners.add(listener)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                super.removeListener(listener)
+                sessionPlayerListeners.remove(listener)
+            }
+
             override fun isCurrentMediaItemSeekable(): Boolean = true
             override fun isCurrentMediaItemDynamic(): Boolean = false
             override fun isCurrentMediaItemLive(): Boolean = false
@@ -476,6 +490,7 @@ class AuralisMediaService : MediaLibraryService() {
                         try {
                             audioPlayer.exoPlayer.playlistMetadata = initialMeta
                         } catch (_: Exception) {}
+                        announceSessionMetadata(initialMeta)
                         refreshNotification(immediate = false)
                     }
                 }
@@ -789,6 +804,13 @@ class AuralisMediaService : MediaLibraryService() {
             .build()
     }
 
+    /** Main thread only. Makes Media3 push the new title/artwork to the system media panel. */
+    private fun announceSessionMetadata(meta: androidx.media3.common.MediaMetadata) {
+        for (listener in sessionPlayerListeners) {
+            try { listener.onMediaMetadataChanged(meta) } catch (_: Exception) {}
+        }
+    }
+
     private fun updateMediaSessionMetadata(track: Track?, isPlaying: Boolean, isFavorite: Boolean = false) {
         if (track == null) {
             currentArtworkBitmap = null
@@ -885,10 +907,17 @@ class AuralisMediaService : MediaLibraryService() {
                             try {
                                 audioPlayer.exoPlayer.playlistMetadata = updatedMeta
                             } catch (_: Exception) {}
+                            announceSessionMetadata(updatedMeta)
                             refreshNotification(immediate = true)
                         }
+                    } else if (loadedBitmap == null && activeTrack?.id == targetTrackId) {
+                        // Every candidate failed (often a slow network right at track start).
+                        // Forget the key so the next play/pause/favourite change retries.
+                        lastArtworkUrl = null
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    lastArtworkUrl = null
+                }
             }
         }
     }

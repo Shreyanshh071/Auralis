@@ -34,6 +34,7 @@ import com.auralis.music.util.Log
 import com.auralis.music.util.PropertiesFileKeyValueStore
 import com.auralis.music.util.desktopAppDataDir
 import javax.imageio.ImageIO
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.filterNotNull
@@ -43,6 +44,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 private const val TAG = "AuralisWindows"
+/** Run by the MSI after its files are in place (scripts/add-msi-overlay-step.ps1). */
+internal const val PREPARE_LIBVLC_ARGUMENT = "--prepare-libvlc"
 private val isMacPlatform = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
 
 private data class ReadyComponents(
@@ -112,6 +115,18 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.setupFromInstaller())
     if (args.contains(com.auralis.music.windows.media.GameOverlayOptOut.ARGUMENT))
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.applyElevated())
+    // The installer's last step, also in silent updates (scripts/add-msi-overlay-step.ps1): libVLC's
+    // plugin cache stores each plugin's file time, which installing changes, so the first start after
+    // every install or update rebuilt it before the window appeared (20.6s after the 1.0.2 update,
+    // 2026-11-28). Built here instead, while the installer is still running.
+    if (args.contains(PREPARE_LIBVLC_ARGUMENT)) {
+        val started = System.currentTimeMillis()
+        val vlc = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") }
+        runCatching { com.auralis.music.desktop.playback.VlcAudioPlayer.createOrNull(vlc)?.release() }
+            .onFailure { Log.w(TAG, "libVLC cache not prepared: ${it.message}") }
+        Log.i(TAG, "Installer step: libVLC plugin cache ready in ${System.currentTimeMillis() - started}ms")
+        kotlin.system.exitProcess(0)
+    }
     val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test")
     var singleInstanceLock = if (!allowMultiple) SingleInstanceApp.tryAcquire(dataDir) else null
     if (!allowMultiple && singleInstanceLock == null) {
@@ -137,6 +152,7 @@ fun main(args: Array<String>) {
     Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
         Log.e(TAG, "Fatal uncaught exception on thread '${thread.name}': ${throwable.message}", throwable)
         runCatching { singleInstanceLock?.close() }
+        ExitGuard.arm()
         kotlin.system.exitProcess(1)
     }
 
@@ -147,7 +163,7 @@ fun main(args: Array<String>) {
     com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
     Log.i(TAG, "Starting Auralis for ${if (isMacPlatform) "macOS" else "Windows"} ${System.getProperty("jpackage.app-version") ?: "(dev)"}, args=${args.toList()}")
 
-    // Load icon immediately (<2ms) so window can display with icon without waiting for repositories
+    // Load the icon before initializing the repositories.
     val icon = runCatching {
         Thread.currentThread().contextClassLoader.getResourceAsStream("auralis_logo.png")
             ?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) }
@@ -155,6 +171,12 @@ fun main(args: Array<String>) {
 
     // Launch heavy I/O concurrently on background thread pool
     val initScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    initScope.launch {
+        refreshPackagedWindowsIcon()
+        if (!dev && !syncPilot && !allowMultiple) {
+            com.auralis.music.windows.update.WindowsShellIcon.refreshInstalled()
+        }
+    }
 
     val componentsDeferred = initScope.async {
         val langJob = launch {
@@ -174,6 +196,9 @@ fun main(args: Array<String>) {
         }
 
         val stores = com.auralis.music.desktop.settings.DesktopDataStores(java.io.File(dataDir, "settings"))
+        com.auralis.music.data.datastore.LosslessSourcesManager.init(
+            com.auralis.music.windows.profile.ProtectedYouTubeStore(java.io.File(dataDir, "lossless-sources.properties"))
+        )
         com.auralis.music.windows.settings.DesktopCaches.install(512)
         com.auralis.music.data.datastore.ContentSettingsStore.init(stores.content)
         com.auralis.music.data.network.ContentSettingsSource.current = { com.auralis.music.data.datastore.ContentSettingsStore.value }
@@ -212,6 +237,7 @@ fun main(args: Array<String>) {
         }
 
         com.auralis.music.desktop.playback.DesktopStreamResolver.warmUp()
+        com.auralis.music.windows.profile.installSignedInPlayback(java.io.File(dataDir, "cache/zemer-cipher"))
         com.auralis.music.data.network.provider.AmllLyricsSource.indexCacheDir = java.io.File(dataDir, "cache").apply { mkdirs() }
 
         val libraryDeferred = async {
@@ -289,6 +315,15 @@ fun main(args: Array<String>) {
         if (restoredSession != null && pb != null) {
             pb.restoreQueue(restoredSession.queue.ifEmpty { listOf(restoredSession.track) }, restoredSession.queueIndex)
         }
+        // Shuffle is one device-wide switch (like Spotify): it comes back on after a restart,
+        // with the order turning it off returns to.
+        val desktopPrefs = com.auralis.music.windows.settings.DesktopPreferences.store
+        if (pb != null && desktopPrefs.bool("shuffleMode")) {
+            val pool = restoredSession?.queue.orEmpty().toMutableList()
+            val sourceOrder = desktopPrefs.text("shuffleSourceOrder").split(',').filter { it.isNotBlank() }
+                .mapNotNull { id -> pool.firstOrNull { it.id == id }?.also { pool.remove(it) } }
+            pb.restoreShuffleMode(true, if (sourceOrder.isEmpty()) emptyList() else sourceOrder + pool)
+        }
 
         if (pb != null) recorderScope.launch {
             stores.settings.settingsFlow.collect { settings ->
@@ -313,6 +348,14 @@ fun main(args: Array<String>) {
                             queueIndex = q.index
                         )
                     }
+                }
+            }
+            appScope.launch {
+                kotlinx.coroutines.flow.combine(pb.shuffleEnabled, pb.queue) { on, _ ->
+                    on to if (on) pb.shuffleSourceOrder.joinToString(",") { it.id } else ""
+                }.distinctUntilChanged().collect { (on, order) ->
+                    if (desktopPrefs.bool("shuffleMode") != on) desktopPrefs.set("shuffleMode", on)
+                    if (desktopPrefs.text("shuffleSourceOrder") != order) desktopPrefs.set("shuffleSourceOrder", order)
                 }
             }
             appScope.launch {
@@ -361,14 +404,28 @@ fun main(args: Array<String>) {
                 minHeight = minWindowHeight(isMac),
             )
         }
+        // Windows: a window saved maximized is created at the full work-area size instead of its restored
+        // size. It used to be created at the restored size and maximized only when shown, so the whole
+        // app was composed and laid out at 1307x726 first (~1.9s, trace-frames C1230 L685, 2026-11-27)
+        // and then again at full size. Its restored bounds are put back after it maximizes.
+        val startMaximizedOn = remember {
+            if (isMac || savedWindowState.placement != WindowPlacement.Maximized) null
+            else currentUsableScreenBounds().let { screens ->
+                val pos = savedWindowState.position as? androidx.compose.ui.window.WindowPosition.Absolute
+                val cx = pos?.let { it.x.value + savedWindowState.size.width.value / 2f }
+                val cy = pos?.let { it.y.value + savedWindowState.size.height.value / 2f }
+                screens.firstOrNull { s -> cx != null && cy != null && cx in s.x..(s.x + s.width) && cy in s.y..(s.y + s.height) }
+                    ?: screens.firstOrNull()
+            }
+        }
         val windowState = rememberWindowState(
             placement = if (isMac && savedWindowState.placement == WindowPlacement.Fullscreen) {
                 WindowPlacement.Floating
             } else {
                 savedWindowState.placement
             },
-            size = savedWindowState.size,
-            position = savedWindowState.position
+            size = startMaximizedOn?.let { androidx.compose.ui.unit.DpSize(it.width.dp, it.height.dp) } ?: savedWindowState.size,
+            position = startMaximizedOn?.let { androidx.compose.ui.window.WindowPosition.Absolute(it.x.dp, it.y.dp) } ?: savedWindowState.position
         )
         var persistedWindowState by remember {
             mutableStateOf(
@@ -387,7 +444,7 @@ fun main(args: Array<String>) {
         }
         var playerFullscreen by remember { mutableStateOf(false) }
         var nativeFrame by remember { mutableStateOf<NativeWindowFrame?>(null) }
-        var previousGeometry by remember { mutableStateOf<WindowGeometry?>(null) }
+        var previousGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         var macPreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
         var macImmersivePreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
         var composeWindow by remember { mutableStateOf<java.awt.Window?>(null) }
@@ -401,7 +458,7 @@ fun main(args: Array<String>) {
         val embeddedImmersive = immersive.trigger != null && embeddedDisplay != null
         // The window's key filter can outlive a recomposition; read the live value at key time.
         val embeddedImmersiveNow by rememberUpdatedState(embeddedImmersive)
-        var immersiveGeometry by remember { mutableStateOf<WindowGeometry?>(null) }
+        var immersiveGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         val embeddedCoverActive = embeddedImmersive || immersiveGeometry != null
         val retainedAppConstraints = remember { java.util.concurrent.atomic.AtomicReference<androidx.compose.ui.unit.Constraints>() }
         val mainWindowShown = windowVisible && immersive.trigger == null
@@ -476,7 +533,6 @@ fun main(args: Array<String>) {
         }
         fun setPlayerFullscreen(enabled: Boolean) {
             if (playerFullscreen == enabled) return
-            nativeFrame?.fullscreen = enabled
             playerFullscreen = enabled
             if (isMac) {
                 macPreviousPlacement = applyMacPlayerFullscreen(
@@ -487,13 +543,16 @@ fun main(args: Array<String>) {
                 )
                 return
             }
-            if (enabled) {
-                val bounds = composeWindow?.graphicsConfiguration?.bounds
-                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
-                previousGeometry = windowState.enterBorderlessFullscreen(bounds)
-            } else {
-                previousGeometry?.restore(windowState)
-                previousGeometry = null
+            withoutDwmWindowTransition(composeWindow) {
+                nativeFrame?.fullscreen = enabled || embeddedImmersive
+                if (enabled) {
+                    val bounds = composeWindow?.graphicsConfiguration?.bounds
+                        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
+                    previousGeometry = windowState.enterBorderlessFullscreen(composeWindow, bounds)
+                } else {
+                    previousGeometry?.restore(composeWindow, windowState)
+                    previousGeometry = null
+                }
             }
         }
         LaunchedEffect(Unit) { if (launchMinimized) windowState.isMinimized = true }
@@ -501,9 +560,55 @@ fun main(args: Array<String>) {
         LaunchedEffect(mainWindowShown, windowState.isMinimized) {
             com.auralis.music.windows.connect.DesktopConnect.windowShown = mainWindowShown && !windowState.isMinimized
         }
+        // In the tray or minimized for a while (not immersive mode, which draws), memory goes back to Windows.
+        LaunchedEffect(windowVisible, windowState.isMinimized, immersive.trigger == null) {
+            if ((windowVisible && !windowState.isMinimized) || immersive.trigger != null) return@LaunchedEffect
+            kotlinx.coroutines.delay(15_000)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim() }
+        }
+        // Covered entirely by the foreground window, the artwork auras stop (see WindowOcclusion).
+        LaunchedEffect(Unit) {
+            if (isMac) return@LaunchedEffect
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                val handle = (composeWindow as? androidx.compose.ui.awt.ComposeWindow)?.windowHandle ?: continue
+                val covered = windowVisible && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.auralis.music.windows.media.WindowOcclusion.isCovered(handle)
+                }
+                if (covered != com.auralis.music.windows.media.WindowOcclusion.covered.value) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = covered
+                    Log.i(TAG, "Window ${if (covered) "covered: auras paused" else "uncovered: auras running"}")
+                }
+            }
+        }
+        // Open but behind other windows for a minute (the usual way music plays), memory goes back too:
+        // 2026-11-28 the visible, unfocused app sat at 1071 MB with a 148 MB heap. Once per stretch
+        // in the background; what it still uses comes straight back from memory.
+        LaunchedEffect(Unit) {
+            var inactiveSince = 0L
+            var trimmedThisStretch = false
+            while (true) {
+                kotlinx.coroutines.delay(10_000)
+                val active = composeWindow?.isActive == true
+                val now = System.currentTimeMillis()
+                if (active) { inactiveSince = 0L; trimmedThisStretch = false; continue }
+                if (inactiveSince == 0L) inactiveSince = now
+                if (!trimmedThisStretch && windowVisible && !windowState.isMinimized && immersive.trigger == null &&
+                    now - inactiveSince >= 60_000L) {
+                    trimmedThisStretch = true
+                    // No full GC here: the window is still on screen (lyrics may be animating).
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim(collect = false) }
+                }
+            }
+        }
         var components by remember { mutableStateOf<ReadyComponents?>(null) }
         // Shown again from the tray, the window stays cloaked until it has drawn (see setWindowCloaked).
         var revealPending by remember { mutableStateOf(false) }
+        // The window opens cloaked and appears once the app draws smoothly at its final size. Shown at
+        // once, it laid out at the restored width inside the maximized window for ~1.5s, then jumped,
+        // and its title bar (above the startup cover) filled in piece by piece: logo, search, account
+        // name, avatar (screen recording 2026-11-27).
+        var startupCloaked by remember { mutableStateOf(!isMac && !launchMinimized) }
 
         LaunchedEffect(Unit) {
             components = componentsDeferred.await()
@@ -538,6 +643,10 @@ fun main(args: Array<String>) {
                 win.requestFocus()
             }
         }
+        // A link in immersive mode (album or artist) opens its page in the main window.
+        LaunchedEffect(immersive.browseRequest) {
+            if (immersive.browseRequest != null) openWindow()
+        }
 
         DisposableEffect(components) {
             val comp = components
@@ -550,7 +659,8 @@ fun main(args: Array<String>) {
                 val prefs = com.auralis.music.windows.settings.DesktopPreferences.store
                 pb.setNormalizeVolume(prefs.bool("normalize"))
                 pb.crossfadeSeconds = prefs.number("crossfadeSeconds",0.0).toFloat()
-                com.auralis.music.desktop.playback.DesktopStreamResolver.enabledClients = prefs.text("streamClients","VISIONOS").split(',').filter {it in setOf("VISIONOS","IOS")}.toSet()
+                // Stream clients are no longer a setting: always the extractor's default (VISIONOS).
+                com.auralis.music.desktop.playback.DesktopStreamResolver.enabledClients = setOf("VISIONOS")
                 com.auralis.music.desktop.lyrics.DesktopLyricsRepository.preferredProviders = prefs.text("lyricsPriority").split(',').mapNotNull {name->runCatching {com.auralis.music.domain.model.LyricsProvider.valueOf(name)}.getOrNull()}
                 pb.preventDuplicates = prefs.bool("preventDuplicates",true)
 
@@ -559,6 +669,7 @@ fun main(args: Array<String>) {
         }
 
         val closeApp: () -> Unit = {
+            ExitGuard.arm()
             runCatching { flushWindowState() }
             runCatching { systemTray?.close() }
             runCatching { composeWindow?.isVisible = false }
@@ -728,12 +839,39 @@ fun main(args: Array<String>) {
             state = windowState
         ) {
             // Cloaking preserves the Compose scene while the screensaver owns the display.
-            LaunchedEffect(immersive.trigger, windowVisible, embeddedImmersive) {
-                setWindowCloaked(window.windowHandle, immersive.trigger != null && !embeddedImmersive)
+            LaunchedEffect(immersive.trigger, windowVisible, embeddedImmersive, startupCloaked) {
+                val cloak = startupCloaked || (immersive.trigger != null && !embeddedImmersive)
+                val ok = setWindowCloaked(window.windowHandle, cloak)
+                if (immersive.trigger == null) Log.i(TAG, "Window cloak=$cloak ok=$ok showing=${window.isShowing} ${System.currentTimeMillis() - launchStarted}ms after launch")
+            }
+            // Never left invisible: a very slow cold start still shows the window after 8s.
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(8_000)
+                startupCloaked = false
+            }
+            // Created at full size (see startMaximizedOn): once Windows has maximized it, its restore
+            // bounds go back to the saved restored size and position.
+            LaunchedEffect(window) {
+                val screen = startMaximizedOn ?: return@LaunchedEffect
+                kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                    while (!(window.isShowing && window.extendedState and java.awt.Frame.MAXIMIZED_BOTH == java.awt.Frame.MAXIMIZED_BOTH)) withFrameNanos { }
+                    val size = savedWindowState.size
+                    val pos = savedWindowState.position as? androidx.compose.ui.window.WindowPosition.Absolute
+                    val x = pos?.x?.value ?: (screen.x + (screen.width - size.width.value) / 2f)
+                    val y = pos?.y?.value ?: (screen.y + (screen.height - size.height.value) / 2f)
+                    setRestoreBounds(window, screen.x, screen.y, x, y, size.width.value, size.height.value)
+                }
+            }
+            // Revealed, the whole app (title bar too) eases in from slightly small and transparent.
+            // It starts only once frames come smoothly (see appSettled), so the motion itself is smooth.
+            val openReveal = remember { androidx.compose.animation.core.Animatable(if (startupCloaked) 0f else 1f) }
+            LaunchedEffect(startupCloaked) {
+                if (startupCloaked || openReveal.value >= 1f) return@LaunchedEffect
+                withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
+                openReveal.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
             }
             LaunchedEffect(embeddedImmersive) {
                 if (embeddedImmersive) {
-                    nativeFrame?.fullscreen = true
                     if (isMac) {
                         macImmersivePreviousPlacement = applyMacPlayerFullscreen(
                             enabled = true,
@@ -742,10 +880,12 @@ fun main(args: Array<String>) {
                             onSetPlacement = { windowState.placement = it }
                         )
                     } else {
-                        immersiveGeometry = windowState.enterBorderlessFullscreen(window.graphicsConfiguration.bounds)
+                        withoutDwmWindowTransition(window) {
+                            nativeFrame?.fullscreen = true
+                            immersiveGeometry = windowState.enterBorderlessFullscreen(window, window.graphicsConfiguration.bounds)
+                        }
                     }
                 } else {
-                    nativeFrame?.fullscreen = playerFullscreen
                     if (isMac) {
                         if (!playerFullscreen) {
                             macImmersivePreviousPlacement = applyMacPlayerFullscreen(
@@ -758,7 +898,10 @@ fun main(args: Array<String>) {
                             macImmersivePreviousPlacement = null
                         }
                     } else immersiveGeometry?.let {
-                        it.restore(windowState)
+                        withoutDwmWindowTransition(window) {
+                            nativeFrame?.fullscreen = playerFullscreen
+                            it.restore(window, windowState)
+                        }
                         // Keep the screensaver over the resize until the restored viewport is presented.
                         repeat(2) { withFrameNanos { } }
                         immersiveGeometry = null
@@ -890,10 +1033,17 @@ fun main(args: Array<String>) {
                         com.auralis.music.windows.dev.StartupSampler.sampleResizeIfRequested(dataDir)
                         com.auralis.music.windows.dev.GpuExperiment.runIfRequested(dataDir, window)
                     }
-                    override fun componentShown(e: java.awt.event.ComponentEvent) =
+                    override fun componentShown(e: java.awt.event.ComponentEvent) {
+                        Log.i(TAG, "Window shown (cloaked=${isWindowCloaked(window.windowHandle)}) ${System.currentTimeMillis() - launchStarted}ms after launch")
                         com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(dataDir, "shown")
+                    }
                     override fun componentHidden(e: java.awt.event.ComponentEvent) =
                         com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(dataDir, "hidden")
+                })
+                // Coming back to Auralis looks for a release published since the last check.
+                window.addWindowFocusListener(object : java.awt.event.WindowAdapter() {
+                    override fun windowGainedFocus(e: java.awt.event.WindowEvent) =
+                        com.auralis.music.windows.update.DesktopUpdater.onWindowFocused()
                 })
                 window.addWindowStateListener { e ->
                     val iconified = java.awt.Frame.ICONIFIED
@@ -969,15 +1119,19 @@ fun main(args: Array<String>) {
                 if (ready == null) return@LaunchedEffect
                 val first = withFrameNanos { it }
                 Log.i(TAG, "UI shown ${System.currentTimeMillis() - launchStarted}ms after launch")
+                // Settled = every frame under 25ms for 350ms straight (3s ceiling). Four quick frames
+                // weren't enough: late covers and data kept making 60-76ms frames right after, and the
+                // reveal animation stuttered through them (recording + trace-frames, 2026-11-27).
                 var last = first
-                var smooth = 0
-                while (smooth < 4 && last - first < 2_000_000_000L) {
+                var smoothSince = first
+                while (last - smoothSince < 350_000_000L && last - first < 3_000_000_000L) {
                     val now = withFrameNanos { it }
-                    smooth = if (now - last < 40_000_000L) smooth + 1 else 0
+                    if (now - last >= 25_000_000L) smoothSince = now
                     last = now
                 }
                 Log.i(TAG, "UI settled ${System.currentTimeMillis() - launchStarted}ms after launch")
                 appSettled = true
+                startupCloaked = false
             }
             val coverAlpha = androidx.compose.animation.core.animateFloatAsState(if (appSettled) 0f else 1f,
                 androidx.compose.animation.core.tween(160), label = "startupCover")
@@ -1000,7 +1154,14 @@ fun main(args: Array<String>) {
                     drawContent()
                     com.auralis.music.windows.dev.FrameLog.drawFinished()
                 } else Modifier)) {
-                Box(Modifier.fillMaxSize().layout { measurable, constraints ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    // Read here (draw phase), so the reveal never recomposes the app.
+                    // Scale only: a fading alpha made Skia composite the whole window offscreen each
+                    // frame. The fade is a scrim drawn over the app instead (see below).
+                    val t = openReveal.value
+                    scaleX = 0.965f + 0.035f * t
+                    scaleY = scaleX
+                }.layout { measurable, constraints ->
                     val appConstraints = if (embeddedCoverActive) retainedAppConstraints.get() ?: constraints
                         else constraints.also { retainedAppConstraints.set(it) }
                     val content = measurable.measure(appConstraints)
@@ -1054,6 +1215,8 @@ fun main(args: Array<String>) {
                         }
                     },
                     playerRequests = playerRequests,
+                    immersiveBrowse = immersive.browseRequest,
+                    onImmersiveBrowseHandled = { immersive.browseRequest = null },
                     titleBar = { actions ->
                         if (!playerFullscreen) {
                             ChromeTitleBar(actions)
@@ -1062,6 +1225,11 @@ fun main(args: Array<String>) {
                 )
                 }
                 }
+                // The opening fade: a scrim over the whole window (title bar too), read in the draw phase.
+                androidx.compose.foundation.layout.Spacer(Modifier.fillMaxSize().drawBehind {
+                    val a = 1f - openReveal.value
+                    if (a > 0f) drawRect(Color(0xFF0F0E13), alpha = a)
+                })
                 if (showStartupCover) Box(Modifier.fillMaxSize().padding(top = TITLE_BAR_HEIGHT)
                     .graphicsLayer { alpha = coverAlpha.value }.background(Color(0xFF0F0E13))
                     // Clicks don't reach controls that aren't visible yet.
