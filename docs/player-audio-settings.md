@@ -26,7 +26,7 @@ These were architecture references; Auralis retains its DataStore queue format, 
 
 ## Verification
 
-Verified on 2026-09-24: debug APK built and installed on device `ZA222LJBW2`; 36 targeted JVM tests and 3 device tests passed. Logs are in `scratch/player-settings-unit-tests.log`, `scratch/player-settings-device-tests.log` (runtime checks), and `scratch/player-settings-dialog-test.log` (modal check).
+Verified on 2026-09-24: debug APK built and installed on physical test device; 36 targeted JVM tests and 3 device tests passed. Logs are in `scratch/player-settings-unit-tests.log`, `scratch/player-settings-device-tests.log` (runtime checks), and `scratch/player-settings-dialog-test.log` (modal check).
 
 Targeted JVM checks cover real DataStore close/reopen in both switch positions, concurrent independent edits, legacy settings updates, disabled radio loading, queue serialization, queue navigation, gapless queue transitions, and playback-position preservation.
 

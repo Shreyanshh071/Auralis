@@ -1,10 +1,5 @@
 package com.auralis.music.windows.browse
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,10 +52,7 @@ fun BrowsePages(
     val startRadio: (com.auralis.music.domain.model.Track) -> Unit = { track ->
         playback?.playSingle(track)
     }
-    val forwardEnter = com.auralis.music.ui.theme.auralisDetailForwardEnter()
-    val forwardExit = com.auralis.music.ui.theme.auralisDetailForwardExit()
-    val backwardEnter = com.auralis.music.ui.theme.auralisDetailBackwardEnter()
-    val backwardExit = com.auralis.music.ui.theme.auralisDetailBackwardExit()
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // A page left by Back is gone: opening it again later starts from the top.
     val depthNow = browse.stack.size
@@ -70,16 +62,18 @@ fun BrowsePages(
         deepest = depthNow
     }
     FloatingBrowseNavigation(onBack = back, modifier = modifier) {
-        AnimatedContent(
-            targetState = browse.stack.size to top,
-            // Opening slides the page in from the right; Back reverses it (Library's detail motion).
-            transitionSpec = {
-                if (targetState.first >= initialState.first) forwardEnter togetherWith forwardExit
-                else backwardEnter togetherWith backwardExit
+        com.auralis.music.windows.PageHost(
+            target = browse.stack.size to top,
+            // Opening slides the page in from the right; Back reverses it.
+            motion = { from, to ->
+                if (to.first >= from.first) com.auralis.music.windows.PageMotion.Forward
+                else com.auralis.music.windows.PageMotion.Back
             },
-            contentKey = { it.first },
-            label = "browsePage",
-            modifier = Modifier.fillMaxSize()
+            reduced = reducedMotion,
+            modifier = Modifier.fillMaxSize(),
+            keyOf = { it.first },
+            onChange = { com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(
+                com.auralis.music.util.desktopAppDataDir(), "browse") }
         ) { (depth, page) ->
             // A page under the top keeps its scroll, so Back lands exactly where it was left.
             pageStates.SaveableStateProvider(depth) {

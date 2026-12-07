@@ -141,9 +141,9 @@ class DesktopConnect(
     private var realtime: ConnectRealtimeBackend? = null
 
     val deviceSyncAvailable: Boolean get() = !System.getProperty(REALTIME_URL).isNullOrBlank()
-    // Device sync is on by default; turning it off ("off") is remembered across launches.
+    // Only join the account's playback session after this device has opted in.
     private val _deviceSyncEnabled = MutableStateFlow(
-        deviceSyncAvailable && store.getString("realtime_transport", "") != "off"
+        deviceSyncAvailable && store.getString("realtime_transport", "") == "on"
     )
     val deviceSyncEnabled: StateFlow<Boolean> = _deviceSyncEnabled.asStateFlow()
 

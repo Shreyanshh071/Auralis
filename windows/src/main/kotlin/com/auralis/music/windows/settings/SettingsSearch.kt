@@ -153,6 +153,10 @@ internal val settingEntries: List<SettingEntry> = buildList {
         }
         group("Downloads") { other("Download folder", "Open or change where downloads are saved", "location directory offline") }
         group("Caches") { other("Clear caches", "Artwork and lyrics; downloads and accounts are kept", "storage space") }
+        group("Settings backup & restore") {
+            row("Include API keys & sources", "Includes AI keys, Spicy Lyrics key, proxy logins, and Lossless sources", "backup export secrets")
+            other("Back up or restore all settings", "Exports theme, playback, hotkeys, Discord layout, and preferences as portable JSON.", "backup restore export import json")
+        }
     }
     tab(SettingsTab.UPDATES) {
         group("Current version") { other("Check for updates", keywords = "version upgrade") }

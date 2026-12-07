@@ -2411,6 +2411,7 @@ fun AuralisApp(
                                         lyricsClockSource = currentPV.playbackClockSource,
                                         userPlaylists = libraryUiState.playlists,
                                         renderBackground = false,
+                                        canvasBackdropEnabled = playerCanvasArmed,
                                         onPlayPauseClick = {
                                             if (guestControlBlocked()) notifyGuestControlBlocked()
                                             else currentPV.togglePlayPause()

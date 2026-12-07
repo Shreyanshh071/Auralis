@@ -68,6 +68,13 @@ class DesktopPlaybackController(
         resolveJioSaavn ?: if (resolveStream === DEFAULT_RESOLVE) DesktopJioSaavnAudio::find320 else null
     private val resolveSoundCloud: (suspend (Track) -> String?)? =
         resolveSoundCloud ?: if (resolveStream === DEFAULT_RESOLVE) DesktopSoundCloudAudio::find else null
+    private val resolveLossless: (suspend (Track) -> com.auralis.music.domain.model.ResolvedLosslessStream?)? =
+        if (resolveStream === DEFAULT_RESOLVE) { track ->
+            val cfg = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+            if (cfg.enabled && cfg.sources.any { it.enabled }) {
+                com.auralis.music.data.network.LosslessSourceResolver.default.resolve(track, cfg.sources)
+            } else null
+        } else null
     /** Stream lookups with their reasons; tests' plain resolvers are wrapped (null = unknown failure). */
     private val resolveDetailed: suspend (String, RequestPriority) -> ResolutionResult =
         if (resolveStream === DEFAULT_RESOLVE) { id, priority -> DesktopStreamResolver.resolveResult(id, priority) }
@@ -434,7 +441,7 @@ class DesktopPlaybackController(
     /** The address handed to libVLC for the current song. */
     @Volatile private var currentLocalUrl: String? = null
     /** Where a song's audio comes from, in the order they are tried. */
-    enum class AudioSource { OFFLINE, YOUTUBE, JIOSAAVN, SOUNDCLOUD }
+    enum class AudioSource { OFFLINE, LOSSLESS, YOUTUBE, JIOSAAVN, SOUNDCLOUD }
 
     /**
      * The current song's source, what YouTube said about it, and every source this intent already
@@ -592,6 +599,23 @@ class DesktopPlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             _resolving.value = true
+            if (from == AudioSource.LOSSLESS) {
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                val fallbackChoice = try {
+                    chooseStream(track, intentBudget ?: com.auralis.music.data.network.RequestBudget(
+                        com.auralis.music.data.network.RequestBudget.newId(), "fallback"), skipLossless = true)
+                } finally { _resolving.value = false }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (_queue.value.current?.id != track.id) return@launch
+                val fallbackUrl = fallbackChoice.url
+                if (fallbackUrl == null) {
+                    unavailable(track, fallbackChoice.youtube ?: SLOW_YOUTUBE, position, tried + fallbackChoice.tried)
+                } else {
+                    com.auralis.music.util.Log.w("DesktopPlayback", "Switching ${track.id} from lossless to ${fallbackChoice.source.name.lowercase()} at ${position}ms: $failure")
+                    startSource(track, ActiveSource(track.id, fallbackChoice.source, fallbackChoice.youtube, tried + fallbackChoice.tried), fallbackUrl, position, intentBudget)
+                }
+                return@launch
+            }
             val lookup = try { lookUpAlternate(track, tried) } finally { _resolving.value = false }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (_queue.value.current?.id != track.id) return@launch
@@ -918,7 +942,27 @@ class DesktopPlaybackController(
      * first playable answer wins: a slow extraction (or a Spotify import's search) would otherwise
      * leave silence for the intent's whole allowance.
      */
-    private suspend fun chooseStream(track: Track, intentBudget: com.auralis.music.data.network.RequestBudget): Choice = kotlinx.coroutines.coroutineScope {
+    private suspend fun chooseStream(
+        track: Track,
+        intentBudget: com.auralis.music.data.network.RequestBudget,
+        skipLossless: Boolean = false
+    ): Choice = kotlinx.coroutines.coroutineScope {
+        if (!skipLossless && resolveLossless != null && DesktopStreamResolver.quality != AudioQuality.LOW) {
+            val resolved = try {
+                resolveLossless.invoke(track)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (resolved != null) {
+                com.auralis.music.data.network.NetworkClientProvider.registerStreamHeaders(resolved.url, resolved.headers)
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, resolved)
+                com.auralis.music.util.Log.i("DesktopPlayback", "Selected lossless (${resolved.sourceName}: ${resolved.qualityLabel()}) for ${track.id}")
+                return@coroutineScope Choice(AudioSource.LOSSLESS, resolved.url, null, setOf(AudioSource.LOSSLESS))
+            }
+        }
+        com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
         val youtube = async { lookUpYouTube(track, intentBudget) }
         val quick = if (hasAlternates) kotlinx.coroutines.withTimeoutOrNull(HEDGE_AFTER_MS) { youtube.await() } else youtube.await()
         if (quick != null) {
@@ -972,7 +1016,10 @@ class DesktopPlaybackController(
             source.source == AudioSource.OFFLINE -> url
             source.source == AudioSource.YOUTUBE && intentBudget != null -> LocalStreamRelay.register(url, refresh = relayRefresh(track, intentBudget),
                 tag = com.auralis.music.data.network.YouTubeTraffic.Tag(intentBudget.correlationId, "play", intentBudget))
-            isPlaylist(url) -> url
+            source.source == AudioSource.LOSSLESS &&
+                com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(track.id)?.headers?.isNotEmpty() == true ->
+                LocalStreamRelay.register(url)
+            source.source == AudioSource.LOSSLESS || isPlaylist(url) -> url
             else -> LocalStreamRelay.register(url)
         }
         currentLocalUrl = local

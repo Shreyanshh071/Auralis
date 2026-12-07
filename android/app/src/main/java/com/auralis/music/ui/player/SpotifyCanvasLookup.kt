@@ -26,12 +26,26 @@ internal class SpotifyCanvasClient(
     /** The signed-in user's Spotify token when they allow Canvas lookups with it; null otherwise. */
     private val accountToken: (suspend () -> String?)? = null
 ) {
-    private companion object {
+    companion object {
         private const val MAX_BYTES = 64L * 1024 * 1024
         private const val MIN_CACHE_BYTES = 64L * 1024
         // A song SpicyLyrics has no video for is asked again after a few minutes, not a day: its
         // catalogue fills in over time, and a clean install must not stay locked out.
         private const val MISS_RETRY_MS = 300_000L
+        @Volatile var maxCanvasBytes: Long = 200L * 1024 * 1024
+
+        fun trimFolderToLimit(folder: java.io.File, maxBytes: Long, keep: java.io.File? = null) {
+            if (!folder.isDirectory) return
+            val cap = maxBytes.coerceAtLeast(32L * 1024 * 1024)
+            var bytes = folder.listFiles()?.filter { it.isFile && it.extension in setOf("mp4", "ts") }?.sumOf { it.length() } ?: 0L
+            folder.listFiles()?.filter { it != keep && it.isFile && it.extension in setOf("mp4", "ts") }
+                ?.sortedBy { it.lastModified() }?.forEach { file ->
+                    if (bytes > cap) {
+                        val size = file.length()
+                        if (file.delete()) bytes -= size
+                    }
+                }
+        }
     }
     private val trackPattern = Regex("[A-Za-z0-9]{22}")
     private val filePattern = Regex("[a-fA-F0-9]{32}")
@@ -426,11 +440,7 @@ internal class SpotifyCanvasClient(
         check(temporary.renameTo(target)) { "Could not publish Canvas file" }
         // Keep the video cache bounded. The recording/index metadata lives outside Android's
         // disposable cache, so an evicted or cleared video can always be downloaded again.
-        var bytes = folder.listFiles()?.filter { it.isFile && it.extension in setOf("mp4", "ts") }?.sumOf { it.length() } ?: 0L
-        folder.listFiles()?.filter { it != target && it.isFile && it.extension in setOf("mp4", "ts") }
-            ?.sortedBy { it.lastModified() }?.forEach { file ->
-                if (bytes > 200L * 1024 * 1024) { val size = file.length(); if (file.delete()) bytes -= size }
-            }
+        trimFolderToLimit(folder, maxCanvasBytes, keep = target)
     }
 
     private fun readJson(request: Request): JSONObject = http.newCall(request).execute().use { response ->

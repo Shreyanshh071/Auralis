@@ -42,7 +42,7 @@ class PlaylistSyncTest {
         override suspend fun match(track: Track): SyncMatch {
             lookups.merge(track.id, 1, Int::plus)
             if (matchError) throw java.io.IOException("Spotify search returned HTTP 429")
-            return if (track.id in missing) SyncMatch.NotFound else super.match(track)
+            return if (track.id in missing) SyncMatch.NotFound("Not on the service: ${track.id}") else super.match(track)
         }
         override suspend fun write(before: RemoteSyncPlaylist, target: SyncSnapshot) {
             if (before.revision != "$revision") throw PlaylistSyncStalePreviewException("Remote changed before upload")
@@ -715,6 +715,27 @@ class PlaylistSyncTest {
         assertEquals(listOf("a", "x", "y", "b"), PlaylistSyncMerge.keepAuralisOnly(latest, listOf(t("a"), t("b")), only).map { it.id })
         // Duplicate copies of one Auralis-only song both survive, around their neighbour.
         assertEquals(listOf("x", "a", "x"), PlaylistSyncMerge.keepAuralisOnly(listOf(t("x"), t("a"), t("x")), listOf(t("a")), setOf("x")).map { it.id })
+    }
+
+    @Test fun auralisOnlyReasonsAreKeptAndOlderLinksWithoutReasonsAreCheckedOnce() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("auralis-only-why").toFile()
+        try {
+            val library = SyncTestLibrary(java.io.File(dir, "library.json"))
+            val local = library.createPlaylist("Mix")
+            library.replacePlaylistTracks(local.id, listOf(track("a"), track("cover")))
+            val remote = Remote(snap()).apply { missing = setOf("cover") }
+            val memory = Memory()
+            val engine = PlaylistSyncEngine(library, PlaylistSyncStore(memory), mapOf(SyncService.SPOTIFY to remote))
+            engine.connectCreated(local.id, SyncService.SPOTIFY)
+            assertEquals(mapOf("cover" to "Not on the service: cover"), PlaylistSyncStore(memory).links.value.single().unmatchedReasons)
+            // A link saved before reasons existed: the song is searched once more to learn why, then never again.
+            val store = PlaylistSyncStore(memory)
+            store.put(store.links.value.single().copy(unmatchedReasons = emptyMap()))
+            val again = PlaylistSyncEngine(library, store, mapOf(SyncService.SPOTIFY to remote))
+            repeat(3) { again.sync(local.id) }
+            assertEquals(2, remote.lookups["cover"])
+            assertEquals(mapOf("cover" to "Not on the service: cover"), store.links.value.single().unmatchedReasons)
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun storedLinksKeepTheirAuralisOnlySongsAndOlderLinksLoadWithNone() {

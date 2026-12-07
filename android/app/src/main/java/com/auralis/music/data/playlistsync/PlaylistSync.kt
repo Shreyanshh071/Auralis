@@ -25,7 +25,9 @@ data class SyncSnapshot(val title: String, val description: String, val ids: Lis
 sealed interface SyncMatch {
     data class Matched(val remoteId: String) : SyncMatch
     /** The search completed and nothing passed the strict recording check: the song stays in Auralis only. */
-    data object NotFound : SyncMatch
+    data class NotFound(
+        /** Why nothing matched, in the user's words (shown in the sync dialog). */
+        val reason: String? = null) : SyncMatch
     /** Several different recordings, or no reliable answer: sync pauses rather than guess. */
     data object Ambiguous : SyncMatch
 }
@@ -56,10 +58,13 @@ data class PlaylistSyncLink(val localId: String, val service: SyncService, val r
     val ownCopy: Boolean = false,
     /** Local songs the service doesn't have (covers, YouTube-only uploads). They stay in Auralis and
      *  are left out of every snapshot, so their absence online is never read as a deletion. */
-    val unmatchedIds: Set<String> = emptySet())
+    val unmatchedIds: Set<String> = emptySet(),
+    /** Why each of [unmatchedIds] didn't match (song id to reason); older links have none. */
+    val unmatchedReasons: Map<String, String> = emptyMap())
 data class PlaylistSyncPreview(val local: Playlist, val remote: RemoteSyncPlaylist?, val service: SyncService,
     val account: String, val localSnapshot: SyncSnapshot, val mapping: Map<String, String>, val merged: SyncSnapshot?,
     val ownCopy: Boolean = false, val unmatchedIds: Set<String> = emptySet(),
+    val unmatchedReasons: Map<String, String> = emptyMap(),
     /** Titles of songs this check found missing online on an already-linked playlist (for a one-time notice). */
     val newlyAuralisOnly: List<String> = emptyList())
 enum class SyncChoice { MERGE, AURALIS, REMOTE }
@@ -139,7 +144,8 @@ class PlaylistSyncStore(private val store: KeyValueStore) {
                 o.optBoolean("enabled", true), o.optLong("at"), o.optBoolean("interrupted"),
                 o.optJSONObject("pendingTarget")?.let(::decode), o.optJSONObject("pendingLocal")?.let(::decode),
                 o.optString("failure").takeIf(String::isNotBlank), o.optBoolean("ownCopy"),
-                o.optJSONArray("unmatched")?.let { u -> (0 until u.length()).map(u::getString).toSet() }.orEmpty()) }
+                o.optJSONArray("unmatched")?.let { u -> (0 until u.length()).map(u::getString).toSet() }.orEmpty(),
+                o.optJSONObject("unmatchedWhy")?.let { w -> w.keys().asSequence().associateWith(w::getString) }.orEmpty()) }
     }.getOrDefault(emptyList())
     @Synchronized fun put(link: PlaylistSyncLink) {
         val next = links.value.filterNot { it.localId == link.localId } + link
@@ -154,7 +160,8 @@ class PlaylistSyncStore(private val store: KeyValueStore) {
             .put("mapping", JSONObject(link.mapping)).put("enabled", link.enabled).put("at", link.syncedAt)
             .put("interrupted", link.interrupted).put("pendingTarget", link.pendingTarget?.let(::encode))
             .put("pendingLocal", link.pendingLocal?.let(::encode)).put("failure", link.failure).put("ownCopy", link.ownCopy)
-            .put("unmatched", JSONArray(link.unmatchedIds.toList()))) }
+            .put("unmatched", JSONArray(link.unmatchedIds.toList()))
+            .put("unmatchedWhy", JSONObject(link.unmatchedReasons.filterKeys { it in link.unmatchedIds }))) }
     }.toString())) }
     companion object {
         fun encode(s: SyncSnapshot) = JSONObject().put("title", s.title).put("description", s.description).put("ids", JSONArray(s.ids))
@@ -340,17 +347,26 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
         target?.tracks?.zip(target.snapshot.ids)?.forEach { (track, id) -> mapping[track.id] = id }
         // Songs already known to be missing online aren't searched again; one no longer in the
         // playlist drops out, so re-adding it later (say, once it's released) checks it afresh.
-        val knownMissing = existing?.unmatchedIds.orEmpty()
+        // A known-missing song with no recorded reason (linked before reasons were kept) is
+        // searched once more, so the dialog can say why, or so it syncs if it's online now.
+        val knownReasons = existing?.unmatchedReasons.orEmpty()
+        val knownMissing = existing?.unmatchedIds.orEmpty().filterTo(mutableSetOf()) { it in knownReasons }
         val unmatched = linkedSetOf<String>()
+        val reasons = mutableMapOf<String, String>()
         val newlyMissing = mutableListOf<String>()
         val ids = mutableListOf<String>()
         for (track in local.tracks) {
             val mapped = mapping[track.id]
             if (mapped != null) { ids += mapped; continue }
-            if (track.id in knownMissing || track.id in unmatched) { unmatched += track.id; continue }
+            if (track.id in knownMissing) { unmatched += track.id; reasons[track.id] = knownReasons.getValue(track.id); continue }
+            if (track.id in unmatched) continue
             when (val found = api.match(track)) {
                 is SyncMatch.Matched -> { mapping[track.id] = found.remoteId; ids += found.remoteId }
-                SyncMatch.NotFound -> { unmatched += track.id; if (existing != null) newlyMissing += track.title }
+                is SyncMatch.NotFound -> {
+                    unmatched += track.id
+                    reasons[track.id] = found.reason ?: "Not found on ${service.label}"
+                    if (existing != null && track.id !in existing.unmatchedIds) newlyMissing += track.title
+                }
                 SyncMatch.Ambiguous -> error("Cannot confidently match ‘${track.title}’ on ${service.label}. Sync is paused; neither playlist was changed.")
             }
         }
@@ -359,6 +375,7 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
             PlaylistSyncMerge.merge(existing.base, snapshot, target.snapshot) else if (target != null)
                 PlaylistSyncMerge.merge(SyncSnapshot(snapshot.title, snapshot.description, emptyList()), snapshot, target.snapshot) else null
         PlaylistSyncPreview(local, target, service, account, snapshot, mapping, merged, unmatchedIds = unmatched,
+            unmatchedReasons = reasons,
             newlyAuralisOnly = newlyMissing)
     }
     private fun upToDate(unmatched: Set<String>, service: SyncService): String = if (unmatched.isEmpty()) "Up to date"
@@ -388,7 +405,7 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
                 val id = api.create(target.title, target.description)
                 store.put(PlaylistSyncLink(local.id, preview.service, id, preview.account,
                     SyncSnapshot(target.title, target.description, emptyList()), preview.mapping, interrupted = true,
-                    ownCopy = preview.ownCopy, unmatchedIds = preview.unmatchedIds))
+                    ownCopy = preview.ownCopy, unmatchedIds = preview.unmatchedIds, unmatchedReasons = preview.unmatchedReasons))
                 api.read(id)
             }
             check(remoteBefore.editable) { "This account cannot edit the linked playlist." }
@@ -396,7 +413,7 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
                 preview.remote?.snapshot ?: remoteBefore.snapshot, preview.mapping, interrupted = true,
                 pendingTarget = target, pendingLocal = preview.localSnapshot,
                 ownCopy = preview.ownCopy || store.links.value.any { it.localId == local.id && it.ownCopy },
-                unmatchedIds = preview.unmatchedIds)
+                unmatchedIds = preview.unmatchedIds, unmatchedReasons = preview.unmatchedReasons)
             // An interrupted write never becomes an automatic overwrite on retry.
             val previousLink = store.links.value.firstOrNull { it.localId == local.id }
             stillEnabled(); store.put(link)
@@ -491,8 +508,9 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
         if (!link.interrupted && merged == p.localSnapshot && merged == p.remote?.snapshot) {
             // Only the Auralis-only set changed (say, a cover was added): nothing to upload,
             // but remember it so the next check doesn't search for it again.
-            if (p.unmatchedIds != link.unmatchedIds) store.links.value.firstOrNull { it.localId == id && it.enabled }
-                ?.let { store.put(it.copy(unmatchedIds = p.unmatchedIds)) }
+            if (p.unmatchedIds != link.unmatchedIds || p.unmatchedReasons != link.unmatchedReasons)
+                store.links.value.firstOrNull { it.localId == id && it.enabled }
+                    ?.let { store.put(it.copy(unmatchedIds = p.unmatchedIds, unmatchedReasons = p.unmatchedReasons)) }
             if (p.newlyAuralisOnly.isNotEmpty())
                 auralisOnlyAdded.tryEmit(AuralisOnlyNotice(local.title, link.service, p.newlyAuralisOnly))
             message(id, upToDate(p.unmatchedIds, link.service)); return

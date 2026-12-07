@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +48,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import com.auralis.music.ui.components.handCursorRoot
 import androidx.compose.foundation.layout.offset
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,15 +138,6 @@ fun AuralisDesktopApp(
     androidx.compose.runtime.LaunchedEffect(playerRequests) {
         if (playerRequests > 0 && playback?.queue?.value?.current != null) showPlayer = true
     }
-    var playerCoversHome by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(showPlayer) {
-        playerCoversHome = false
-        if (showPlayer) {
-            kotlinx.coroutines.delay(180L)
-            playerCoversHome = true
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(showPlayer) { onPlayerFullscreen(showPlayer) }
     androidx.compose.runtime.LaunchedEffect(playback) {
         val pb = playback ?: return@LaunchedEffect
         var last = pb.session.value
@@ -186,6 +174,7 @@ fun AuralisDesktopApp(
         }
     }
     val navigation = remember { DesktopNavigation() }
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val browsePages = browse.stack.toList()
     androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery) {
         navigation.record(DesktopRoute(destination, browsePages, if (destination == DesktopDestination.SEARCH) searchState.submittedQuery else null))
@@ -252,8 +241,11 @@ fun AuralisDesktopApp(
     var showSettings by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(openSettingsTrigger) { if (openSettingsTrigger > 0) showSettings = true }
     var showYouTubeAccounts by remember { mutableStateOf(false) }
-    // Bumped by the title bar's refresh: the current page is rebuilt, re-running all its loads.
+    // Bumped by the title bar's refresh. Home, Library, Search and browse pages reload their data in
+    // place; any other page is rebuilt (remountTick), re-running all its loads.
     var refreshTick by remember { mutableStateOf(0) }
+    var remountTick by remember { mutableStateOf(0) }
+    var homeRefreshing by remember { mutableStateOf(false) }
     /** Each main page's saved state (its scroll position, for one) while another page is shown. */
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var youtubePageAccount by remember { mutableStateOf<String?>(null) }
@@ -509,6 +501,25 @@ fun AuralisDesktopApp(
         com.auralis.music.windows.player.StagePlaybackChoice()
     }
     val fullPlayerVisible = showPlayer && destination != DesktopDestination.WRAPPED && playback != null && lyrics != null
+    val playerProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    var playerAtRest by remember { mutableStateOf(false) }
+    val movingPlayer = fullPlayerVisible != playerAtRest || playerProgress.isRunning
+    val playerOnscreen by remember { androidx.compose.runtime.derivedStateOf { playerProgress.value > 0f } }
+    val drawPlayer = fullPlayerVisible || movingPlayer || playerOnscreen
+    val playerCoversHome = playerAtRest && fullPlayerVisible && !movingPlayer
+    androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, reducedMotion) {
+        val end = if (fullPlayerVisible) 1f else 0f
+        if (!fullPlayerVisible) onPlayerFullscreen(false)
+        if (reducedMotion || playerProgress.value == end) {
+            playerProgress.snapTo(end)
+        } else {
+            // Let the destination finish its first layout before starting the animation clock.
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            playerProgress.animateTo(end, tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        }
+        if (fullPlayerVisible) onPlayerFullscreen(true)
+        playerAtRest = fullPlayerVisible
+    }
     var retainedStageChoice by remember { mutableStateOf<com.auralis.music.windows.player.StagePlaybackChoice?>(null) }
     androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, stageChoice) {
         if (fullPlayerVisible) retainedStageChoice = stageChoice
@@ -660,6 +671,7 @@ fun AuralisDesktopApp(
             )
         }
     com.auralis.music.windows.settings.DesktopThemeOverrides {
+    val homeViewRefreshing by remember(homeViewModel) { homeViewModel.uiState.map { it.isRefreshing }.distinctUntilChanged() }.collectAsState(false)
     val shortcutPinIds by remember(homeViewModel) { homeViewModel.uiState.map { it.pinnedSpeedDialIds }.distinctUntilChanged() }.collectAsState(emptySet())
     val popupGlass = rememberPopupGlassSource()
     // The device-wide shuffle switch every Shuffle button reads (the remote session's when this
@@ -780,7 +792,7 @@ fun AuralisDesktopApp(
         ), color = MaterialTheme.colorScheme.background) {
             CompositionLocalProvider(
                 com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                    (com.auralis.music.ui.player.LocalPlaybackVisualsActive.current && !playerCoversHome)
+                    (com.auralis.music.ui.player.LocalPlaybackVisualsActive.current && !drawPlayer)
             ) {
             Column(Modifier.fillMaxSize().drawWithContent {
                 // Preserve Home's state/scroll position, but don't redraw its
@@ -804,9 +816,12 @@ fun AuralisDesktopApp(
                             }
                             null -> when (destination) {
                                 DesktopDestination.SEARCH -> if (searchState.query.isNotBlank()) searchState.search(searchState.query)
-                                DesktopDestination.LIBRARY -> scope.launch { libraryViewModel.refresh() }
+                                DesktopDestination.LIBRARY -> {
+                                    scope.launch { libraryViewModel.refresh() }
+                                    if (youtubeSignedIn) youtubeLibrary.refresh(force = true)
+                                }
                                 DesktopDestination.HOME -> homeViewModel.refresh()
-                                else -> Unit
+                                else -> remountTick++
                             }
                         }
                     },
@@ -845,7 +860,9 @@ fun AuralisDesktopApp(
                     openDiscord = { showDiscord = true },
                     openStats = { showPlayer = false; browse.clear(); destination = DesktopDestination.STATS },
                     home = { showPlayer = false; browse.clear(); destination = DesktopDestination.HOME },
-                    canRefresh = true
+                    canRefresh = true,
+                    refreshPulse = refreshTick,
+                    refreshing = browse.top == null && destination == DesktopDestination.HOME && (homeRefreshing || homeViewRefreshing)
                 ))
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (showYouTubeAccounts) Modifier.blur(18.dp) else Modifier)) {
@@ -955,15 +972,20 @@ fun AuralisDesktopApp(
                     else Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(MaterialTheme.colorScheme.surface).then(com.auralis.music.windows.dev.timedLayout("page")).then(com.auralis.music.windows.dev.perfSkip("page"))) {
                         DesktopPageSurface(Modifier.fillMaxSize()) {
-                        androidx.compose.runtime.key(refreshTick) {
-                        // Pages fade up into place (and the old one fades out) instead of swapping on one frame.
-                        // Each page reads the page it animates to, never the live destination, so a page
-                        // leaving never redraws as the one arriving.
-                        androidx.compose.animation.AnimatedContent(
-                            targetState = if (browse.top != null) BrowseRoute else destination,
-                            transitionSpec = { pageEnterTransition() togetherWith pageExitTransition() },
-                            label = "page",
-                            modifier = Modifier.fillMaxSize()
+                        androidx.compose.runtime.key(remountTick) {
+                        PageHost(
+                            target = if (browse.top != null) BrowseRoute else destination,
+                            motion = { _, to -> when {
+                                navigation.goingBack -> PageMotion.Back
+                                to == BrowseRoute -> PageMotion.Forward
+                                else -> PageMotion.Switch
+                            } },
+                            reduced = reducedMotion,
+                            modifier = Modifier.fillMaxSize(),
+                            // Home stays composed while another page shows: Back to it is instant.
+                            keepAlive = { it == DesktopDestination.HOME },
+                            onChange = { com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(
+                                com.auralis.music.util.desktopAppDataDir(), "page") }
                         ) { page ->
                         // Each page keeps its saved state (scroll included) while another is shown,
                         // so Back returns exactly where the page was left.
@@ -987,6 +1009,8 @@ fun AuralisDesktopApp(
                                 onYouTubePlaylist = ::openYouTubePlaylist,
                                 onConnectYouTube = { showYouTubeAccounts = true },
                                 auralisSignedIn = accountState.profile != null,
+                                refreshRequests = refreshTick,
+                                onRefreshingChange = { homeRefreshing = it },
                                 listeningRecents = allListens.sortedByDescending { it.startedAt }.map { it.track }.distinctBy { it.id }.take(40),
                                 accountPresentation = homeAccountPresentation,
                                 tasteShelf = tasteShelf,
@@ -1118,10 +1142,11 @@ fun AuralisDesktopApp(
                         else {
                         val panelModifier = Modifier.width(sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp).fillMaxHeight()
                         val closePanel = { sidePanel = com.auralis.music.windows.player.SidePanel.NOW_PLAYING }
-                        androidx.compose.animation.AnimatedContent(
-                            targetState = sidePanel,
-                            transitionSpec = { pageEnterTransition() togetherWith pageExitTransition() },
-                            label = "sidePanel"
+                        PageHost(
+                            target = sidePanel,
+                            motion = { _, _ -> PageMotion.Switch },
+                            reduced = reducedMotion,
+                            modifier = panelModifier
                         ) { panel ->
                         when (panel) {
                             com.auralis.music.windows.player.SidePanel.LYRICS ->
@@ -1179,19 +1204,16 @@ fun AuralisDesktopApp(
                         onClose = ::previousPage)
                 }
             }
-            val playerTransition = updateTransition(fullPlayerVisible, label = "Full player")
-            val playerAlpha = playerTransition.animateFloat(
-                transitionSpec = { tween(if (targetState) 180 else 160) }, label = "Player opacity"
-            ) { if (it) 1f else 0f }
-            val drawPlayer = playerTransition.currentState || fullPlayerVisible || playerTransition.isRunning
             if (playback != null && lyrics != null && (drawPlayer || retainedStageChoice === stageChoice)) {
                 // An unplaced player cannot receive input or draw, but its stage decoder remains composed.
-                Box(Modifier.padding(top = if (playerFullscreen) 0.dp else TITLE_BAR_HEIGHT)
+                Box(Modifier.padding(top = if (playerFullscreen || movingPlayer) 0.dp else TITLE_BAR_HEIGHT)
                     .layout { measurable, constraints ->
                         val player = measurable.measure(constraints)
                         layout(player.width, player.height) { if (drawPlayer) player.place(0, 0) }
                     }
-                    .graphicsLayer { alpha = playerAlpha.value }) {
+                    .graphicsLayer {
+                        translationY = size.height * (1f - playerProgress.value)
+                    }) {
                     com.auralis.music.windows.player.PlayerScreen(
                         playback,
                         lyrics,
@@ -1201,8 +1223,22 @@ fun AuralisDesktopApp(
                         palette = artworkPalette,
                         onImmersive = onOpenImmersive,
                         stageChoice = stageChoice,
-                        playerVisible = fullPlayerVisible,
+                        playerVisible = playerCoversHome,
                         drawControls = drawPlayer,
+                        queueSongMenu = { track, remove, dismiss ->
+                            com.auralis.music.windows.library.DesktopTrackMenu(
+                                track = track,
+                                library = musicLibrary,
+                                playback = playback,
+                                browse = browse,
+                                homeViewModel = homeViewModel,
+                                showMessage = showUnavailable,
+                                onDismiss = dismiss,
+                                onRemoveFromQueue = remove,
+                                onBrowse = { showPlayer = false },
+                                actionScope = scope
+                            )
+                        },
                         onOpenArtist = { showPlayer = false; browse.openArtist(it) },
                         onOpenAlbum = { showPlayer = false; browse.openAlbum(it) }
                     )
@@ -1232,16 +1268,5 @@ private fun NotBuiltYet(title: String, detail: String) {
 /** The page key while an album, playlist or artist page is open (they animate among themselves). */
 private object BrowseRoute
 
-/** A page arriving: fades in while rising a few dp and settling from 98.5% scale. */
-internal fun pageEnterTransition(): androidx.compose.animation.EnterTransition =
-    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 60,
-        easing = androidx.compose.animation.core.LinearOutSlowInEasing)) +
-    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(300,
-        easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.985f) +
-    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(300,
-        easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 48 }
-
-/** A page leaving: a quick fade, so the next one isn't drawn over a full-strength old page. */
-internal fun pageExitTransition(): androidx.compose.animation.ExitTransition =
-    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120,
-        easing = androidx.compose.animation.core.FastOutLinearInEasing))
+/** How a page change moves: opening a page, going back, or switching between main pages. */
+internal enum class PageMotion { Forward, Back, Switch }

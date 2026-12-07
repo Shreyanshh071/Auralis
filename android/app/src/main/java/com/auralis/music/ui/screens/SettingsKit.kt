@@ -57,6 +57,7 @@ import com.auralis.music.R
 import com.auralis.music.ui.components.AuralisSwitch
 import com.auralis.music.ui.components.bottomChromePadding
 import com.auralis.music.ui.glass.FloatingPageButton
+import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.OptionalGlassCard
 import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.PageGlowTopFade
@@ -104,6 +105,7 @@ internal fun SettingsPage(
     val background = MaterialTheme.dynamicBackground
     val section = LocalSettingsSection.current
     val listBackdrop = rememberLayerBackdrop()
+    val glassEnabled = LocalLiquidGlass.current != null
     val listState = rememberLazyListState()
     val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -122,7 +124,9 @@ internal fun SettingsPage(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
+            modifier = Modifier.fillMaxSize()
+                .then(if (glassEnabled) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                .scrollHeaderSource(headerBlur),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {

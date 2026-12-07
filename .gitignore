@@ -33,8 +33,9 @@ Thumbs.db
 .env.*
 !.env.example
 secrets.properties
-/android/app/google-services.json
-/windows/src/main/resources/firebase-desktop.json
+google-services.json
+firebase-desktop.json
+google-desktop.json
 *.keystore
 *.jks
 

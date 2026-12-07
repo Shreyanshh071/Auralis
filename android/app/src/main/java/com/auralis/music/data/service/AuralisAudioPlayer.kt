@@ -1037,9 +1037,14 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                         }
                         nativeStreamPreparation = preparation
-                        val startupWait = if (AudioStreamResolver.prefersPremium(quality)) {
-                            AudioStreamResolver.PREMIUM_LOOKUP_TIMEOUT_MS + 250L
-                        } else 250L
+                        val losslessActive = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
+                            it.enabled && it.sources.any { s -> s.enabled }
+                        }
+                        val startupWait = when {
+                            losslessActive -> 6_500L
+                            AudioStreamResolver.prefersPremium(quality) -> AudioStreamResolver.PREMIUM_LOOKUP_TIMEOUT_MS + 250L
+                            else -> 250L
+                        }
                         directUrl = withTimeoutOrNull(startupWait) { preparation.await() }
                     }
                 } catch (e: Exception) {
@@ -1178,15 +1183,19 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private var prefetchJob: Job? = null
 
     private suspend fun resolvePlaybackStream(
-        track: Track, recordingId: String, quality: com.auralis.music.domain.model.AudioQuality
-    ): String? = AudioStreamResolver.resolvePremiumPlaybackStream(recordingId, quality)
-        ?: AudioStreamResolver.resolveAudioStream(
+        track: Track,
+        recordingId: String,
+        quality: com.auralis.music.domain.model.AudioQuality,
+        allowLossless: Boolean = true
+    ): String? = AudioStreamResolver.resolveAudioStream(
             videoId = track.id,
             title = track.title,
             artist = track.artist,
             quality = quality,
             context = appContext,
-            duration = track.duration
+            duration = track.duration,
+            allowLossless = allowLossless,
+            premiumRecordingId = recordingId
         )
 
     fun prefetchTrack(track: Track?) {
@@ -1205,7 +1214,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     // Spotify-catalog songs carry a Spotify id; match the YouTube recording first, as play() does,
                     // or the next song never preloads and crossfade/AutoMix/gapless have nothing to mix into.
                     val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
-                    resolvePlaybackStream(track, recordingId, currentAudioQuality)
+                    resolvePlaybackStream(track, recordingId, currentAudioQuality, allowLossless = false)
                 }
 
                 // 🚀 TRUE GAPLESS PLAYBACK PRE-BUFFERING

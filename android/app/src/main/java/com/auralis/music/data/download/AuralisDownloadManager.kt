@@ -207,7 +207,10 @@ object AuralisDownloadManager {
 
     /** [individualMetadata] marks a song downloaded on its own, which gets a public copy with those tags. */
     private fun requestTrack(track: Track, individualMetadata: DownloadMetadataChoice? = null): Deferred<TrackDownloadResult> = synchronized(jobsLock) {
-        activeDownloadJobs[track.id]?.let { return@synchronized it }
+        // A cancelled transfer stays listed until its body returns (a stream lookup can block for
+        // seconds). Handing it out made a playlist downloaded again right after Cancel await a
+        // cancelled job and stop without a word (user report 2026-11-29); the new one waits for it.
+        val cancelled = activeDownloadJobs[track.id]?.let { if (!it.isCancelled) return@synchronized it else it }
         if (clearingDownloads || track.id in blockedIds) {
             return@synchronized CompletableDeferred(TrackDownloadResult(
                 track.id, DownloadOutcome.SKIPPED, "queue", "Download removal in progress"
@@ -215,6 +218,7 @@ object AuralisDownloadManager {
         }
         val job = scope.async(start = CoroutineStart.LAZY) {
             try {
+                cancelled?.join()
                 initialized.await()
                 transferSlots.withPermit {
                     if (isDownloaded(track.id)) TrackDownloadResult(track.id, DownloadOutcome.ALREADY_DOWNLOADED)
@@ -357,7 +361,8 @@ object AuralisDownloadManager {
                         quality = AudioQuality.HIGH,
                         context = ctx,
                         duration = track.duration,
-                        retryFailedExtraction = true
+                        retryFailedExtraction = true,
+                        allowLossless = false
                     )
                 },
                 // InnerTube /player API (bypasses NewPipe cipher issues); VISIONOS opens what NewPipe can't
@@ -734,6 +739,8 @@ object AuralisDownloadManager {
         scope.launch {
             try {
                 initialized.await()
+                // Background playlist downloads first, or they download everything again afterwards.
+                appContext?.let { PlaylistDownloadCoordinator.clearAllJobs(it) }
                 val jobs = synchronized(jobsLock) { playlistJobs.values.toList() + activeDownloadJobs.values.toList() }
                 jobs.forEach { it.cancel() }
                 jobs.forEach { it.join() }

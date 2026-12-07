@@ -67,6 +67,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -93,11 +94,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.desktop.playback.DesktopPlaybackController
 import com.auralis.music.desktop.playback.VlcAudioPlayer
 import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.lyrics.ExperimentalLyricsView
 import com.auralis.music.ui.lyrics.LocalLyricsUi
@@ -123,6 +128,7 @@ internal fun PlayerScreen(
     stageChoice: StagePlaybackChoice,
     playerVisible: Boolean,
     drawControls: Boolean,
+    queueSongMenu: @Composable (Track, (() -> Unit)?, () -> Unit) -> Unit,
     onOpenArtist: (com.auralis.music.domain.model.Artist) -> Unit = {},
     onOpenAlbum: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {}
 ) {
@@ -280,7 +286,7 @@ internal fun PlayerScreen(
                             if(!prefs.bool("tabbedPlayer",true)) Column(Modifier.fillMaxSize()) {
                                 Box(Modifier.weight(.65f)) {LyricsPanel(playback,lyrics)}
                                 HorizontalDivider()
-                                Box(Modifier.weight(.35f)) {QueueView(playback)}
+                                Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
                             } else AnimatedContent(
                                 targetState = panel,
                                 modifier = Modifier.fillMaxSize(),
@@ -290,7 +296,7 @@ internal fun PlayerScreen(
                                 when (visiblePanel) {
                                     PlayerPanel.LYRICS -> LyricsPanel(playback, lyrics)
                                     PlayerPanel.QUEUE -> QueueView(playback, Modifier.padding(horizontal = 16.dp),
-                                        animateEntrance = true)
+                                        animateEntrance = true, songMenu = queueSongMenu)
                                 }
                             }
                         }
@@ -304,7 +310,8 @@ internal fun PlayerScreen(
         }
         Row(Modifier.padding(12.dp).align(Alignment.TopEnd)) {
             if (canvasStage && track != null && canvasPrefs.spotifyCanvas) {
-                SongVisualMenu(track, songVisual)
+                val stageVideo = stageChoice.current(canvasPrefs, songVisual)
+                SongVisualMenu(track, songVisual, spotifyCanvasId, canvasPrefs, stageVideo, playerVisible)
             }
             IconButton(onClick = onImmersive) {
                 Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White, modifier = Modifier.size(28.dp))
@@ -317,17 +324,52 @@ internal fun PlayerScreen(
 }
 
 @Composable
-private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected: StageVisual?) {
+private fun SongVisualMenu(
+    track: Track, selected: StageVisual?, spotifyCanvasId: String?, prefs: CanvasPrefs,
+    stageVideo: StageVideo?, playerVisible: Boolean
+) {
     var open by remember(track.id) { mutableStateOf(false) }
+    val album = key(track, prefs.source) {
+        rememberVisualAvailability(playerVisible, confirmed = stageVideo != null && stageVideo.spotifyId == null) {
+            CanvasLookup.find(track, prefs.source) != null
+        }
+    }
+    val spotify = key(track, spotifyCanvasId, prefs.spotifyAccount) {
+        rememberVisualAvailability(playerVisible, confirmed = stageVideo?.spotifyId != null) {
+            TrackCanvasLookup.find(track, spotifyCanvasId, matchRelease = false)
+                ?.takeUnless { CoverOnlyCanvas.verdict(it.spotifyId) == true } != null
+        }
+    }
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Rounded.MoreVert, contentDescription = desktopText("Visual for this song"), tint = Color.White)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        // The same liquid-glass menu as the rest of the app (Device Sync's popup, the account menu).
+        com.auralis.music.windows.GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for ((visual, label) in listOf(null to "Use Appearance setting",
                 StageVisual.SPOTIFY to "Use Spotify Canvas", StageVisual.ALBUM to "Use animated cover")) {
-                DropdownMenuItem(
-                    text = { Text(desktopText(label), fontWeight = if (selected == visual) FontWeight.Bold else FontWeight.Normal) },
+                val availability = when (visual) {
+                    StageVisual.SPOTIFY -> spotify
+                    StageVisual.ALBUM -> album
+                    else -> VisualAvailability.Available
+                }
+                com.auralis.music.windows.GlassDropdownMenuItem(
+                    selected = selected == visual,
+                    text = {
+                        Column {
+                            Text(desktopText(label), fontWeight = if (selected == visual) FontWeight.Bold else FontWeight.Normal)
+                            val status = when (availability) {
+                                VisualAvailability.Missing -> "Not available for this song"
+                                VisualAvailability.Checking -> "Checking…"
+                                VisualAvailability.Unconfirmed -> "Availability could not be confirmed"
+                                VisualAvailability.Available -> null
+                            }
+                            if (status != null) {
+                                Text(desktopText(status), fontSize = 12.sp, color = Color.White.copy(alpha = .5f))
+                            }
+                        }
+                    },
+                    enabled = availability != VisualAvailability.Missing,
                     onClick = {
                         CanvasSettings.setSongVisual(track, visual)
                         open = false
@@ -336,6 +378,37 @@ private fun SongVisualMenu(track: com.auralis.music.domain.model.Track, selected
             }
         }
     }
+}
+
+internal enum class VisualAvailability { Checking, Available, Missing, Unconfirmed }
+
+@Composable
+internal fun rememberVisualAvailability(
+    active: Boolean, confirmed: Boolean, lookup: suspend () -> Boolean
+): VisualAvailability {
+    var result by remember { mutableStateOf(VisualAvailability.Checking) }
+    LaunchedEffect(active, confirmed) {
+        if (!active || confirmed || result == VisualAvailability.Available || result == VisualAvailability.Missing) {
+            return@LaunchedEffect
+        }
+        result = VisualAvailability.Checking
+        // Some catalogue requests can block past the display budget. A late answer can
+        // still update this row without mistaking a slow provider for a missing visual.
+        val statusDeadline = launch {
+            delay(3_000L)
+            result = VisualAvailability.Unconfirmed
+        }
+        try {
+            result = if (lookup()) VisualAvailability.Available else VisualAvailability.Missing
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            result = VisualAvailability.Unconfirmed
+        } finally {
+            statusDeadline.cancel()
+        }
+    }
+    return if (confirmed) VisualAvailability.Available else result
 }
 
 /**

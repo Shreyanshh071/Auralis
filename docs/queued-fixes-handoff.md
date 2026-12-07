@@ -11,7 +11,7 @@ The queued fixes are installed and verified:
 
 The NVIDIA startup hint remains unresolved under the user's Auralis-only restriction. The user explicitly rejects global overlay/hint changes. GPU backends inject NVIDIA capture; previous native software artwork/glass diagnostics were too slow. No global NVIDIA or game settings were changed; software rendering is not enabled.
 
-Final update backup: C:\Users\shrey\Downloads\Auralis-checkpoints\before-queued-fixes-20261013-011043. All 73 checked data files preserved; installed main/core jars match build; app reopened responding. Version1.0.0 and existing shortcut retained.
+Final update backup: %USERPROFILE%\Downloads\Auralis-checkpoints\before-queued-fixes-20261013-011043. All 73 checked data files preserved; installed main/core jars match build; app reopened responding. Version1.0.0 and existing shortcut retained.
 
 Evidence and details: docs/windows-port-status.md. Focused automated checks and headless visual renders passed. Native UI automation is unavailable (helper initialization os error3); no custom PowerShell UI automation used.
 

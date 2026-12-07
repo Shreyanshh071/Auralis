@@ -143,6 +143,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -162,6 +163,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -214,6 +216,9 @@ import com.auralis.music.ui.theme.dynamicPalette
 import com.auralis.music.ui.theme.motionTween
 import com.auralis.music.ui.viewmodel.PlayerUiState
 internal const val SWIPE_SETTLE_MS = 600L
+
+internal val LocalPlayerSliderBlend = compositionLocalOf { false }
+internal val LocalPlayerSliderTint = compositionLocalOf { Color.White }
 
 enum class NowPlayingTab {
     LYRICS,
@@ -375,6 +380,7 @@ fun NowPlayingModal(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     renderBackground: Boolean = true,
+    canvasBackdropEnabled: Boolean = false,
     currentQuality: AudioQuality = AudioQuality.AUTO,
     onAudioQualityChange: (AudioQuality) -> Unit = {},
     isTrackPinned: ((String) -> Boolean)? = null,
@@ -948,6 +954,19 @@ fun NowPlayingModal(
         val style = PlayerBackgroundStyle.fromKey(appearance.playerBackgroundStyle)
         if (style == PlayerBackgroundStyle.APPLE_MUSIC) PlayerBackgroundStyle.GRADIENT else style
     }
+    val playerDesign = PlayerDesign.fromDisplayName(appearance.playerDesign)
+    val backdropPalette = if (renderBackground) {
+        artworkBackgroundPalette.takeIf { !it.isDefault } ?: extractedColors
+    } else {
+        sharedPalette
+    }
+    val blendClassicSliders = playerBgStyle != PlayerBackgroundStyle.FOLLOW_THEME ||
+        CanvasBackdrop.isShowing(activeTrack.id)
+    val classicSliderTint = when {
+        blendClassicSliders -> SliderBackdropInk
+        MaterialTheme.dynamicBackground.luminance() > 0.45f -> Color.Black
+        else -> Color.White
+    }
 
     // Vibrant gradient palette derived from artwork colors
     val fullGradStops = remember(extractedColors) {
@@ -1001,16 +1020,16 @@ fun NowPlayingModal(
         // 1. DYNAMIC BACKGROUND RENDERING (Follow theme, Gradient, Blur, Glow Motion, Apple Music, Live Mesh)
         // ====================================================================
         // The immersive player paints its own backdrop from the cover; the background style is not used there.
-        if (renderBackground && PlayerDesign.fromDisplayName(appearance.playerDesign) != PlayerDesign.IMMERSIVE) {
+        if (renderBackground && playerDesign != PlayerDesign.IMMERSIVE) {
             NowPlayingDynamicBackground(
                 style = playerBgStyle,
                 activeTrack = activeTrack,
-                committedPalette = artworkBackgroundPalette.takeIf { !it.isDefault } ?: extractedColors,
+                committedPalette = backdropPalette,
                 isPlaying = uiState.isPlaying,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (PlayerDesign.fromDisplayName(appearance.playerDesign) == PlayerDesign.OLD) {
+                        if (playerDesign == PlayerDesign.OLD) {
                             Modifier.hazeSource(state = classicLyricsHazeState, zIndex = 0f)
                         } else Modifier
                     )
@@ -1020,7 +1039,7 @@ fun NowPlayingModal(
         // ====================================================================
         // 2. FOREGROUND CONTENT (MODERN VS CLASSIC DESIGN)
         // ====================================================================
-        when (PlayerDesign.fromDisplayName(appearance.playerDesign)) {
+        when (playerDesign) {
             PlayerDesign.NEW -> {
             val modernPlayerContent: @Composable () -> Unit = {
             Column(
@@ -2193,6 +2212,8 @@ fun NowPlayingModal(
             CompositionLocalProvider(
                 LocalClassicLyricsHazeState provides classicLyricsHazeState,
                 LocalLyricsSourcePicker provides { showLyricsProviders = true },
+                LocalPlayerSliderBlend provides blendClassicSliders,
+                LocalPlayerSliderTint provides classicSliderTint,
                 LocalConnectDevicesAction provides { showConnectSheet = true }
             ) {
                 ClassicPlayerContainer(
@@ -2248,6 +2269,7 @@ fun NowPlayingModal(
             PlayerDesign.IMMERSIVE -> {
                 ImmersivePlayerContainer(
                     track = activeTrack,
+                    canvasBackdropEnabled = canvasBackdropEnabled,
                     titleTrack = { shownTrack },
                     onHeroSwipeStart = { userSwipedPager = true },
                     uiState = uiState,
