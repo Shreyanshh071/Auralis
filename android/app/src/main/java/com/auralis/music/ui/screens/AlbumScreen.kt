@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 
 import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.PageGlowTopFade
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 
 import com.auralis.music.ui.components.contextMenuAnchor
 import com.auralis.music.R
@@ -42,10 +44,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +78,13 @@ private val LIME_ACCENT: Color
     @Composable get() = MaterialTheme.dynamicPrimary
 private val DARK_BG: Color
     @Composable get() = MaterialTheme.dynamicBackground
+
+private const val ALBUM_HEADER_KEY = "album_hero"
+
+internal fun albumMetadataAlpha(metadataBottom: Float, barBottom: Float, transitionDistance: Float): Float {
+    if (!metadataBottom.isFinite() || !barBottom.isFinite()) return 1f
+    return ((metadataBottom - barBottom) / transitionDistance).coerceIn(0f, 1f)
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -134,7 +145,7 @@ fun AlbumScreen(
         onBack()
     }
 
-    val totalDurationSeconds = tracks.sumOf { it.duration }
+    val totalDurationSeconds = remember(tracks) { tracks.sumOf { it.duration } }
     val totalMinutes = totalDurationSeconds / 60
     val durationText = when {
         totalMinutes >= 60 -> str(R.string.x_hr_x_min, totalMinutes / 60, totalMinutes % 60)
@@ -146,8 +157,18 @@ fun AlbumScreen(
     val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
     val pageBackground = MaterialTheme.dynamicBackground
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    var titleBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    // Records the list alone, for the frost under the pinned bar.
+    var metadataBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+    var barBottom by remember { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
+    var listTop by remember { mutableFloatStateOf(Float.NaN) }
+    val titlePillVisible by rememberDetailTitlePillVisibility(
+        listState, ALBUM_HEADER_KEY, headerIndex = 0,
+        listTopInRoot = { listTop },
+        toolbarBottomInRoot = { barBottom }
+    )
+    val transitionDistance = with(LocalDensity.current) { 24.dp.toPx() }
+    val hasGlassHeader = LocalLiquidGlass.current != null
+    val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 66.dp
+    // Record the list separately from the glass controls reading it.
     val headerBlur = rememberScrollHeaderBlur()
     val listBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val isSaved = savedAlbums.any { it.id == album.id || it.title.equals(album.title, ignoreCase = true) }
@@ -160,11 +181,14 @@ fun AlbumScreen(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
+            modifier = Modifier.fillMaxSize()
+                .onGloballyPositioned { listTop = it.positionInRoot().y }
+                .layerBackdrop(listBackdrop)
+                .scrollHeaderSource(headerBlur),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            item(key = "album_hero", contentType = "hero") {
+            item(key = ALBUM_HEADER_KEY, contentType = "hero") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -181,41 +205,51 @@ fun AlbumScreen(
                         highRes = true
                     )
                     Spacer(modifier = Modifier.height(22.dp))
-                    Text(
-                        text = album.title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.onGloballyPositioned { titleBottom = it.positionInRoot().y + it.size.height }
-                    )
-                    if (!album.author.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .onGloballyPositioned { metadataBottom = it.positionInRoot().y + it.size.height }
+                            .graphicsLayer {
+                                alpha = albumMetadataAlpha(metadataBottom, barBottom, transitionDistance)
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = album.title,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!album.author.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = album.author!!,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenArtist(Artist(id = "", name = album.author!!)) }
+                                    .padding(horizontal = 10.dp, vertical = 2.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = album.author!!,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent,
+                            text = buildList {
+                                add(releaseLabel)
+                                if (tracks.isNotEmpty()) add(str(R.string.x_songs, tracks.size))
+                                if (durationText.isNotBlank()) add(durationText)
+                            }.joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenArtist(Artist(id = "", name = album.author!!)) }
-                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = buildList {
-                            add(releaseLabel)
-                            if (tracks.isNotEmpty()) add(str(R.string.x_songs, tracks.size))
-                            if (durationText.isNotBlank()) add(durationText)
-                        }.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Spacer(modifier = Modifier.height(20.dp))
                     com.auralis.music.ui.screens.ArtistActions(
                         isSubscribed = isSaved,
@@ -334,13 +368,26 @@ fun AlbumScreen(
             }
         }
 
-        ScrollHeaderBlur(headerBlur, pageBackground, headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp)
+        val headerBackdropStrength = {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / transitionDistance).coerceIn(0f, 1f)
+        }
+        ScrollHeaderBlur(headerBlur, pageBackground, headerHeight = headerHeight, strength = headerBackdropStrength)
+        if (hasGlassHeader) {
+            PageGlowTopFade(
+                height = headerHeight + 22.dp,
+                background = pageBackground,
+                modifier = Modifier.graphicsLayer {
+                    alpha = headerBackdropStrength() * if (headerBlur == null) 1f else 0.80f
+                }
+            )
+        }
         ArtworkFloatingButtons(
             backdrop = listBackdrop,
             listState = listState,
             title = album.title,
             artwork = album.thumbnail,
-            titleBottom = { titleBottom },
+            titlePillVisible = titlePillVisible,
             onBack = onBack,
             onShare = {
                 val shareText = str(R.string.listen_to_x_by_x_on_auralis_music_downlo, album.title, album.author ?: "Various Artists")
@@ -351,7 +398,9 @@ fun AlbumScreen(
                 }
                 context.startActivity(Intent.createChooser(sendIntent, str(R.string.share_album)))
             },
-            onMore = { showAlbumOptionsMenu = true }
+            onMore = { showAlbumOptionsMenu = true },
+            overArtwork = false,
+            onBarBottomChanged = { barBottom = it }
         )
 
         // ================================================================

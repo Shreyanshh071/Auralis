@@ -35,7 +35,11 @@ import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.luminance
+import com.auralis.music.ui.theme.dynamicBackground
+import com.auralis.music.ui.theme.dynamicSurface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,6 +133,15 @@ internal fun Material3MiniPlayerView(
         else -> Modifier.clip(shape).background(Color(0xFF1C1822))
     }
 
+    val backdropIsDark = MaterialTheme.dynamicBackground.luminance() < 0.5f
+    val winterIsDark = when {
+        isPureBlack -> true
+        frosted -> frostedMiniPlayerContentColor() == Color.White
+        glass != null -> glass.isDark
+        activeStyle == PlayerBackgroundStyle.FOLLOW_THEME -> MaterialTheme.dynamicSurface.luminance() < 0.5f
+        else -> true
+    }
+
     // The host sizes and places this (about the dock's width and centred; filling the gap beside
     // the minimized dock), so it just fills what it's given. A cap here kept it 300dp wide even
     // when the host widened it, which is why it never fitted the gap.
@@ -137,7 +150,12 @@ internal fun Material3MiniPlayerView(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .padding(vertical = 6.dp)
+            .padding(vertical = 6.dp),
+        propagateMinConstraints = true
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
             .then(surface)
             .border(1.dp, contentColor.copy(alpha = 0.16f), shape)
             .clickable(
@@ -158,6 +176,7 @@ internal fun Material3MiniPlayerView(
                 isPlaying = isPlaying
             )
         }
+        Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -223,6 +242,15 @@ internal fun Material3MiniPlayerView(
             )
             }
         }
+    }
+    WinterMiniPlayerOverlay(
+        isDark = winterIsDark,
+        backdropIsDark = backdropIsDark,
+        cornerRadius = 32.dp,
+        entryBandHeight = 12.dp,
+        flakeCount = 14,
+        modifier = Modifier.matchParentSize()
+    )
     }
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,46 @@ import kotlin.math.roundToInt
 
 /** Key of the playlist page's header item. */
 internal const val PLAYLIST_HEADER_KEY = "playlist_header"
+
+@Composable
+internal fun rememberDetailTitlePillVisibility(
+    listState: LazyListState,
+    headerKey: String,
+    headerIndex: Int,
+    listTopInRoot: () -> Float,
+    toolbarBottomInRoot: () -> Float,
+    trailingHeaderContentPx: () -> Int = { 0 }
+): androidx.compose.runtime.State<Boolean> {
+    val leadPx = with(LocalDensity.current) { 16.dp.toPx() }
+    val listTop by rememberUpdatedState(listTopInRoot)
+    val toolbarBottom by rememberUpdatedState(toolbarBottomInRoot)
+    val trailingContent by rememberUpdatedState(trailingHeaderContentPx)
+    return remember(listState, headerKey, headerIndex, leadPx) {
+        derivedStateOf {
+            val firstVisibleIndex = listState.firstVisibleItemIndex
+            if (firstVisibleIndex == 0 && listState.firstVisibleItemScrollOffset == 0) return@derivedStateOf false
+
+            val layout = listState.layoutInfo
+            val header = layout.visibleItemsInfo.firstOrNull { it.key == headerKey }
+            val boundary = header?.let {
+                listTop() + it.offset + it.size - layout.viewportStartOffset - trailingContent()
+            }
+            detailTitlePillVisible(firstVisibleIndex, headerIndex, boundary, toolbarBottom(), leadPx)
+        }
+    }
+}
+
+internal fun detailTitlePillVisible(
+    firstVisibleIndex: Int,
+    headerIndex: Int,
+    contentBoundary: Float?,
+    toolbarBottom: Float,
+    leadPx: Float
+): Boolean {
+    if (firstVisibleIndex > headerIndex) return true
+    return contentBoundary != null && contentBoundary.isFinite() && toolbarBottom.isFinite() &&
+        contentBoundary <= toolbarBottom + leadPx
+}
 
 /**
  * How far the header has scrolled up, in px. When the header has left the list entirely it

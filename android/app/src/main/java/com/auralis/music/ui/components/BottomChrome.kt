@@ -2,7 +2,6 @@ package com.auralis.music.ui.components
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
@@ -12,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.auralis.music.ui.player.playerNavigationBarInsets
 
 // ============================================================================
 // BOTTOM CHROME INSET (dock + mini player)
@@ -53,7 +53,7 @@ fun bottomChromePadding(
     includeNavigationBar: Boolean = true
 ): PaddingValues {
     val chrome = LocalBottomChrome.current
-    val navigationBars = WindowInsets.navigationBars
+    val navigationBars = playerNavigationBarInsets
     val density = LocalDensity.current
     return remember(chrome, navigationBars, density, start, top, end, gap, includeNavigationBar) {
         ChromePaddingValues(start, top, end, gap, chrome, if (includeNavigationBar) navigationBars else null, density)

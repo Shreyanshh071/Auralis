@@ -3,6 +3,7 @@ package com.auralis.music.windows.player
 import com.auralis.music.ui.i18n.desktopText
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -11,12 +12,14 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -138,18 +141,30 @@ internal fun BarLink(text: String, onClick: (() -> Unit)?, style: androidx.compo
 private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenPlayer: () -> Unit,
     onOpenQueue: () -> Unit, onOpenLyrics: () -> Unit, onOpenArtist: (Artist) -> Unit, onOpenAlbum: (PlaylistResult) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val isDark = colors.surface.luminance() < 0.5f
+    val backdropIsDark = colors.background.luminance() < 0.5f
+    val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+    val covered by com.auralis.music.windows.media.WindowOcclusion.covered
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(88.dp)
-            .background(colors.surface)
-            .padding(horizontal = 20.dp)
     ) {
-        if (controller == null) {
-            NoPlayer()
-            return@Row
-        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .background(colors.surface)
+                .winterDockFrost(isDark = isDark)
+                .padding(horizontal = 20.dp)
+        ) {
+            if (controller == null) {
+                NoPlayer()
+                return@Row
+            }
         val queue by controller.queue.collectAsState()
         val state by controller.state.collectAsState()
         val resolving by controller.resolving.collectAsState()
@@ -320,6 +335,17 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, desktopText("Queue"), tint = iconTint, modifier = Modifier.size(20.dp))
             }
         }
+        }
+        WinterDockSnowOverlay(
+            isDark = isDark,
+            backdropIsDark = backdropIsDark,
+            active = controller != null && visualsActive && !covered,
+            reducedMotion = reducedMotion,
+            cornerRadius = 0.dp,
+            entryBandHeight = 7.dp,
+            flakeCount = 26,
+            modifier = Modifier.matchParentSize()
+        )
     }
 }
 

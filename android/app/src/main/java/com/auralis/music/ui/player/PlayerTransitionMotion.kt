@@ -48,6 +48,7 @@ internal object PlayerTransitionMotion {
     // a snap), easing out softly, no overshoot.
     const val QueuePlacementMillis = 380
     val queuePlacement = tween<IntOffset>(QueuePlacementMillis, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+    val queueDragPlacement = tween<IntOffset>(150, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
 
     // Song-change background blend. Reference crossfades run ~400-600ms; 240ms with a
     // full-speed start (LinearOutSlowIn) read as a colour snap rather than a flow.

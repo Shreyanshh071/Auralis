@@ -73,11 +73,9 @@ import com.auralis.music.ui.player.PlayerBackground
 import com.auralis.music.ui.player.PlayerBackgroundStyle
 import com.auralis.music.ui.player.PlayerSystemBars
 import com.auralis.music.ui.player.playerNavigationBarInsets
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.screens.*
 import com.auralis.music.ui.theme.AuralisDuration
-import com.auralis.music.ui.theme.DetailArtworkMotion
-import com.auralis.music.ui.theme.DetailArtworkOverlay
-import com.auralis.music.ui.theme.LocalDetailArtworkMotion
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
 import com.auralis.music.ui.theme.dynamicSurface
@@ -391,7 +389,13 @@ fun AuralisApp(
         sheetAnimationJob?.cancel()
         dismissAnimationJob?.cancel()
         sheetAnimationJob = coroutineScope.launch {
-            if (playerSheetProgress.value == 0f && !reducedMotion) withFrameNanos { }
+            if (playerSheetProgress.value == 0f && !reducedMotion) {
+                withFrameNanos { }
+                if (appearanceSettings.hideStatusBarOnFullscreen || appearanceSettings.hideNavigationBarInPlayer) {
+                    // Give the insets request a frame before the sheet starts moving.
+                    withFrameNanos { }
+                }
+            }
             com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
                 progress = playerSheetProgress,
                 target = 1f,
@@ -604,6 +608,14 @@ fun AuralisApp(
             cur = cur.baseContext
         }
         return null
+    }
+
+    if (isPlayerSheetActive) {
+        PlayerSystemBars(
+            window = context.findActivity()?.window,
+            hideStatusBar = appearanceSettings.hideStatusBarOnFullscreen,
+            hideNavigationBar = appearanceSettings.hideNavigationBarInPlayer
+        )
     }
 
     val isUserLoggedIn = isFirebaseUserActive || (authUiState.profile.isGoogleConnected && authUiState.profile.uid.isNotBlank())
@@ -1028,7 +1040,6 @@ fun AuralisApp(
             .background(MaterialTheme.dynamicBackground)
     ) {
     CompositionLocalProvider(
-        LocalDetailArtworkMotion provides remember { DetailArtworkMotion() },
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.player.LocalPlayerModalVisualState provides remember {
             com.auralis.music.ui.player.PlayerModalVisualState()
@@ -1080,7 +1091,7 @@ fun AuralisApp(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
+                            .windowInsetsPadding(playerNavigationBarInsets)
                             .graphicsLayer {
                                 val dockProgress = playerSheetProgress.value
                                 val dockAlpha = if (reducedMotion) {
@@ -1117,12 +1128,12 @@ fun AuralisApp(
             }
         ) { _ ->
             com.auralis.music.ui.glass.StatusBarGlowBand(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                Modifier.fillMaxWidth().windowInsetsTopHeight(playerStatusBarInsets)
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .windowInsetsPadding(playerStatusBarInsets)
                     .then(
                         if (collapseOnScroll) Modifier.nestedScroll(dockMinimize.connection) else Modifier
                     )
@@ -1308,7 +1319,7 @@ fun AuralisApp(
                                         }
                                         // The outer content already consumes this inset; restore
                                         // its slot explicitly inside the taller transition layer.
-                                        .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                                        .padding(top = playerStatusBarInsets.asPaddingValues().calculateTopPadding())
                                         .then(
                                             if (!isCurrentlyActive) {
                                                 Modifier.pointerInput(destination) {
@@ -1521,6 +1532,7 @@ fun AuralisApp(
                                             val libVM = obtainLibraryViewModel()
                                             com.auralis.music.ui.explore.ExploreScreen(
                                                 uiState = searchUiState,
+                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination,
                                                 exploreChips = homeUiState.homeChips,
                                                 quickPicks = homeUiState.quickPicks,
                                                 topArtists = homeUiState.tasteProfile.topArtists,
@@ -1685,6 +1697,7 @@ fun AuralisApp(
                                             val libVM = obtainLibraryViewModel()
                                             LibraryScreen(
                                                 uiState = shownLibraryUiState,
+                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination,
                                                 isOffline = !isOnline,
                                                 floatingHeaderState = libraryHeaderState,
                                                 onRefresh = { libVM.refresh() },
@@ -1817,7 +1830,6 @@ fun AuralisApp(
                                 collapsed = isProfileOpen || isHistoryOpen || isListenTogetherOpen || isStatsOpen
                             )
                         }
-                        DetailArtworkOverlay(Modifier.matchParentSize().zIndex(21f))
                     }
                 }
             }
@@ -2261,13 +2273,6 @@ fun AuralisApp(
 
                 // 1. Full Player Sheet (Only active and taking touches when expanding/open)
                 if (isPlayerSheetActive) {
-                    if (!isMiniPlayerVisible) {
-                        PlayerSystemBars(
-                            window = context.findActivity()?.window,
-                            hideStatusBar = appearanceSettings.hideStatusBarOnFullscreen,
-                            hideNavigationBar = appearanceSettings.hideNavigationBarInPlayer
-                        )
-                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

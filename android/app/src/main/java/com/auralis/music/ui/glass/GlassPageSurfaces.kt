@@ -183,7 +183,7 @@ internal fun Modifier.clipToBoundsBelowStatusBar(): Modifier {
  */
 @Composable
 internal fun Modifier.underStatusBar(): Modifier {
-    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current)
+    val inset = com.auralis.music.ui.player.playerStatusBarInsets.getTop(androidx.compose.ui.platform.LocalDensity.current)
     return layout { measurable, constraints ->
         val height = constraints.maxHeight + inset
         val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))

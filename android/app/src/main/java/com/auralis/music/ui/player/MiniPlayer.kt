@@ -75,7 +75,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import com.auralis.music.ui.theme.dynamicBackground
+import com.auralis.music.ui.theme.dynamicSurface
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.ContentScale
@@ -660,34 +663,42 @@ private fun ExpandedMiniPlayerView(
         )
     }
 
+    val backdropIsDark = MaterialTheme.dynamicBackground.luminance() < 0.5f
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .shadow(
-                elevation = 16.dp,
-                shape = cardShape,
-                ambientColor = Color.Black.copy(alpha = 0.40f),
-                spotColor = if (isPureBlack) Color.Black else dominantColor.copy(alpha = 0.50f)
-            )
-            .clip(cardShape)
-            .background(if (isPureBlack) Color.Black else Color(0xFF0C0D14))
-            .border(
-                width = 1.dp,
-                brush = borderBrush,
-                shape = cardShape
-            )
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        propagateMinConstraints = true
     ) {
-        if (!isPureBlack) {
-            ExpandedMiniPlayerAura(
-                artwork = com.auralis.music.data.download.AuralisDownloadManager
-                    .artworkForPlayback(track.id, track.thumbnail),
-                palette = palette,
-                modifier = Modifier.matchParentSize()
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(
+                    elevation = 16.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black.copy(alpha = 0.40f),
+                    spotColor = if (isPureBlack) Color.Black else dominantColor.copy(alpha = 0.50f)
+                )
+                .clip(cardShape)
+                .background(if (isPureBlack) Color.Black else Color(0xFF0C0D14))
+                .border(
+                    width = 1.dp,
+                    brush = borderBrush,
+                    shape = cardShape
+                )
+        ) {
+            if (!isPureBlack) {
+                ExpandedMiniPlayerAura(
+                    artwork = com.auralis.music.data.download.AuralisDownloadManager
+                        .artworkForPlayback(track.id, track.thumbnail),
+                    palette = palette,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = true))
 
-        Column(
+            Column(
             modifier = Modifier
                 .fillMaxSize()
                 .layout { measurable, constraints ->
@@ -926,6 +937,15 @@ private fun ExpandedMiniPlayerView(
                 )
             }
         }
+        }
+        WinterMiniPlayerOverlay(
+            isDark = true,
+            backdropIsDark = backdropIsDark,
+            cornerRadius = 24.dp,
+            entryBandHeight = 12.dp,
+            flakeCount = 18,
+            modifier = Modifier.matchParentSize()
+        )
     }
 }
 
@@ -996,27 +1016,36 @@ private fun ClassicMiniPlayerView(
         bgColor
     }
 
+    val backdropIsDark = MaterialTheme.dynamicBackground.luminance() < 0.5f
+    val winterIsDark = if (frosted) frostedMiniPlayerContentColor() == Color.White else true
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-            .shadow(elevation = 10.dp, shape = shape)
-            .clip(shape)
-            .then(classicHazeModifier)
-            .background(if (frosted) Color.Transparent else effectiveBgColor)
-            .then(if (frosted) Modifier.frostedMiniPlayer(hazeState, shape) else Modifier.border(1.dp, borderColor, shape))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        propagateMinConstraints = true
     ) {
-        if (!isPureBlack && !frosted && activeStyle != PlayerBackgroundStyle.FOLLOW_THEME) {
-            PlayerBackground(
-                style = activeStyle,
-                artworkUrl = track.thumbnail,
-                extractedColors = extractedColors,
-                modifier = Modifier.matchParentSize(),
-                isMiniPlayer = true,
-                isPlaying = isPlaying,
-                isVisible = LocalMiniPlayerOnScreen.current
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(elevation = 10.dp, shape = shape)
+                .clip(shape)
+                .then(classicHazeModifier)
+                .background(if (frosted) Color.Transparent else effectiveBgColor)
+                .then(if (frosted) Modifier.frostedMiniPlayer(hazeState, shape) else Modifier.border(1.dp, borderColor, shape))
+        ) {
+            if (!isPureBlack && !frosted && activeStyle != PlayerBackgroundStyle.FOLLOW_THEME) {
+                PlayerBackground(
+                    style = activeStyle,
+                    artworkUrl = track.thumbnail,
+                    extractedColors = extractedColors,
+                    modifier = Modifier.matchParentSize(),
+                    isMiniPlayer = true,
+                    isPlaying = isPlaying,
+                    isVisible = LocalMiniPlayerOnScreen.current
+                )
+            }
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1171,6 +1200,15 @@ private fun ClassicMiniPlayerView(
                     }
             )
         }
+        }
+        WinterMiniPlayerOverlay(
+            isDark = winterIsDark,
+            backdropIsDark = backdropIsDark,
+            cornerRadius = 12.dp,
+            entryBandHeight = 12.dp,
+            flakeCount = 16,
+            modifier = Modifier.matchParentSize()
+        )
     }
 }
 
@@ -1287,41 +1325,56 @@ private fun NewMiniPlayerPillView(
         }
     }
 
+    val backdropIsDark = MaterialTheme.dynamicBackground.luminance() < 0.5f
+    val winterIsDark = when {
+        isPureBlack -> true
+        frosted -> frostedMiniPlayerContentColor() == Color.White
+        glass != null -> glass.isDark
+        activeStyle == PlayerBackgroundStyle.FOLLOW_THEME -> MaterialTheme.dynamicSurface.luminance() < 0.5f
+        else -> true
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .then(
-                if (frosted) {
-                    Modifier.frostedMiniPlayer(hazeState, pillShape)
-                } else if (glass != null) {
-                    Modifier.liquidGlass(glass, pillShape, tint = glassTint).clip(pillShape)
-                } else {
-                    Modifier
-                        .shadow(
-                            elevation = elevation,
-                            shape = pillShape,
-                            ambientColor = if (isPureBlack) Color.Black else ambientShadowColor,
-                            spotColor = if (isPureBlack) Color.Black else spotShadowColor
-                        )
-                        .clip(pillShape)
-                        .then(pillHazeModifier)
-                        .background(effectiveBgColor)
-                        .then(actualBorderModifier)
-                }
-            )
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        propagateMinConstraints = true
     ) {
-        if (!isPureBlack && glass == null && !frosted) {
-            PlayerBackground(
-                style = activeStyle,
-                artworkUrl = activeTrack?.thumbnail,
-                extractedColors = extractedColors,
-                modifier = Modifier.matchParentSize(),
-                isMiniPlayer = true,
-                isPlaying = isPlaying,
-                isVisible = LocalMiniPlayerOnScreen.current
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (frosted) {
+                        Modifier.frostedMiniPlayer(hazeState, pillShape)
+                    } else if (glass != null) {
+                        Modifier.liquidGlass(glass, pillShape, tint = glassTint).clip(pillShape)
+                    } else {
+                        Modifier
+                            .shadow(
+                                elevation = elevation,
+                                shape = pillShape,
+                                ambientColor = if (isPureBlack) Color.Black else ambientShadowColor,
+                                spotColor = if (isPureBlack) Color.Black else spotShadowColor
+                            )
+                            .clip(pillShape)
+                            .then(pillHazeModifier)
+                            .background(effectiveBgColor)
+                            .then(actualBorderModifier)
+                    }
+                )
+        ) {
+            if (!isPureBlack && glass == null && !frosted) {
+                PlayerBackground(
+                    style = activeStyle,
+                    artworkUrl = activeTrack?.thumbnail,
+                    extractedColors = extractedColors,
+                    modifier = Modifier.matchParentSize(),
+                    isMiniPlayer = true,
+                    isPlaying = isPlaying,
+                    isVisible = LocalMiniPlayerOnScreen.current
+                )
+            }
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
 
         Row(
             modifier = Modifier
@@ -1511,6 +1564,15 @@ private fun NewMiniPlayerPillView(
                 }
             }
         }
+        }
+        WinterMiniPlayerOverlay(
+            isDark = winterIsDark,
+            backdropIsDark = backdropIsDark,
+            cornerRadius = 32.dp,
+            entryBandHeight = 12.dp,
+            flakeCount = 16,
+            modifier = Modifier.matchParentSize()
+        )
     }
 }
 

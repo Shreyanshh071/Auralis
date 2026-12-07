@@ -11,10 +11,10 @@ import com.auralis.music.ui.i18n.str
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.ArtistPage
@@ -77,9 +77,9 @@ import com.auralis.music.ui.glass.pageGlassActionColor
 import com.auralis.music.ui.glass.pageGlassSelection
 import com.auralis.music.ui.glass.underStatusBar
 import com.auralis.music.ui.library.CollapsedArtworkTitle
+import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
-import com.auralis.music.ui.theme.detailArtworkArrival
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
@@ -102,8 +102,6 @@ private val HeroFade = Brush.verticalGradient(
     1f to Color.Transparent
 )
 
-/** Room under the photo for the name and audience. */
-private val HeroTextSpace = 84.dp
 private val HeroPhotoMaxHeight = 520.dp
 
 /**
@@ -152,7 +150,6 @@ fun ArtistScreen(
     onBack: () -> Unit,
     isInListenTogetherRoom: Boolean = false,
     onRecommendToRoom: ((Track) -> Unit)? = null,
-    openingArtworkKey: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -168,7 +165,13 @@ fun ArtistScreen(
     val pageBackground = MaterialTheme.dynamicBackground
     val listState = rememberLazyListState()
     val headerBlur = rememberScrollHeaderBlur()
-    var titleBottom by remember(artistPage.artist.id, artistPage.artist.name) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+    var listTop by remember { mutableFloatStateOf(Float.NaN) }
+    var barBottom by remember { mutableFloatStateOf(Float.NaN) }
+    val titlePillVisible by rememberDetailTitlePillVisibility(
+        listState, "actions", headerIndex = 1,
+        listTopInRoot = { listTop },
+        toolbarBottomInRoot = { barBottom }
+    )
     // Records the list alone, so the pinned bar's glass bends the page without sampling itself.
     val contentBackdrop = rememberLayerBackdrop()
 
@@ -214,6 +217,7 @@ fun ArtistScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { listTop = it.positionInRoot().y }
                 .layerBackdrop(contentBackdrop)
                 .scrollHeaderSource(headerBlur),
             contentPadding = bottomChromePadding(),
@@ -222,12 +226,10 @@ fun ArtistScreen(
             item(key = "hero", contentType = "hero") {
                 ArtistHero(
                     artistPage = artistPage,
-                    openingArtworkKey = openingArtworkKey,
                     audience = listOfNotNull(
                         artistPage.monthlyAudience.takeIf { contentSettings.showMonthlyListeners },
                         artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
                     ).joinToString(" · "),
-                    titleModifier = Modifier.onGloballyPositioned { titleBottom = it.positionInRoot().y + it.size.height },
                     parallaxOffset = {
                         if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f
                     }
@@ -396,7 +398,8 @@ fun ArtistScreen(
             listState = listState,
             title = artistPage.artist.name,
             artwork = artistPage.artist.thumbnail ?: artistPage.bannerUrl,
-            titleBottom = { titleBottom },
+            titlePillVisible = titlePillVisible,
+            onBarBottomChanged = { barBottom = it },
             onBack = onBack,
             onShare = {
                 val sendIntent = Intent().apply {
@@ -512,9 +515,7 @@ fun ArtistScreen(
 @Composable
 private fun ArtistHero(
     artistPage: ArtistPage,
-    openingArtworkKey: String?,
     audience: String,
-    titleModifier: Modifier,
     parallaxOffset: () -> Float
 ) {
     val context = LocalContext.current
@@ -529,16 +530,28 @@ private fun ArtistHero(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Square like the photos themselves, so nothing is cropped, with the text below it on the blur.
     val photoHeight = maxWidth.coerceAtMost(HeroPhotoMaxHeight)
-    val artworkMotion = if (openingArtworkKey != null) {
-        detailArtworkArrival(openingArtworkKey, 0.dp, active = true, artworkHeight = photoHeight)
-    } else Modifier
-    Box(Modifier.fillMaxWidth().height(photoHeight + HeroTextSpace)) {
-        // The photo fades to nothing instead of to a colour, so it melts into the page's own
-        // background on both themes, including the glass page's glow.
+    val density = LocalDensity.current
+    val photoWidthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
+    val photoHeightPx = with(density) { photoHeight.roundToPx().coerceAtLeast(1) }
+    val highResUrl = getHighResArtworkUrl(banner)
+    var useOriginalPhoto by remember(banner) { mutableStateOf(false) }
+    val photoUrl = if (useOriginalPhoto) banner else highResUrl ?: banner
+    val photoRequest = remember(context, photoUrl, photoWidthPx, photoHeightPx) {
+        ImageRequest.Builder(context)
+            .data(photoUrl)
+            .size(photoWidthPx, photoHeightPx)
+            .build()
+    }
+    var displayedPhoto by remember { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
+    rememberAsyncImagePainter(
+        photoRequest,
+        onSuccess = { displayedPhoto = it.painter },
+        onError = { if (photoUrl != banner) useOriginalPhoto = true }
+    )
+    Box(Modifier.fillMaxWidth()) {
         Box(
             Modifier
-                .fillMaxSize()
-                .then(artworkMotion)
+                .matchParentSize()
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
                     translationY = parallaxOffset() * .45f
@@ -548,43 +561,27 @@ private fun ArtistHero(
                     drawRect(brush = HeroFade, blendMode = BlendMode.DstIn)
                 }
         ) {
-            // The old photo stays underneath while a better one fades in, so the swap never blinks.
-            Crossfade(targetState = banner, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "artistPhoto") { photo ->
-                Box(Modifier.fillMaxSize()) {
-                    if (!photo.isNullOrBlank()) {
-                        val highResPhoto = getHighResArtworkUrl(photo) ?: photo
-                        val request = ImageRequest.Builder(context)
-                            .data(highResPhoto)
-                            .crossfade(true)
-                            .build()
-                        // Blur only on Android 12 and up; below that the photo fades to the page.
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                            AsyncImage(
-                                model = request,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().blur(48.dp, BlurredEdgeTreatment.Rectangle)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(photoHeight)
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                .drawWithContent {
-                                    drawContent()
-                                    drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
-                                }
-                        ) {
-                            if (highResPhoto != photo) {
-                                AsyncImage(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            }
-                            AsyncImage(request, artistPage.artist.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        }
-                    } else {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer))
-                    }
+            val photo = displayedPhoto
+            if (photo == null) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer))
+            } else {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    Image(
+                        photo, null,
+                        Modifier.fillMaxSize().blur(48.dp, BlurredEdgeTreatment.Rectangle),
+                        contentScale = ContentScale.Crop
+                    )
                 }
+                Image(
+                    photo, artistPage.artist.name,
+                    Modifier.fillMaxWidth().height(photoHeight)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
+                        },
+                    contentScale = ContentScale.Crop
+                )
             }
             // Calms a bright blur so the name stays readable.
             Box(
@@ -603,26 +600,27 @@ private fun ArtistHero(
             )
         }
 
-        Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().softenWhenLeaving().padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = artistPage.artist.name,
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 40.sp,
-                lineHeight = 44.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = titleModifier
-            )
-            if (audience.isNotBlank()) {
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(photoHeight + 8.dp))
+            Column(
+                Modifier.fillMaxWidth().softenWhenLeaving().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = artistPage.artist.name,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 40.sp,
+                    lineHeight = 44.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = audience,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1139,30 +1137,34 @@ internal fun BoxScope.ArtworkFloatingButtons(
     listState: LazyListState,
     title: String,
     artwork: String?,
-    titleBottom: () -> Float,
+    titlePillVisible: Boolean,
     onBack: () -> Unit,
     onShare: () -> Unit,
     onMore: (() -> Unit)? = null,
     /** For a page that runs behind the status bar, where the system inset is already used up. */
-    topInset: androidx.compose.ui.unit.Dp = 0.dp
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
+    overArtwork: Boolean = true,
+    onBarBottomChanged: (Float) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val glass = rememberPageHeaderGlass(backdrop)
     val shape = RoundedCornerShape(23.dp)
-    var barBottom by remember { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
-    val currentTitleBottom by rememberUpdatedState(titleBottom)
-    val collapsed by remember(listState) {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || currentTitleBottom() <= barBottom }
-    }
     val trailingButtonsWidth = if (onMore == null) 56.dp else 112.dp
 
     CollapsedArtworkTitle(
-        visible = collapsed,
+        visible = titlePillVisible,
         title = title,
         chipModifier = if (glass != null) {
-            Modifier.liquidGlass(glass, shape, tint = glassBarTint(glass.isDark), blurRadius = ARTWORK_GLASS_BLUR, vibrant = false)
+            Modifier.liquidGlass(
+                glass,
+                shape,
+                tint = if (overArtwork) glassBarTint(glass.isDark) else com.auralis.music.ui.glass.glassSurfaceTint(glass.isDark),
+                blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 20.dp,
+                vibrant = !overArtwork
+            )
         } else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, shape),
-        textColor = if (glass != null) Color.White else MaterialTheme.colorScheme.onSurface,
+        textColor = if (glass == null) MaterialTheme.colorScheme.onSurface
+            else if (overArtwork) Color.White else com.auralis.music.ui.glass.glassContentColor(glass.isDark),
         onClick = { scope.launch { listState.animateScrollToItem(0) } },
         cover = { ArtworkCard(url = artwork.orEmpty(), modifier = Modifier.fillMaxSize(), cornerRadius = 9.dp, elevation = 0.dp) },
         modifier = Modifier.align(Alignment.TopStart)
@@ -1176,13 +1178,15 @@ internal fun BoxScope.ArtworkFloatingButtons(
             .statusBarsPadding()
             .padding(top = topInset)
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)
-            .onGloballyPositioned { barBottom = it.positionInRoot().y + it.size.height },
+            .onGloballyPositioned {
+                onBarBottomChanged(it.positionInRoot().y + it.size.height)
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        com.auralis.music.ui.glass.FloatingPageButton(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop, overArtwork = true, onClick = onBack)
+        com.auralis.music.ui.glass.FloatingPageButton(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop, overArtwork = overArtwork, onClick = onBack)
         Spacer(Modifier.weight(1f))
-        com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.Share, str(R.string.share), backdrop, overArtwork = true, onClick = onShare)
-        if (onMore != null) com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.MoreVert, str(R.string.options), backdrop, overArtwork = true, onClick = onMore)
+        com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.Share, str(R.string.share), backdrop, overArtwork = overArtwork, onClick = onShare)
+        if (onMore != null) com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.MoreVert, str(R.string.options), backdrop, overArtwork = overArtwork, onClick = onMore)
     }
 }

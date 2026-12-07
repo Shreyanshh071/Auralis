@@ -37,7 +37,6 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.graphics.Brush
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,7 +58,6 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import sh.calvin.reorderable.rememberScroller
 import com.auralis.music.ui.components.QueueTrackItem
 import com.auralis.music.ui.components.createQueueTrackItem
-import com.auralis.music.ui.components.syncLocalQueueWithSnapshot
 import com.auralis.music.domain.model.QueueOperations
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -67,7 +65,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -2848,8 +2845,15 @@ internal fun ClassicQueueContent(
 
                 // Existing queueListState passed in from caller preserves scroll position across tab switches
 
-                var startDragIndex by remember { mutableIntStateOf(-1) }
+                val queueReorder = remember { PlayerQueueReorder() }
                 var lastDragEndTime by remember { mutableLongStateOf(0L) }
+
+                val playingTrack = uiState.currentTrack
+                val liveActiveQueueIndex = if (playingTrack == null) 0 else QueueOperations.findActiveTrackIndex(
+                    queue = queueSnapshot,
+                    currentTrack = playingTrack,
+                    currentIndex = queueCurrentIndex
+                ).coerceAtLeast(0)
 
                 val edgeScrollSpeed = with(density) { 45.dp.toPx() }
                 val scroller = rememberScroller(
@@ -2860,32 +2864,16 @@ internal fun ClassicQueueContent(
                     lazyListState = queueListState,
                     scroller = scroller
                 ) { from, to ->
-                    // Keys, not list positions: the section headers sit between the songs.
-                    val fromIndex = localQueue.indexOfFirst { it.instanceId == from.key }
-                    val toIndex = localQueue.indexOfFirst { it.instanceId == to.key }
-                    if (!queueLocked && fromIndex in localQueue.indices && toIndex in localQueue.indices) {
-                        localQueue.add(toIndex, localQueue.removeAt(fromIndex))
+                    if (!queueLocked && queueReorder.move(from.key, to.key, localQueue)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
 
-                LaunchedEffect(queueSnapshot) {
-                    syncLocalQueueWithSnapshot(localQueue, queueSnapshot, reorderableLazyListState.isAnyItemDragging)
-                }
+                SyncPlayerQueueOrder(queueReorder, localQueue, queueSnapshot)
 
-                // History contains only queue occurrences that actually played, as on desktop.
-                val playingTrack = uiState.currentTrack
-                val activeQueueIndex by remember(localQueue, playingTrack, queueCurrentIndex) {
-                    derivedStateOf {
-                        if (playingTrack == null) 0
-                        else QueueOperations.findActiveTrackIndex(
-                            queue = localQueue.map { it.track },
-                            currentTrack = playingTrack,
-                            currentIndex = queueCurrentIndex
-                        ).coerceAtLeast(0)
-                    }
-                }
-                val historyIndices = (0 until activeQueueIndex).filter { it in uiState.listenedQueueIndices }
+                val activeQueueIndex = queueReorder.currentIndex(liveActiveQueueIndex)
+                val listened = queueReorder.listenedIndices(uiState.listenedQueueIndices)
+                val historyIndices = (0 until activeQueueIndex).filter { it in listened }
                 val historyItems = historyIndices.mapNotNull { localQueue.getOrNull(it) }
                 val historyCount = historyItems.size
                 val continueHeaderIndex = if (historyCount > 0) historyCount + 1 else 0
@@ -2899,7 +2887,8 @@ internal fun ClassicQueueContent(
                 // in the same list and give its end only the space needed to reach the normal
                 // queue position. History stays before it and is revealed only by scrolling up.
                 LaunchedEffect(queueListState, historyCount, localQueue.size) {
-                    snapshotFlow { queueListState.layoutInfo }.collect { info ->
+                    snapshotFlow { if (queueReorder.isDragging) null else queueListState.layoutInfo }.collect { info ->
+                        if (info == null) return@collect
                         if (info.totalItemsCount == 0) return@collect
                         viewportHeightPx = info.viewportSize.height
                         val header = info.visibleItemsInfo.firstOrNull { it.index == continueHeaderIndex }
@@ -2920,7 +2909,7 @@ internal fun ClassicQueueContent(
                     queueListState.scrollToItem(continueHeaderIndex)
                 }
                 LaunchedEffect(extraBottomPaddingPx) {
-                    if (extraBottomPaddingPx > 0 && !userScrolledQueue) {
+                    if (extraBottomPaddingPx > 0 && !userScrolledQueue && !queueReorder.isDragging) {
                         queueListState.scrollToItem(continueHeaderIndex)
                     }
                 }
@@ -2945,6 +2934,7 @@ internal fun ClassicQueueContent(
                     // jumped). Only if the header has really left the screen, e.g. History was
                     // scrolled into view, glide back to it.
                     kotlinx.coroutines.delay(PlayerTransitionMotion.QueuePlacementMillis.toLong() + 40L)
+                    if (queueReorder.isDragging || queueReorder.pending != null) return@LaunchedEffect
                     // Continue Playing belongs at the top once the song has changed; glide it there
                     // if History is showing above it (or it has left the screen).
                     val target = latestContinueHeaderIndex
@@ -3039,20 +3029,25 @@ internal fun ClassicQueueContent(
                         val item = queueItem.track
                         val isCurrent = localQueue.getOrNull(activeQueueIndex)?.instanceId == queueItem.instanceId
                         val primaryColor = MaterialTheme.colorScheme.primary
+                        val showDragHandle = !queueLocked && !inHistory && !isCurrent && onReorderQueue != null
+                        val canDrag = showDragHandle && queueReorder.pending == null
 
                         ReorderableItem(
                             state = reorderableLazyListState,
                             key = queueItem.instanceId,
+                            enabled = canDrag,
                             animateItemModifier = Modifier.animateItem(
                                 fadeInSpec = null,
                                 // A song that has just become History jumps straight to its place
                                 // above (off screen) instead of sliding up through the songs below.
-                                placementSpec = if (inHistory) null else PlayerTransitionMotion.queuePlacement,
+                                placementSpec = when {
+                                    inHistory -> null
+                                    queueLocked -> PlayerTransitionMotion.queuePlacement
+                                    else -> PlayerTransitionMotion.queueDragPlacement
+                                },
                                 fadeOutSpec = null
                             )
                         ) { isDragging ->
-                            var isHandleHeld by remember { mutableStateOf(false) }
-                            var isRowHeld by remember { mutableStateOf(false) }
                             // This row's position in the real queue (the same song can appear twice).
                             fun queuePosition(): Int {
                                 val localIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
@@ -3060,7 +3055,7 @@ internal fun ClassicQueueContent(
                                 val occurrence = localQueue.take(localIndex).count { it.track.id == item.id }
                                 return queueSnapshot.indices.filter { queueSnapshot[it].id == item.id }.getOrNull(occurrence) ?: localIndex
                             }
-                            val swipeEnabled = !isCurrent && !queueLocked && !reorderableLazyListState.isAnyItemDragging
+                            val swipeEnabled = !isCurrent && queueLocked && !reorderableLazyListState.isAnyItemDragging
                             // Swipe right: play this song next. Swipe left: take it out of the queue.
                             com.auralis.music.ui.components.SwipeableTrackContainer(
                                 onPlayNext = if (swipeEnabled && onReorderQueue != null) {
@@ -3095,43 +3090,17 @@ internal fun ClassicQueueContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(queueItemShape)
-                                    .pointerInput(queueItem.instanceId, queueLocked) {
-                                        if (queueLocked) return@pointerInput
-                                        awaitEachGesture {
-                                            awaitFirstDown(requireUnconsumed = false)
-                                            var longPressed = false
-                                            try {
-                                                withTimeout(350L) {
-                                                    waitForUpOrCancellation()
-                                                }
-                                            } catch (_: TimeoutCancellationException) {
-                                                longPressed = true
-                                                isRowHeld = true
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            }
-                                            if (longPressed) {
-                                                waitForUpOrCancellation()
-                                                isRowHeld = false
-                                            }
-                                        }
-                                    }
                                     .then(
-                                        if (!queueLocked) {
+                                        if (canDrag) {
                                             Modifier.longPressDraggableHandle(
                                                 enabled = true,
                                                 onDragStarted = {
-                                                    isRowHeld = true
-                                                    startDragIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
+                                                    userScrolledQueue = true
+                                                    queueReorder.start(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                 },
                                                 onDragStopped = {
-                                                    isRowHeld = false
                                                     lastDragEndTime = System.currentTimeMillis()
-                                                    val finalIdx = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
-                                                    val startIdx = startDragIndex
-                                                    if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                        onReorderQueue?.invoke(startIdx, finalIdx)
-                                                    }
-                                                    startDragIndex = -1
+                                                    queueReorder.finish(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                 }
                                             )
                                         } else {
@@ -3211,34 +3180,19 @@ internal fun ClassicQueueContent(
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                if (!queueLocked) {
+                                if (showDragHandle) {
                                     Box(
                                         modifier = Modifier
                                             .size(40.dp)
-                                            .pointerInput(queueItem.instanceId) {
-                                                awaitEachGesture {
-                                                    awaitFirstDown(requireUnconsumed = false)
-                                                    isHandleHeld = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    waitForUpOrCancellation()
-                                                    isHandleHeld = false
-                                                }
-                                            }
                                             .draggableHandle(
+                                                enabled = canDrag,
                                                 onDragStarted = {
-                                                    isHandleHeld = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    startDragIndex = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
+                                                    userScrolledQueue = true
+                                                    queueReorder.start(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, uiState.listenedQueueIndices)
                                                 },
                                                 onDragStopped = {
-                                                    isHandleHeld = false
                                                     lastDragEndTime = System.currentTimeMillis()
-                                                    val finalIdx = localQueue.indexOfFirst { it.instanceId == queueItem.instanceId }
-                                                    val startIdx = startDragIndex
-                                                    if (startIdx != -1 && finalIdx != -1 && startIdx != finalIdx) {
-                                                        onReorderQueue?.invoke(startIdx, finalIdx)
-                                                    }
-                                                    startDragIndex = -1
+                                                    queueReorder.finish(queueItem.instanceId, queueSnapshot, localQueue, liveActiveQueueIndex, onReorderQueue)
                                                 }
                                             ),
                                         contentAlignment = Alignment.Center
