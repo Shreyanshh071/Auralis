@@ -176,7 +176,7 @@ internal fun Material3MiniPlayerView(
                 isPlaying = isPlaying
             )
         }
-        Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
+        Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark, strength = 0.88f, cornerRadius = 32.dp))
         Row(
             modifier = Modifier
                 .fillMaxSize()

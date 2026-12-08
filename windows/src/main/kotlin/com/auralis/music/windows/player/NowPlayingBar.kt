@@ -143,9 +143,6 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
     val colors = MaterialTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val backdropIsDark = colors.background.luminance() < 0.5f
-    val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-    val covered by com.auralis.music.windows.media.WindowOcclusion.covered
-    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
 
     Box(
         modifier = Modifier
@@ -158,7 +155,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 .fillMaxSize()
                 .clipToBounds()
                 .background(colors.surface)
-                .winterDockFrost(isDark = isDark)
+                .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_RIGHT, strength = 0.90f, cornerRadius = 0.dp)
                 .padding(horizontal = 20.dp)
         ) {
             if (controller == null) {
@@ -339,11 +336,9 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
         WinterDockSnowOverlay(
             isDark = isDark,
             backdropIsDark = backdropIsDark,
-            active = controller != null && visualsActive && !covered,
-            reducedMotion = reducedMotion,
+            active = false,
+            showFallingSnow = false,
             cornerRadius = 0.dp,
-            entryBandHeight = 7.dp,
-            flakeCount = 26,
             modifier = Modifier.matchParentSize()
         )
     }

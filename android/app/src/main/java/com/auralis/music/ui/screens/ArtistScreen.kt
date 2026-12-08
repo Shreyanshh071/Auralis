@@ -80,6 +80,7 @@ import com.auralis.music.ui.library.CollapsedArtworkTitle
 import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
+import com.auralis.music.ui.theme.detailArtworkArrival
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
@@ -150,6 +151,7 @@ fun ArtistScreen(
     onBack: () -> Unit,
     isInListenTogetherRoom: Boolean = false,
     onRecommendToRoom: ((Track) -> Unit)? = null,
+    openingArtworkKey: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -226,6 +228,7 @@ fun ArtistScreen(
             item(key = "hero", contentType = "hero") {
                 ArtistHero(
                     artistPage = artistPage,
+                    openingArtworkKey = openingArtworkKey,
                     audience = listOfNotNull(
                         artistPage.monthlyAudience.takeIf { contentSettings.showMonthlyListeners },
                         artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
@@ -515,6 +518,7 @@ fun ArtistScreen(
 @Composable
 private fun ArtistHero(
     artistPage: ArtistPage,
+    openingArtworkKey: String?,
     audience: String,
     parallaxOffset: () -> Float
 ) {
@@ -530,6 +534,7 @@ private fun ArtistHero(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Square like the photos themselves, so nothing is cropped, with the text below it on the blur.
     val photoHeight = maxWidth.coerceAtMost(HeroPhotoMaxHeight)
+    val artworkArrival = openingArtworkKey?.let { detailArtworkArrival(it, 0.dp, active = true) } ?: Modifier
     val density = LocalDensity.current
     val photoWidthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
     val photoHeightPx = with(density) { photoHeight.roundToPx().coerceAtLeast(1) }
@@ -572,16 +577,21 @@ private fun ArtistHero(
                         contentScale = ContentScale.Crop
                     )
                 }
-                Image(
-                    photo, artistPage.artist.name,
-                    Modifier.fillMaxWidth().height(photoHeight)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
-                        },
-                    contentScale = ContentScale.Crop
-                )
+            }
+            // Measure the final photo slot even while the full-resolution image loads.
+            Box(Modifier.fillMaxWidth().height(photoHeight).then(artworkArrival)) {
+                if (photo != null) {
+                    Image(
+                        photo, artistPage.artist.name,
+                        Modifier.matchParentSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
+                            },
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
             // Calms a bright blur so the name stays readable.
             Box(

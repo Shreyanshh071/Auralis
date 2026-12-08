@@ -22,7 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.auralis.music.windows.player.FrostCorner
+import com.auralis.music.windows.player.winterDockFrost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -38,8 +41,11 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
     shortcutScrollState: androidx.compose.foundation.ScrollState = rememberScrollState(), shortcuts: @Composable () -> Unit = {},
     modifier: Modifier = Modifier, contentBottomInset: androidx.compose.ui.unit.Dp = 0.dp) {
     val colours = MaterialTheme.colorScheme
+    val isDark = colours.surface.luminance() < 0.5f
     // The tint fills the whole panel (it wraps the Up Next card); only the content stops above the card.
-    Column(modifier.fillMaxSize().background(colours.surface).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
+    Column(modifier.fillMaxSize().background(colours.surface)
+        .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_LEFT, strength = 0.85f, cornerRadius = 12.dp)
+        .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!collapsed) Text(desktopText("Auralis"), Modifier.weight(1f).padding(start = 12.dp), fontSize = 18.sp)
             IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {

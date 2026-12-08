@@ -31,12 +31,13 @@ fun nowPlayingEmbed(item: QueuedTrack, player: GuildPlayer): MessageEmbed {
     val duration = player.durationMs.takeIf { it > 0 } ?: (track.duration * 1000)
     return EmbedBuilder().setColor(AURALIS_COLOR)
         .setAuthor(if (player.paused) "⏸️ Paused" else "🎶 Now playing")
-        .setTitle(track.title.take(MessageEmbed.TITLE_MAX_LENGTH), "https://music.youtube.com/watch?v=${track.id}")
+        .setTitle(track.title.take(MessageEmbed.TITLE_MAX_LENGTH), item.originalLink ?: "https://music.youtube.com/watch?v=${track.id}")
         .setDescription(track.artist.escapedMarkdown())
         .setThumbnail(track.thumbnail.takeIf { it.startsWith("http") })
         .addField("⏱️ Length", formatTime(duration), true)
         .addField("🙋 Requested by", item.requestedBy?.escapedMarkdown() ?: "📻 Autoplay", true)
         .addField("⏭️ Up next", player.upcoming.firstOrNull()?.track?.title?.escapedMarkdown()?.take(100) ?: "Nothing queued", true)
+        .apply { player.playbackSource?.let { addField("🔊 Audio source", it, true) } }
         .build()
 }
 

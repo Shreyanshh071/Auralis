@@ -59,6 +59,7 @@ class GuildPlayer(
     val volume: Int get() = audio.volume
     val positionMs: Long get() = audio.playingTrack?.position ?: 0L
     val durationMs: Long get() = audio.playingTrack?.duration ?: 0L
+    val playbackSource: String? get() = audio.playingTrack?.userData as? String
     @get:Synchronized val current: QueuedTrack? get() = queue.current
     @get:Synchronized val upcoming: List<QueuedTrack> get() = queue.tracks
     var loop: LoopMode
@@ -210,13 +211,13 @@ class GuildPlayer(
     private var lastPlayed: QueuedTrack? = null
 
     private suspend fun load(item: QueuedTrack, generation: Long) {
-        val url = runCatching { catalog.streamUrl(item.track) }
+        val stream = runCatching { catalog.stream(item.track) }
             .onFailure { Log.w(TAG, "Lookup failed for ${item.track.id}: ${it.message}") }.getOrNull()
-        if (url == null) return failed(item, generation)
-        manager.loadItemOrdered(this, url, object : AudioLoadResultHandler {
-            override fun trackLoaded(track: AudioTrack) = start(item, track, generation)
+        if (stream == null) return failed(item, generation)
+        manager.loadItemOrdered(this, stream.url, object : AudioLoadResultHandler {
+            override fun trackLoaded(track: AudioTrack) = start(item, track, stream.source, generation)
             override fun playlistLoaded(playlist: AudioPlaylist) {
-                playlist.tracks.firstOrNull()?.let { start(item, it, generation) } ?: failed(item, generation)
+                playlist.tracks.firstOrNull()?.let(::trackLoaded) ?: failed(item, generation)
             }
             override fun noMatches() = failed(item, generation)
             override fun loadFailed(exception: FriendlyException) {
@@ -229,11 +230,11 @@ class GuildPlayer(
     /** Songs that failed back to back; a long run means every song will, so the queue stops. */
     private var failuresInARow = 0
 
-    @Synchronized private fun start(item: QueuedTrack, track: AudioTrack, generation: Long) {
+    @Synchronized private fun start(item: QueuedTrack, track: AudioTrack, source: String, generation: Long) {
         if (generation != this.generation) return
         failuresInARow = 0
         lastPlayed = item
-        track.userData = item
+        track.userData = source
         audio.playTrack(track)
         messages.nowPlaying(item, this)
     }

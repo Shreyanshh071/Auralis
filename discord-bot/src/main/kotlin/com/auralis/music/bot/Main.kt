@@ -43,11 +43,11 @@ fun main(args: Array<String>) {
         registerSourceManager(HttpAudioSourceManager())
         configuration.resamplingQuality = AudioConfiguration.ResamplingQuality.HIGH
     }
-    val catalog = AuralisCatalog()
+    val catalog = AuralisCatalog(botSetting("MUSICLINK_API_KEY"))
 
     if (args.firstOrNull() == "--check") exitProcess(if (check(args.drop(1).joinToString(" "), catalog, manager)) 0 else 1)
 
-    val token = System.getenv("DISCORD_BOT_TOKEN")?.takeIf { it.isNotBlank() } ?: dotEnv("DISCORD_BOT_TOKEN")
+    val token = botSetting("DISCORD_BOT_TOKEN")
     if (token.isNullOrBlank()) {
         System.err.println("Set DISCORD_BOT_TOKEN in the environment or in a .env file here.")
         exitProcess(1)
@@ -77,17 +77,22 @@ fun main(args: Array<String>) {
 
 /** Finds, resolves and decodes a song the way a server's player would, and reports each step. */
 private fun check(query: String, catalog: AuralisCatalog, manager: AudioPlayerManager): Boolean = runBlocking {
-    val selection = catalog.select(query.ifBlank { "Never Gonna Give You Up" })
+    val selection = try {
+        catalog.select(query.ifBlank { "Never Gonna Give You Up" })
+    } catch (error: MusicLinkException) {
+        println("LINK -> ${error.message}")
+        return@runBlocking false
+    }
     selection?.playlistTitle?.let { println("PLAYLIST -> $it: ${selection.tracks.size} songs") }
     val track = selection?.tracks?.firstOrNull()
     println("SEARCH -> ${track?.let { "${if (it.isMusicVideo) "video" else "song"}: ${it.title} by ${it.artist} (${it.id})" } ?: "nothing"}")
     if (track == null) return@runBlocking false
-    val url = catalog.streamUrl(track)
-    println("STREAM -> ${if (url == null) "none" else "ok"}")
-    if (url == null) return@runBlocking false
+    val stream = catalog.stream(track)
+    println("STREAM -> ${stream?.let { "ok (${it.source})" } ?: "none"}")
+    if (stream == null) return@runBlocking false
 
     val loaded = CompletableFuture<AudioTrack?>()
-    manager.loadItem(url, object : AudioLoadResultHandler {
+    manager.loadItem(stream.url, object : AudioLoadResultHandler {
         override fun trackLoaded(track: AudioTrack) { loaded.complete(track) }
         override fun playlistLoaded(playlist: AudioPlaylist) { loaded.complete(playlist.tracks.firstOrNull()) }
         override fun noMatches() { loaded.complete(null) }
@@ -112,6 +117,7 @@ private fun check(query: String, catalog: AuralisCatalog, manager: AudioPlayerMa
     frames >= CHECK_FRAMES
 }
 
-private fun dotEnv(key: String): String? = sequenceOf(File(".env"), File("../.env")).firstOrNull { it.isFile }
+private fun botSetting(key: String): String? = System.getenv(key)?.trim()?.takeIf(String::isNotBlank)
+    ?: sequenceOf(File(".env"), File("../.env")).firstOrNull { it.isFile }
     ?.readLines()?.firstOrNull { it.trim().startsWith("$key=") }
-    ?.substringAfter('=')?.trim()?.trim('"')
+    ?.substringAfter('=')?.trim()?.trim('"')?.takeIf(String::isNotBlank)

@@ -153,9 +153,12 @@ internal class PlaylistCascade(private val scope: CoroutineScope) {
     /** First list index of the ripple: rows above it are already in place. */
     var baseIndex by mutableStateOf(0)
         private set
+    var includesHeader by mutableStateOf(true)
+        private set
 
-    fun play(fromIndex: Int = 0) {
+    fun play(fromIndex: Int = 0, includeHeader: Boolean = true) {
         baseIndex = fromIndex
+        includesHeader = includeHeader
         scope.launch {
             clock.snapTo(0f)
             clock.animateTo(1f, tween(TOTAL_MS, easing = LinearEasing))
@@ -189,7 +192,6 @@ internal fun rememberPlaylistCascade(): PlaylistCascade {
 internal fun Modifier.playlistCascadeLayer(cascade: PlaylistCascade, rank: () -> Int, risePx: Float): Modifier =
     graphicsLayer {
         val p = cascade.progress(rank())
-        if (p >= 1f) return@graphicsLayer
         alpha = p
         translationY = (1f - p) * risePx
         val s = 0.97f + 0.03f * p

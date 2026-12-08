@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -790,9 +791,14 @@ fun AuralisDesktopApp(
         Surface(modifier = Modifier.fillMaxSize().handCursorRoot().then(
             if (showSignIn) Modifier.blur(18.dp) else Modifier
         ), color = MaterialTheme.colorScheme.background) {
+            val windowVisualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+            val windowCovered by com.auralis.music.windows.media.WindowOcclusion.covered
+            val appSnowDark = MaterialTheme.colorScheme.background.luminance() < 0.5f ||
+                drawPlayer || destination == DesktopDestination.WRAPPED
+            Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(
                 com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                    (com.auralis.music.ui.player.LocalPlaybackVisualsActive.current && !drawPlayer)
+                    (windowVisualsActive && !drawPlayer)
             ) {
             Column(Modifier.fillMaxSize().drawWithContent {
                 // Preserve Home's state/scroll position, but don't redraw its
@@ -1244,6 +1250,14 @@ fun AuralisDesktopApp(
                     )
                 }
             }
+        }
+            com.auralis.music.windows.player.WinterAppSnowOverlay(
+                isDark = appSnowDark,
+                active = windowVisualsActive && !windowCovered,
+                reducedMotion = reducedMotion,
+                flakeCount = 185,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
     }

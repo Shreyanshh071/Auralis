@@ -138,7 +138,7 @@ Type these in any channel the bot can read. Upper or lower case both work.
 | Command | What it does |
 | --- | --- |
 | `auplay` | Play or queue a random mix of up to 10 songs from YouTube Music |
-| `auplay <song or link>` | Play or queue a song, or a whole playlist or album link |
+| `auplay <song or link>` | Play or queue a song, a matching album, or a YouTube playlist |
 | `auplay shuffle <link>` | Same, with the playlist or album shuffled; a single song just plays |
 | `auplaynext <song or link>` | Play next, at the front of the queue; also takes `shuffle` |
 | `auplaylist <name>` | Find a YouTube Music playlist and queue it |
@@ -156,3 +156,12 @@ Type these in any channel the bot can read. Upper or lower case both work.
 Commands and buttons that change playback or the queue only work for people in the bot's voice channel. Anyone can use `aucommands`, `ausearch`, `auqueue`, `aunp` and `aulyrics`, which only show information. The bot leaves after 5 minutes idle: nothing playing, paused, or nobody else in the channel.
 
 Playlists can be public or unlisted. Private playlists can't load, because the bot has no YouTube account. YouTube's auto-generated Mix links play only the linked song.
+
+### Links from other music apps
+
+Set `MUSICLINK_API_KEY` to a key from [MusicLink](https://musiclink.one/docs) and restart the bot. Use the repo `.env` for a local run, `/etc/auralis-discord-bot.env` for systemd, or `discord-bot/deploy/.env` for Docker. For an existing Windows scheduled task, add the key to `%ProgramData%\AuralisDiscordBot\.env` before restarting it. Recreate the Docker container after changing its environment file.
+
+- Paste a public Spotify, Apple Music, JioSaavn, SoundCloud, Deezer, TIDAL, Amazon Music, Qobuz, or other supported app link after `auplay` or `auplaynext`. Common short share links work when MusicLink can resolve them. The bot sends the link to MusicLink for catalog lookup.
+- The bot checks the recording against Auralis's playback catalog. `aunp` links back to the request and shows which source is supplying audio. When a match is unavailable, search for the title and artist to see the available options.
+- An album queues when it has a matching YouTube Music album. `auplay shuffle <link>` shuffles those tracks. Playlist import currently accepts YouTube and YouTube Music links.
+- The first lookup can take several seconds. The music-link service has its own quota. YouTube links and text searches work without the key.

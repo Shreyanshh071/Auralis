@@ -11,15 +11,18 @@ class WinterMiniPlayerSnowTest {
 
     @Test
     fun `snow flakes stay bounded and stratified across horizontal span`() {
-        val flakes = createMiniSnowFlakes(16)
-        assertEquals(16, flakes.size)
-        assertTrue(flakes.all { it.xFraction in 0.0f..1.0f })
-        assertTrue(flakes.all { it.yPhase in 0.0f..1.0f })
-        assertTrue(flakes.all { it.radiusDp in 0.7f..2.2f })
-        assertTrue(flakes.all { it.speedDpPerSec > 0f && it.baseAlpha in 0.1f..0.75f })
-        // Stratified sampling guarantees both halves have particles.
-        assertTrue(flakes.count { it.xFraction < 0.5f } >= 6)
-        assertTrue(flakes.count { it.xFraction >= 0.5f } >= 6)
+        for (appWide in listOf(false, true)) {
+            val count = if (appWide) 96 else 18
+            val flakes = createMiniSnowFlakes(count, appWide = appWide)
+            assertEquals(count, flakes.size)
+            assertTrue(flakes.all { it.xFraction in 0.0f..1.0f })
+            assertTrue(flakes.all { it.yPhase in 0.0f..1.0f })
+            assertTrue(flakes.all { it.radiusDp in 0.7f..2.3f })
+            assertTrue(flakes.all { it.speedDpPerSec > 0f && it.baseAlpha in 0.1f..0.85f })
+            // Stratified sampling guarantees both halves have particles.
+            assertTrue(flakes.count { it.xFraction < 0.5f } >= count / 3)
+            assertTrue(flakes.count { it.xFraction >= 0.5f } >= count / 3)
+        }
     }
 
     @Test

@@ -8,13 +8,18 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.graphics.TransformOrigin
+
+internal const val DetailArtworkDurationMillis = 340
 
 /** Move only the covering page. The page underneath keeps its layout and scroll position. */
 internal fun <S> AnimatedContentTransitionScope<S>.detailPageTransition(
     isBack: Boolean,
-    reducedMotion: Boolean
+    reducedMotion: Boolean,
+    hasArtworkOpening: Boolean = false
 ): ContentTransform = when {
     reducedMotion -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     isBack -> ContentTransform(
@@ -24,9 +29,19 @@ internal fun <S> AnimatedContentTransitionScope<S>.detailPageTransition(
         targetContentZIndex = -1f,
         sizeTransform = null
     )
+    hasArtworkOpening -> ContentTransform(
+        targetContentEnter = fadeIn(tween(DetailArtworkDurationMillis, easing = FastOutSlowInEasing)),
+        initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
+        targetContentZIndex = 1f,
+        sizeTransform = null
+    )
     else -> ContentTransform(
-        targetContentEnter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 12 } +
-            fadeIn(tween(260, easing = FastOutSlowInEasing)),
+        targetContentEnter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 6 } +
+            scaleIn(
+                initialScale = .96f,
+                transformOrigin = TransformOrigin(.5f, 0f),
+                animationSpec = tween(320, easing = FastOutSlowInEasing)
+            ) + fadeIn(tween(290, easing = FastOutSlowInEasing)),
         initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
         targetContentZIndex = 1f,
         sizeTransform = null

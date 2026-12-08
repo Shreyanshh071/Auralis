@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
@@ -94,11 +95,14 @@ internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifi
     val establishedFlow = remember(playback) { playback?.establishedTrackId ?: kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }
     val establishedId by establishedFlow.collectAsState()
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))) {
-    if (com.auralis.music.ui.theme.LocalAppearanceSettings.current.dynamicTheme) {
+    val dynamicThemeOn = com.auralis.music.ui.theme.LocalAppearanceSettings.current.dynamicTheme
+    val sidebarDark = dynamicThemeOn || MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    if (dynamicThemeOn) {
         ArtworkAura(palette, Modifier.fillMaxSize().then(com.auralis.music.windows.dev.perfSkip("aura")), track.thumbnail, motionAura = motionAura)
     } else {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
     }
+    Spacer(Modifier.matchParentSize().winterDockFrost(isDark = sidebarDark, corner = FrostCorner.TOP_RIGHT, strength = 0.90f, cornerRadius = 12.dp))
     // Scrolls: the lyrics, credits and next-in-queue cards run below the cover.
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {

@@ -11,20 +11,35 @@ import com.auralis.music.desktop.playback.LocalStreamRelay
 import com.auralis.music.domain.model.LyricsData
 import com.auralis.music.domain.model.Track
 import com.auralis.music.util.Log
+import okhttp3.HttpUrl
 import java.io.IOException
 
 /** A playlist or album in a link, and the song the link pointed at, if any. */
 data class PlaylistLink(val id: String, val startVideoId: String?)
 
 /** What a request came to: one song, or a playlist's songs. */
-data class Selection(val tracks: List<Track>, val playlistTitle: String? = null, val shuffled: Boolean = false)
+data class Selection(
+    val tracks: List<Track>,
+    val playlistTitle: String? = null,
+    val shuffled: Boolean = false,
+    val originalLink: String? = null,
+    val skipped: Int = 0
+)
+
+data class PlaybackStream(val url: String, val source: String)
 
 /** The link's playlist can't be read: private, deleted, or not a playlist at all. */
 class PlaylistUnavailableException : Exception()
 
 /** What the bot asks of Auralis: the same search, stream lookup, radio and lyrics the apps use. */
-class AuralisCatalog {
-    private val innerTube = InnerTubeClient()
+class AuralisCatalog internal constructor(
+    private val innerTube: InnerTubeClient,
+    private val musicLinks: MusicLinkClient?
+) {
+    constructor(musicLinkApiKey: String? = null) : this(
+        InnerTubeClient(), musicLinkApiKey?.takeIf(String::isNotBlank)?.let { MusicLinkClient(it) }
+    )
+
     private val lyricsClient by lazy { LyricsClient() }
     private val playlists by lazy { YouTubePlaylistImporter() }
 
@@ -57,15 +72,46 @@ class AuralisCatalog {
      * nothing; throws when YouTube Music is unreachable or a playlist link can't be read.
      */
     suspend fun select(text: String): Selection? {
-        val target = withoutShuffle(text)
+        val target = withoutShuffle(text).trim().removeSurrounding("<", ">")
+        MusicLinks.external(target)?.let { return selectExternal(it, asksToShuffle(text)) }
         val link = playlistLink(target)
         if (link != null) {
             playlist(link, shuffled = asksToShuffle(text))?.let { return it }
             return fromLink(target)?.let { Selection(listOf(it)) } ?: throw PlaylistUnavailableException()
         }
         fromLink(target)?.let { return Selection(listOf(it)) }
+        if (MusicLinks.isYouTubeLink(target)) throw IOException("YouTube Music couldn't load the linked track")
+        if (target.startsWith("https://", true) || target.startsWith("http://", true) || target.startsWith("spotify:", true)) {
+            throw MusicLinkException("Couldn't open that music link. Try a public track or album link, or search by song and artist.")
+        }
         val songs = search(target) ?: throw IOException("YouTube Music couldn't be reached")
         return songs.firstOrNull()?.let { Selection(listOf(it)) }
+    }
+
+    private suspend fun selectExternal(link: HttpUrl, shuffle: Boolean): Selection {
+        if (MusicLinks.isPlaylist(link)) {
+            throw MusicLinkException("This playlist can't be imported. Try a track or album link, or a YouTube Music playlist.")
+        }
+        val lookup = musicLinks ?: throw MusicLinkException("Music-app links need a MusicLink API key on this bot. You can still search by song and artist.")
+        val match = lookup.resolve(link) ?: throw MusicLinkException("Couldn't identify the music in that link. Try the full track link or search by song and artist.")
+        val original = link.toString()
+        if (match.type == "album") {
+            val album = match.youtubeLinks.firstNotNullOfOrNull(MusicLinks::youtubeAlbumId)
+                ?.let { playlist(PlaylistLink(it, null), shuffle) }
+                ?: throw MusicLinkException("Couldn't find a matching album I can queue.")
+            return album.copy(originalLink = original, skipped = (match.trackCount - album.tracks.size).coerceAtLeast(0))
+        }
+        val recording = match.recording()?.takeIf { match.type == "track" }
+            ?: throw MusicLinkException("This link doesn't identify a song or album I can queue.")
+        val ids = match.youtubeLinks.mapNotNull(MusicLinks::youtubeVideoId).distinct()
+        val linked = if (ids.isEmpty()) null else matchRecording(recording, innerTube.getQueue(ids))
+        val track = linked ?: run {
+            val results = search("${recording.title} ${recording.artist}")
+                ?: throw MusicLinkException("Couldn't reach YouTube Music to check this recording. Try again in a moment.")
+            matchRecording(recording, results)
+        }
+            ?: throw MusicLinkException("Couldn't find a reliable match for this recording. Try another share link.")
+        return Selection(listOf(track), originalLink = original)
     }
 
     /** The song behind a YouTube or YouTube Music link, or null when [text] isn't one. */
@@ -98,7 +144,7 @@ class AuralisCatalog {
      * A loopback URL for the song's audio, trying another upload of the recording when this one
      * can't be played. The relay is what keeps YouTube serving a whole song, as it does for libVLC.
      */
-    suspend fun streamUrl(track: Track): String? {
+    suspend fun stream(track: Track): PlaybackStream? {
         val direct = DesktopStreamResolver.resolveResult(track.id)
         val (id, url) = direct.url?.let { track.id to it }
             // Another upload only helps a restricted or missing video, not a refused network.
@@ -106,8 +152,10 @@ class AuralisCatalog {
                 DesktopPlaybackMatch.alternative(track, track.id) { DesktopStreamResolver.resolve(it) } else null)
             // YouTube refusing this IP ("confirm you're not a bot") blocks every upload alike;
             // the same recording from JioSaavn still plays, as the desktop app falls back.
-            ?: return (jioSaavn(track) ?: combinedStream(track, direct))?.let { LocalStreamRelay.register(it) }
-        return LocalStreamRelay.register(url, refresh = { DesktopStreamResolver.refreshBlocking(id, it.failedUrl, it.failure) })
+            ?: return jioSaavn(track)?.let { PlaybackStream(LocalStreamRelay.register(it), "JioSaavn") }
+                ?: combinedStream(track, direct)?.let { PlaybackStream(LocalStreamRelay.register(it), "YouTube") }
+        val relay = LocalStreamRelay.register(url, refresh = { DesktopStreamResolver.refreshBlocking(id, it.failedUrl, it.failure) })
+        return PlaybackStream(relay, "YouTube")
     }
 
     /**

@@ -1,0 +1,257 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep Nordic Spruce / Frosted Pine editorial background -->
+    <radialGradient id="bg-nordic" cx="26%" cy="20%" r="92%" fx="20%" fy="16%">
+      <stop offset="0%" stop-color="#22453B"/>
+      <stop offset="45%" stop-color="#122721"/>
+      <stop offset="82%" stop-color="#0B1815"/>
+      <stop offset="100%" stop-color="#07100E"/>
+    </radialGradient>
+
+    <radialGradient id="nordic-aura" cx="50%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#356859" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0B1815" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Fresh sculpted snow with cool icy-blue underside depth -->
+    <linearGradient id="snow-cap" x1="35%" y1="0%" x2="55%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#F3F8FB"/>
+      <stop offset="100%" stop-color="#BDDAE8"/>
+    </linearGradient>
+
+    <!-- Translucent glacial icicle -->
+    <linearGradient id="icicle-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#D7ECF7" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#9AC6DF" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <!-- Classic serrated holly leaf gradients -->
+    <linearGradient id="holly-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4D916E"/>
+      <stop offset="100%" stop-color="#295E44"/>
+    </linearGradient>
+    <linearGradient id="holly-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B7959"/>
+      <stop offset="100%" stop-color="#1E4733"/>
+    </linearGradient>
+
+    <!-- Matte cranberry holly berries -->
+    <radialGradient id="berry-grad" cx="35%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#EE565A"/>
+      <stop offset="55%" stop-color="#C92E35"/>
+      <stop offset="100%" stop-color="#87191E"/>
+    </radialGradient>
+
+    <filter id="mark-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#030907" flood-opacity="0.52"/>
+    </filter>
+
+    <filter id="drift-shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="3.5" flood-color="#153B4F" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#bg-nordic)"/>
+    <rect width="1024" height="1024" fill="url(#nordic-aura)"/>
+    <g stroke="#DCEEE7" stroke-width="2.3" stroke-linecap="round" opacity="0.3">
+    <line x1="188.0" y1="206.0" x2="188.0" y2="178.0"/>
+    <line x1="188.0" y1="190.3" x2="182.2" y2="185.1"/>
+    <line x1="188.0" y1="190.3" x2="193.8" y2="185.1"/>
+    <line x1="188.0" y1="206.0" x2="212.2" y2="192.0"/>
+    <line x1="201.6" y1="198.2" x2="203.2" y2="190.5"/>
+    <line x1="201.6" y1="198.2" x2="209.0" y2="200.6"/>
+    <line x1="188.0" y1="206.0" x2="212.2" y2="220.0"/>
+    <line x1="201.6" y1="213.8" x2="209.0" y2="211.4"/>
+    <line x1="201.6" y1="213.8" x2="203.2" y2="221.5"/>
+    <line x1="188.0" y1="206.0" x2="188.0" y2="234.0"/>
+    <line x1="188.0" y1="221.7" x2="193.8" y2="226.9"/>
+    <line x1="188.0" y1="221.7" x2="182.2" y2="226.9"/>
+    <line x1="188.0" y1="206.0" x2="163.8" y2="220.0"/>
+    <line x1="174.4" y1="213.8" x2="172.8" y2="221.5"/>
+    <line x1="174.4" y1="213.8" x2="167.0" y2="211.4"/>
+    <line x1="188.0" y1="206.0" x2="163.8" y2="192.0"/>
+    <line x1="174.4" y1="198.2" x2="167.0" y2="200.6"/>
+    <line x1="174.4" y1="198.2" x2="172.8" y2="190.5"/>
+  </g>
+    <g stroke="#DCEEE7" stroke-width="2.0" stroke-linecap="round" opacity="0.25">
+    <line x1="836.0" y1="246.0" x2="836.0" y2="226.0"/>
+    <line x1="836.0" y1="234.8" x2="831.8" y2="231.1"/>
+    <line x1="836.0" y1="234.8" x2="840.2" y2="231.1"/>
+    <line x1="836.0" y1="246.0" x2="853.3" y2="236.0"/>
+    <line x1="845.7" y1="240.4" x2="846.9" y2="234.9"/>
+    <line x1="845.7" y1="240.4" x2="851.0" y2="242.1"/>
+    <line x1="836.0" y1="246.0" x2="853.3" y2="256.0"/>
+    <line x1="845.7" y1="251.6" x2="851.0" y2="249.9"/>
+    <line x1="845.7" y1="251.6" x2="846.9" y2="257.1"/>
+    <line x1="836.0" y1="246.0" x2="836.0" y2="266.0"/>
+    <line x1="836.0" y1="257.2" x2="840.2" y2="260.9"/>
+    <line x1="836.0" y1="257.2" x2="831.8" y2="260.9"/>
+    <line x1="836.0" y1="246.0" x2="818.7" y2="256.0"/>
+    <line x1="826.3" y1="251.6" x2="825.1" y2="257.1"/>
+    <line x1="826.3" y1="251.6" x2="821.0" y2="249.9"/>
+    <line x1="836.0" y1="246.0" x2="818.7" y2="236.0"/>
+    <line x1="826.3" y1="240.4" x2="821.0" y2="242.1"/>
+    <line x1="826.3" y1="240.4" x2="825.1" y2="234.9"/>
+  </g>
+    <g stroke="#DCEEE7" stroke-width="1.9" stroke-linecap="round" opacity="0.22">
+    <line x1="170.0" y1="742.0" x2="170.0" y2="725.0"/>
+    <line x1="170.0" y1="732.5" x2="166.5" y2="729.3"/>
+    <line x1="170.0" y1="732.5" x2="173.5" y2="729.3"/>
+    <line x1="170.0" y1="742.0" x2="184.7" y2="733.5"/>
+    <line x1="178.2" y1="737.2" x2="179.2" y2="732.6"/>
+    <line x1="178.2" y1="737.2" x2="182.8" y2="738.7"/>
+    <line x1="170.0" y1="742.0" x2="184.7" y2="750.5"/>
+    <line x1="178.2" y1="746.8" x2="182.8" y2="745.3"/>
+    <line x1="178.2" y1="746.8" x2="179.2" y2="751.4"/>
+    <line x1="170.0" y1="742.0" x2="170.0" y2="759.0"/>
+    <line x1="170.0" y1="751.5" x2="173.5" y2="754.7"/>
+    <line x1="170.0" y1="751.5" x2="166.5" y2="754.7"/>
+    <line x1="170.0" y1="742.0" x2="155.3" y2="750.5"/>
+    <line x1="161.8" y1="746.8" x2="160.8" y2="751.4"/>
+    <line x1="161.8" y1="746.8" x2="157.2" y2="745.3"/>
+    <line x1="170.0" y1="742.0" x2="155.3" y2="733.5"/>
+    <line x1="161.8" y1="737.2" x2="157.2" y2="738.7"/>
+    <line x1="161.8" y1="737.2" x2="160.8" y2="732.6"/>
+  </g>
+    <g stroke="#DCEEE7" stroke-width="2.3" stroke-linecap="round" opacity="0.28">
+    <line x1="824.0" y1="780.0" x2="824.0" y2="751.0"/>
+    <line x1="824.0" y1="763.8" x2="818.0" y2="758.3"/>
+    <line x1="824.0" y1="763.8" x2="830.0" y2="758.3"/>
+    <line x1="824.0" y1="780.0" x2="849.1" y2="765.5"/>
+    <line x1="838.1" y1="771.9" x2="839.8" y2="763.9"/>
+    <line x1="838.1" y1="771.9" x2="845.8" y2="774.4"/>
+    <line x1="824.0" y1="780.0" x2="849.1" y2="794.5"/>
+    <line x1="838.1" y1="788.1" x2="845.8" y2="785.6"/>
+    <line x1="838.1" y1="788.1" x2="839.8" y2="796.1"/>
+    <line x1="824.0" y1="780.0" x2="824.0" y2="809.0"/>
+    <line x1="824.0" y1="796.2" x2="830.0" y2="801.7"/>
+    <line x1="824.0" y1="796.2" x2="818.0" y2="801.7"/>
+    <line x1="824.0" y1="780.0" x2="798.9" y2="794.5"/>
+    <line x1="809.9" y1="788.1" x2="808.2" y2="796.1"/>
+    <line x1="809.9" y1="788.1" x2="802.2" y2="785.6"/>
+    <line x1="824.0" y1="780.0" x2="798.9" y2="765.5"/>
+    <line x1="809.9" y1="771.9" x2="802.2" y2="774.4"/>
+    <line x1="809.9" y1="771.9" x2="808.2" y2="763.9"/>
+  </g>
+    <circle cx="292" cy="162" r="3.6" fill="#E8F5F0" opacity="0.34"/>
+    <circle cx="736" cy="152" r="3.0" fill="#E8F5F0" opacity="0.3"/>
+    <circle cx="134" cy="462" r="4.4" fill="#E8F5F0" opacity="0.24"/>
+    <circle cx="884" cy="494" r="3.6" fill="#E8F5F0" opacity="0.25"/>
+    <circle cx="338" cy="846" r="3.2" fill="#E8F5F0" opacity="0.28"/>
+    <circle cx="696" cy="858" r="4.4" fill="#E8F5F0" opacity="0.22"/>
+    <circle cx="514" cy="128" r="2.8" fill="#E8F5F0" opacity="0.24"/>
+  </g>
+
+  <g id="auralis-mark" transform="translate(0, 14)">
+    <!-- Exact Auralis logo mark -->
+    <g id="logo-mark" filter="url(#mark-shadow)">
+      <path
+        fill="none"
+        stroke="#F5F4F0"
+        stroke-width="38"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+      <path
+        fill="#F5F4F0"
+        d="M559,356 A32,32 0,1 1,495,356 A32,32 0,1 1,559,356 M408,606 A32,32 0,1 1,344,606 A32,32 0,1 1,408,606 M685,606 A32,32 0,1 1,621,606 A32,32 0,1 1,685,606"/>
+    </g>
+
+    <!-- Sculpted physics-accurate snow drifts draped gently over the upper stroke shoulders + holly seal -->
+    <g id="christmas-elements">
+      <!-- 1. Top Arc Snow Crest (plush overhanging snow cap hugging -140 deg to -42 deg) -->
+      <g filter="url(#drift-shadow)">
+        <path
+          d="M 426,282
+             C 418,262 432,238 456,232
+             C 472,210 502,202 528,208
+             C 554,200 582,210 598,226
+             C 616,228 630,244 624,264
+             C 618,280 600,284 588,272
+             C 572,254 550,244 527,244
+             C 500,244 476,256 458,276
+             C 446,288 432,292 426,282 Z"
+          fill="url(#snow-cap)"/>
+      </g>
+
+      <!-- 2. Bottom-Left Hook Tip Snow Cap (soft rounded pillow crowning tip (324, 515)) -->
+      <g filter="url(#drift-shadow)">
+        <path
+          d="M 294,524
+             C 288,506 300,490 318,490
+             C 332,484 348,492 350,508
+             C 352,518 342,528 332,524
+             C 320,520 306,530 294,524 Z"
+          fill="url(#snow-cap)"/>
+      </g>
+
+      <!-- 3. Horizontal Bridge Snow Drift (tapered asymmetrically along y=587, x=490..610) -->
+      <g filter="url(#drift-shadow)">
+        <path
+          d="M 490,594
+             C 488,578 504,568 522,572
+             C 538,562 562,564 576,574
+             C 590,572 604,580 606,592
+             C 606,599 596,603 584,598
+             C 560,590 526,592 502,598
+             C 494,600 491,598 490,594 Z"
+          fill="url(#snow-cap)"/>
+      </g>
+
+      <!-- 4. Bottom-Right Arc Crown Drift (sits cleanly past the corner elbow at x=646..752) -->
+      <g filter="url(#drift-shadow)">
+        <path
+          d="M 642,494
+             C 642,476 660,466 678,472
+             C 696,466 720,474 732,488
+             C 748,492 758,508 752,524
+             C 746,534 732,534 724,522
+             C 708,504 686,494 662,494
+             C 650,494 642,502 642,494 Z"
+          fill="url(#snow-cap)"/>
+      </g>
+
+      <!-- 5. Soft sculpted frost melt droplet suspended smoothly from the underside of the top-right tip -->
+      <path
+        d="M 618,345 C 624,352 624,366 628,373 C 632,366 632,352 639,344 C 632,349 625,349 618,345 Z"
+        fill="url(#icicle-grad)"/>
+
+      <!-- 6. Classic scalloped holly sprig + cranberry berries at the upper-right crown shoulder -->
+      <g transform="translate(612, 266)">
+        <!-- Upper-right holly leaf with classic scalloped holly spines -->
+        <path
+          d="M 6,6
+             Q 16,-14 34,-12
+             Q 38,-26 60,-28
+             Q 52,-10 66,0
+             Q 52,8 56,20
+             Q 32,14 6,6 Z"
+          fill="url(#holly-dark)"/>
+        <path d="M 10,5 Q 34,-7 56,-22" fill="none" stroke="#6DB38E" stroke-width="1.9" stroke-linecap="round" opacity="0.58"/>
+
+        <!-- Lower-right holly leaf with classic scalloped holly spines -->
+        <path
+          d="M 4,10
+             Q 26,0 44,12
+             Q 56,6 68,26
+             Q 50,32 54,48
+             Q 36,44 32,58
+             Q 14,38 4,10 Z"
+          fill="url(#holly-light)"/>
+        <path d="M 8,12 Q 34,20 60,26" fill="none" stroke="#85C7A4" stroke-width="1.9" stroke-linecap="round" opacity="0.58"/>
+
+        <!-- Three matte cranberry berries -->
+        <circle cx="13" cy="3" r="10.5" fill="url(#berry-grad)"/>
+        <circle cx="-1" cy="14" r="9.5" fill="url(#berry-grad)"/>
+        <circle cx="17" cy="21" r="9.5" fill="url(#berry-grad)"/>
+        <!-- Crisp specular highlights -->
+        <circle cx="9.5" cy="-0.5" r="2.6" fill="#FFD1D2" opacity="0.76"/>
+        <circle cx="-4" cy="10.5" r="2.2" fill="#FFD1D2" opacity="0.72"/>
+        <circle cx="13.8" cy="17.5" r="2.2" fill="#FFD1D2" opacity="0.72"/>
+      </g>
+    </g>
+  </g>
+</svg>
