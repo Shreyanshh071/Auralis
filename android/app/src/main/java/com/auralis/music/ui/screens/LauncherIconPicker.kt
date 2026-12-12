@@ -48,13 +48,15 @@ internal enum class LauncherIcon(
     @StringRes val label: Int,
     @DrawableRes val preview: Int
 ) {
-    WINTER("LauncherWinter", R.string.app_icon_winter, R.drawable.ic_auralis_logo),
     CLASSIC("LauncherClassic", R.string.app_icon_classic, R.mipmap.app_icon_classic),
+    WINTER("LauncherWinter", R.string.app_icon_winter, R.drawable.ic_auralis_logo),
     GLASS("LauncherGlass", R.string.app_icon_glass, R.mipmap.app_icon_glass),
-    SUNSET("LauncherSunset", R.string.app_icon_sunset, R.mipmap.app_icon_sunset),
-    CLOUD("LauncherCloud", R.string.app_icon_cloud, R.mipmap.app_icon_cloud),
-    COBALT("LauncherCobalt", R.string.app_icon_cobalt, R.mipmap.app_icon_cobalt),
-    PLUM("LauncherPlum", R.string.app_icon_plum, R.mipmap.app_icon_plum);
+    KAWAII("LauncherKawaii", R.string.app_icon_kawaii, R.mipmap.app_icon_kawaii),
+    COMIC("LauncherComic", R.string.app_icon_comic, R.mipmap.app_icon_comic),
+    FESTIVE("LauncherFestive", R.string.app_icon_festive, R.mipmap.app_icon_festive),
+    CLOUDY("LauncherCloudy", R.string.app_icon_cloudy, R.mipmap.app_icon_cloudy),
+    AURORA("LauncherAurora", R.string.app_icon_aurora, R.mipmap.app_icon_aurora),
+    FROST("LauncherFrost", R.string.app_icon_frost, R.mipmap.app_icon_frost);
 
     // The component class uses the manifest namespace even in builds with an application ID suffix.
     private fun component(context: Context) =

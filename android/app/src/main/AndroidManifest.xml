@@ -109,10 +109,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherSunset"
+            android:name=".LauncherKawaii"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_sunset"
+            android:icon="@mipmap/launcher_kawaii"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -122,10 +122,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherCloud"
+            android:name=".LauncherComic"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_cloud"
+            android:icon="@mipmap/launcher_comic"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -135,10 +135,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherCobalt"
+            android:name=".LauncherFestive"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_cobalt"
+            android:icon="@mipmap/launcher_festive"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -148,10 +148,36 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherPlum"
+            android:name=".LauncherCloudy"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_plum"
+            android:icon="@mipmap/launcher_cloudy"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAurora"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/launcher_aurora"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherFrost"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/launcher_frost"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
