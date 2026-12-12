@@ -1,5 +1,6 @@
 package com.auralis.music.ui.profile
 
+import com.auralis.music.ui.glass.frostInset
 import com.auralis.music.ui.screens.SettingsGroup
 import com.auralis.music.ui.screens.SettingsNavRow
 import com.auralis.music.ui.screens.SettingsPage
@@ -179,8 +180,7 @@ fun ProfileSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(68.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)),
+                        Modifier.size(68.dp).frostInset(CircleShape, MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (profile.avatarUrl != null) {

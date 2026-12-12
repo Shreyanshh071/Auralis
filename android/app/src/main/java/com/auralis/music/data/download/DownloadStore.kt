@@ -73,7 +73,7 @@ internal class DownloadStore(private val filesDir: File) {
 
     @Synchronized
     fun downloadedFile(id: String): File? =
-        if (tracks.any { it.id == id } && validAudio(id)) audioFile(id) else null
+        if (tracks.any { it.id == id }) existingAudio(id) else null
 
     @Synchronized
     fun add(track: Track): List<Track> {
@@ -114,9 +114,11 @@ internal class DownloadStore(private val filesDir: File) {
         return replace(tracks, individualIds + id)
     }
 
-    private fun validAudio(id: String): Boolean = runCatching {
-        audioFile(id).let { it.isFile && it.length() > 1024 }
-    }.getOrDefault(false)
+    private fun validAudio(id: String): Boolean = existingAudio(id) != null
+
+    private fun existingAudio(id: String): File? = runCatching {
+        listOf(audioFile(id, "flac"), audioFile(id)).firstOrNull { it.isFile && it.length() > 1024 }
+    }.getOrNull()
 
     private fun replace(next: List<Track>, nextIndividualIds: Set<String> = individualIds,
         nextLyricsChoices: Map<String, Boolean> = lyricsChoices,

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.TreeSet
 
@@ -87,6 +88,32 @@ object SongCache {
             val contentLength = ContentMetadata.getContentLength(c.getContentMetadata(cacheKey))
             contentLength > 0L && c.isCached(cacheKey, 0L, contentLength)
         }.getOrDefault(false)
+    }
+
+    /** Copies an already complete song without creating an upstream network source. */
+    suspend fun copyCompleteTrack(context: Context, url: String, key: String, destination: File): Boolean {
+        if (!hasCompleteTrack(context, key)) return false
+        val disk = get(context)
+        val size = ContentMetadata.getContentLength(disk.getContentMetadata(key))
+        if (size <= 0L) return false
+        val source = CacheDataSource.Factory().setCache(disk).createDataSource()
+        return try {
+            source.open(androidx.media3.datasource.DataSpec.Builder().setUri(url).setKey(key).setLength(size).build())
+            destination.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val count = source.read(buffer, 0, buffer.size)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+            }
+            destination.length() == size
+        } catch (e: java.io.IOException) {
+            false
+        } finally {
+            runCatching { source.close() }
+        }
     }
 
     fun sizeBytes(context: Context): Long = runCatching { get(context).cacheSpace }.getOrDefault(0L)

@@ -27,7 +27,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
-/** Puts the chosen metadata in the public copy of a download. The private file Auralis plays is only read. */
+/** Writes the selected metadata into an app-owned copy of the downloaded audio. */
 object DownloadMetadataExport {
     private const val TAG = "AuralisDownload"
     private const val LYRICS_TIMEOUT_MS = 20_000L
@@ -42,8 +42,7 @@ object DownloadMetadataExport {
         attachedLyrics = repository
     }
 
-    /** Publish only after mandatory metadata is written; never silently export an untagged copy. */
-    suspend fun publish(
+    suspend fun saveTaggedCopy(
         context: Context,
         files: PlaylistDownloadFiles,
         source: File,
@@ -62,8 +61,10 @@ object DownloadMetadataExport {
 
         val tagged = File(context.cacheDir, "tagged_${UUID.randomUUID()}.${container.extension}")
         try {
-            withContext(Dispatchers.IO) { AudioTagger.write(source, container, tags, tagged) }
-            return files.publish(tagged, folderName, PlaylistDownloadPaths.withExtension(fileName, container.extension), container.mimeType)
+            return withContext(Dispatchers.IO) {
+                AudioTagger.write(source, container, tags, tagged)
+                files.saveTaggedCopy(tagged, folderName, PlaylistDownloadPaths.withExtension(fileName, container.extension))
+            }
         } finally {
             tagged.delete()
         }

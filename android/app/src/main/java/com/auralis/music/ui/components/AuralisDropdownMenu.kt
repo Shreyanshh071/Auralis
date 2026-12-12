@@ -23,14 +23,19 @@ internal fun AuralisDropdownMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
+    useLiquidGlass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val glass = LocalLiquidGlass.current
-    val pageView = LocalView.current
+    val glass = if (useLiquidGlass) LocalLiquidGlass.current else null
+    val menuModifier = if (glass != null) {
+        modifier.liquidGlassDialog(glass, MenuShape, LocalView.current)
+    } else {
+        modifier
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = if (glass != null) modifier.liquidGlassDialog(glass, MenuShape, pageView) else modifier,
+        modifier = menuModifier,
         offset = offset,
         shape = MenuShape,
         containerColor = if (glass != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,

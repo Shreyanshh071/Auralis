@@ -44,14 +44,13 @@ fun lyricsCreditsForDisplay(lyrics: LyricsData?): List<LyricsCredit> {
     if (lyrics == null) return emptyList()
     if (lyrics.credits.isNotEmpty()) {
         val source = lyrics.credits.first()
-        val providerCredit = if (lyrics.provider == LyricsProvider.SPICY_LYRICS)
-            LyricsCredit("Lyrics from Spicy Lyrics", "https://spicylyrics.org")
-        else source.copy(label = "Lyrics from ${source.label}")
+        val sourceCredit = source.copy(label = if (source.label == "Unknown lyrics source")
+            source.label else "Lyrics from ${source.label}")
         val contributors = lyrics.credits.drop(1).filterNot { it.isEmptyUploaderCredit() }
             .map { mainWritersCredit(it, lyrics.artistName) }
         val viaSpicy = if (lyrics.provider == LyricsProvider.SPICY_LYRICS && source.label != "Spicy Lyrics")
-            listOf(source.copy(label = "Source: ${source.label}")) else emptyList()
-        return listOf(providerCredit) + contributors + viaSpicy
+            listOf(LyricsCredit("Via Spicy Lyrics", "https://spicylyrics.org")) else emptyList()
+        return listOf(sourceCredit) + viaSpicy + contributors
     }
     val name = when (lyrics.provider) {
         LyricsProvider.SPICY_LYRICS -> "Unknown source (Spicy Lyrics API)"

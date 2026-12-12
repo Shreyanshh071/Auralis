@@ -129,9 +129,9 @@ internal fun LazyListState.playlistHeaderScrollPx(): Float {
 }
 
 /** The hero cover's scroll look: it trails the page (parallax), swells a touch, dims and blurs. */
-internal fun Modifier.playlistHeroDrift(state: LazyListState, coverHeightPx: () -> Float): Modifier =
+internal fun Modifier.playlistHeroDrift(state: LazyListState): Modifier =
     graphicsLayer {
-        val height = coverHeightPx().coerceAtLeast(1f)
+        val height = size.height.coerceAtLeast(1f)
         val scrolled = state.playlistHeaderScrollPx().coerceAtMost(height)
         val f = scrolled / height
         translationY = scrolled * 0.42f

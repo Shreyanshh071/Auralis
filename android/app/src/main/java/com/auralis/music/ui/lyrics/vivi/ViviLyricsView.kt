@@ -23,8 +23,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -107,6 +107,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -633,12 +635,14 @@ internal fun ViviLyricsView(
     }
 
     // Long-pressed lines open the docked share panel at once, as in the rest of the app.
+    val selectedSourceIndices = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.sourceIndex }
     com.auralis.music.ui.lyrics.share.LyricSharePanel(
+        spotifyId = lyrics.spotifyTrackId,
         visible = isSelectionModeActive,
         track = track,
-        lines = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        lines = selectedSourceIndices.mapNotNull { sourceLines.getOrNull(it)?.takeIf { line -> !line.isInstrumental && line.text.isNotBlank() } },
         liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
-            sourceLines, selectedIndices.mapNotNull { lines.getOrNull(it)?.sourceIndex },
+            sourceLines, selectedSourceIndices,
             isSynced, offsetMs, (track?.duration ?: 0L) * 1000L
         ),
         onDismiss = { selectedIndices = emptySet() }
@@ -705,13 +709,17 @@ private fun ViviListLine(
         .fillMaxWidth()
         .clip(RoundedCornerShape(8.dp))
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .background(if (isSelected && isSelectionModeActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent)
+        .background(
+            if (isSelectionModeActive && isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .30f)
+            else Color.Transparent
+        )
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         // Auralis's row spacing: the gap between lines comes from the list, not from the row.
         .padding(horizontal = 4.dp, vertical = if (item.isBackground) 1.dp else (3 * (lyricsLineSpacing / 1.3f).coerceIn(0.85f, 1.4f)).dp)
 
     val alpha by animateFloatAsState(
         targetValue = when {
-            !isSynced || (isSelectionModeActive && isSelected) -> 1f
+            !isSynced -> 1f
             isActiveByIndex || isActiveByTime -> 1f
             else -> 0.5f
         },

@@ -1,6 +1,8 @@
 package com.auralis.music.ui.screens
 
 import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.frostInset
+import com.auralis.music.ui.glass.pageBackgroundGlass
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -79,7 +81,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
+import com.auralis.music.data.datastore.AppSurfaceStyle
+import com.auralis.music.data.datastore.appSurfaceStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -238,9 +241,10 @@ internal fun rememberThemePreview(settings: AppearanceSettings): ThemePreview {
  * grouped list of Theme mode, Colour palette, Pure black, Dynamic theme and Liquid glass.
  */
 @Composable
-fun ThemeAndColorsScreen(
+internal fun ThemeAndColorsScreen(
     settings: AppearanceSettings,
     onUpdateSettings: (AppearanceSettings) -> Unit,
+    onAppStyleChange: (AppSurfaceStyle) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -271,28 +275,7 @@ fun ThemeAndColorsScreen(
     val headerBlur = rememberScrollHeaderBlur()
     val headerBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val rootView = androidx.compose.ui.platform.LocalView.current
-    // The change rebuilds the page, so the switch slides first and the crossfade starts after it.
-    // App style: 0 Solid, 1 Glass, 2 Frost. The toggle moves first and the crossfade follows.
-    val savedStyle = if (!settings.liquidGlass) 0 else if (settings.frostGlass) 2 else 1
-    var shownStyle by androidx.compose.runtime.remember(savedStyle) {
-        androidx.compose.runtime.mutableStateOf(savedStyle)
-    }
-    val glassScope = androidx.compose.runtime.rememberCoroutineScope()
-    val pendingGlassChange = androidx.compose.runtime.remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
-    val setAppStyle = { style: Int ->
-        shownStyle = style
-        // Changing the style rebuilds the whole app, so rapid taps wait for the last one.
-        pendingGlassChange[0]?.cancel()
-        pendingGlassChange[0] = glassScope.launch {
-            kotlinx.coroutines.delay(GlassSwitchSettleMillis)
-            if (style != savedStyle) {
-                com.auralis.music.ui.theme.ThemeCrossfade.run(rootView) {
-                    onUpdateSettings(settings.copy(liquidGlass = style != 0, frostGlass = style == 2))
-                }
-            }
-        }
-        Unit
-    }
+    val appStyle = settings.appSurfaceStyle
 
     val darkModeSelected = settings.appTheme in setOf("Dark Mode", "Midnight Velvet Dark", "Pure AMOLED Black", "AMOLED", "Dark")
     val lightModeSelected = settings.appTheme in setOf("Light Mode", "Light")
@@ -389,21 +372,26 @@ fun ThemeAndColorsScreen(
                         else settings.copy(colorPalette = CuratedPalettes.first().id, dynamicTheme = false))
                 }
 
-                // App style: Solid, Glass or Frost, on light and dark themes alike
                 ThemeGroupItem(4, 5, Icons.Rounded.BlurOn, str(R.string.app_style), onBackground) {
-                    val styles = listOf(str(R.string.solid), str(R.string.app_style_glass), str(R.string.app_style_frost))
+                    val styles = listOf(
+                        AppSurfaceStyle.SOLID to str(R.string.solid),
+                        AppSurfaceStyle.GLASS to str(R.string.app_style_glass),
+                        AppSurfaceStyle.FROST to str(R.string.app_style_frost),
+                        AppSurfaceStyle.LIGHT to str(R.string.app_style_light_glass)
+                    )
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        styles.forEachIndexed { index, label ->
-                            ConnectedToggle(label, shownStyle == index, index, styles.lastIndex, accent, onBackground, Modifier.weight(1f)) {
-                                if (shownStyle != index) setAppStyle(index)
+                        styles.forEachIndexed { index, (style, label) ->
+                            ConnectedToggle(label, appStyle == style, index, styles.lastIndex, accent, onBackground, Modifier.weight(1f)) {
+                                onAppStyleChange(style)
                             }
                         }
                     }
                     Text(
                         when {
-                            shownStyle == 0 -> str(R.string.app_style_solid_summary)
+                            appStyle == AppSurfaceStyle.SOLID -> str(R.string.app_style_solid_summary)
                             !com.auralis.music.ui.glass.isLiquidGlassSupported() -> str(R.string.glass_dock_and_mini_player_live_blur_nee)
-                            shownStyle == 2 -> str(R.string.app_style_frost_summary)
+                            appStyle == AppSurfaceStyle.LIGHT -> str(R.string.app_style_light_glass_summary)
+                            appStyle == AppSurfaceStyle.FROST -> str(R.string.app_style_frost_summary)
                             else -> str(R.string.glass_dock_and_mini_player_scrolling_dow)
                         },
                         style = MaterialTheme.typography.bodySmall, color = onBackground.copy(alpha = .6f),
@@ -425,7 +413,6 @@ fun ThemeAndColorsScreen(
     }
 }
 
-private const val GlassSwitchSettleMillis = 320L
 
 /**
  * A small app mockup in the chosen theme: a title pill and action dot over primary, secondary,
@@ -443,8 +430,10 @@ internal fun ThemePreviewCard(preview: ThemePreview, modifier: Modifier = Modifi
     val tertiary by animateColorAsState(scheme.tertiary, spec, label = "preview tertiary")
     val container by animateColorAsState(scheme.primaryContainer.compositeOver(surface), spec, label = "preview container")
     val shape = RoundedCornerShape(24.dp)
+    val frame = if (pageBackgroundGlass()?.frost == true) Modifier.frostInset(shape, surface)
+        else Modifier.clip(shape).background(surface).border(1.dp, outline, shape)
     Column(
-        modifier = modifier.clip(shape).background(surface).border(1.dp, outline, shape).padding(16.dp),
+        modifier = modifier.then(frame).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -565,13 +554,15 @@ private fun ConnectedToggle(label: String, selected: Boolean, index: Int, last: 
     val shape = RoundedCornerShape(start, end, end, start)
     val fill by animateColorAsState(if (selected) accent else onBackground.copy(alpha = .08f), label = "toggle fill")
     Box(
-        modifier.height(48.dp).clip(shape).background(fill).tactileBounce()
+        modifier.height(48.dp).frostInset(shape, fill, selected).tactileBounce()
             .clickable(remember { MutableInteractionSource() }, null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) (if (isLightColor(accent)) Color(0xFF2A211C) else Color.White) else onBackground)
+            color = if (selected && pageBackgroundGlass()?.frost != true) {
+                if (isLightColor(accent)) Color(0xFF2A211C) else Color.White
+            } else onBackground)
     }
 }
 
@@ -588,8 +579,7 @@ private fun PaletteTile(title: String, selected: Boolean, activeColor: Color, on
         modifier = Modifier
             .size(68.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(16.dp))
-            .background(onBackground.copy(alpha = if (selected) .14f else .05f))
+            .frostInset(RoundedCornerShape(16.dp), onBackground.copy(alpha = if (selected) .14f else .05f), selected)
             .clickable(remember { MutableInteractionSource() }, null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

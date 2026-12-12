@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -162,7 +164,7 @@ fun MetroLyricsLine(
     val activeAlpha = 1f
 
     val targetAlpha = when {
-        !isSynced || (isSelectionModeActive && isSelected) -> 1f
+        !isSynced -> 1f
         entry.isBackground || isActive -> activeAlpha
         isAutoScrollActive && distanceFromCurrent >= 0 -> {
             when (distanceFromCurrent) {
@@ -194,10 +196,10 @@ fun MetroLyricsLine(
             onLongClick = onLongClick
         )
         .background(
-            if (isSelected && isSelectionModeActive)
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            if (isSelectionModeActive && isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .20f)
             else Color.Transparent
         )
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         // Auralis's row spacing: the gap between lines comes from the list, not from the row.
         .padding(
             start = 4.dp,

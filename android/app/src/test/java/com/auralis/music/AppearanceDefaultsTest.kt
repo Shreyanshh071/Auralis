@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
 import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.domain.model.ImmersiveBlendTarget
+import com.auralis.music.ui.theme.shouldReduceEffects
+import com.auralis.music.ui.theme.withReducedEffects
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +18,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppearanceDefaultsTest {
+    @Test
+    fun `light glass requires an explicit saved choice`() {
+        val preferences = mutablePreferencesOf(AppearanceSettingsDataStore.LIQUID_GLASS to true)
+        assertFalse(AppearanceSettingsDataStore.fromPreferences(preferences).lightGlass)
+        preferences[AppearanceSettingsDataStore.LIGHT_GLASS] = true
+        assertTrue(AppearanceSettingsDataStore.fromPreferences(preferences).lightGlass)
+    }
+
+    @Test
+    fun `battery saver changes drawing settings without changing saved choices`() {
+        val saved = AppearanceSettings(
+            liquidGlass = true, lightGlass = true, reduceEffectsOnBatterySaver = true
+        )
+        assertFalse(saved.shouldReduceEffects(batterySaverOn = false))
+        assertTrue(saved.shouldReduceEffects(batterySaverOn = true))
+
+        val drawing = saved.withReducedEffects()
+        assertTrue(drawing.reduceEffects)
+        assertFalse(drawing.liquidGlass)
+        assertFalse(drawing.animatedCovers)
+        assertFalse(drawing.spotifyCanvas)
+        assertFalse(drawing.highRefreshRate)
+        assertEquals(saved.lyricsAnimation, drawing.lyricsAnimation)
+        assertTrue(saved.liquidGlass && saved.lightGlass && saved.highRefreshRate)
+    }
+
     @Test
     fun `fresh install matches phone appearance with liquid glass off by default`() {
         val snapshot = javaClass.getResourceAsStream("/appearance/personal-defaults.json")!!

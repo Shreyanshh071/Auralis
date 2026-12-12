@@ -2,6 +2,7 @@ package com.auralis.music.ui.glass
 
 import android.os.Build
 import androidx.compose.animation.core.EaseInOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,15 +10,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.auralis.music.ui.theme.LocalAppearanceSettings
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeProgressive
@@ -28,7 +34,7 @@ import dev.chrisbanes.haze.hazeSource
 @Composable
 internal fun rememberScrollHeaderBlur(): HazeState? {
     val settings = LocalAppearanceSettings.current
-    val enabled = settings.liquidGlass && settings.progressiveHeaderBlur &&
+    val enabled = settings.liquidGlass && !settings.lightGlass && settings.progressiveHeaderBlur &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     return if (enabled) remember { HazeState() } else null
 }
@@ -61,8 +67,9 @@ internal fun ScrollHeaderBlur(
     strength: () -> Float = { 1f }
 ) {
     if (state == null) return
+    val strip = modifier.fillMaxWidth().height(headerHeight + 16.dp)
     Box(
-        modifier.fillMaxWidth().height(headerHeight + 16.dp)
+        strip
             .graphicsLayer {
                 alpha = strength()
                 compositingStrategy = CompositingStrategy.Offscreen
@@ -75,9 +82,51 @@ internal fun ScrollHeaderBlur(
                 backgroundColor = background
                 blurRadius = 24.dp
                 noiseFactor = 0f
-                tints = emptyList()
                 inputScale = HazeInputScale.Fixed(0.35f)
                 progressive = HazeProgressive.verticalGradient(easing = EaseInOut, startIntensity = 1f, endIntensity = 0f)
             }
+    )
+}
+
+/** Keep the blur uniform behind the controls and feather only the area below them. */
+@Composable
+internal fun FrostHeaderBackdrop(
+    backdrop: Backdrop,
+    background: Color,
+    headerHeight: Dp
+) {
+    val feather = 22.dp
+    val surface = if (isLiquidGlassSupported()) {
+        val scale = 0.33f
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { RectangleShape },
+            effects = { blur(FROST_BLUR.toPx() * scale) },
+            highlight = null,
+            shadow = null,
+            backdropScale = scale,
+            onDrawBehind = { drawRect(background) },
+            onDrawSurface = { drawRect(background.copy(alpha = .40f)) }
+        )
+    } else {
+        Modifier.background(background.copy(alpha = .88f))
+    }
+    Box(
+        Modifier.fillMaxWidth().height(headerHeight + feather)
+            // Extend the capture upward while keeping its bottom edge in the same place.
+            .underStatusBar()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val edge = Brush.verticalGradient(
+                    colors = listOf(Color.Black, Color.Transparent),
+                    startY = size.height - feather.toPx(),
+                    endY = size.height
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(edge, blendMode = BlendMode.DstIn)
+                }
+            }
+            .then(surface)
     )
 }

@@ -56,9 +56,13 @@ class SpotifyPlaybackMatchRegressionTest {
         val id = "sp_expired_playback"
         AudioStreamResolver.rememberMatchedVideoId(id, "lmnopqrstuv")
         AudioStreamResolver.cacheStream("lmnopqrstuv_AUTO", "https://example.com/audio")
+        AudioStreamResolver.cacheStream("LOSSLESS_$id", "https://example.com/lossless")
+        AudioStreamResolver.cacheStream("LOSSLESS_lmnopqrstuv", "https://example.com/matched-lossless")
         AudioStreamResolver.invalidateStream(id)
         assertEquals("lmnopqrstuv", AudioStreamResolver.getMatchedVideoId(id))
         assertNull(AudioStreamResolver.getCachedStream("lmnopqrstuv_AUTO"))
+        assertNull(AudioStreamResolver.getCachedStream("LOSSLESS_$id"))
+        assertNull(AudioStreamResolver.getCachedStream("LOSSLESS_lmnopqrstuv"))
         AudioStreamResolver.clearCache()
         assertEquals("lmnopqrstuv", AudioStreamResolver.getMatchedVideoId(id))
     }

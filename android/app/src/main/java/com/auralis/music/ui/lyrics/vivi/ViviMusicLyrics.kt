@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -120,7 +122,7 @@ fun ViviMusicLyricsLine(
 
     // ── Alpha falloff — soft curve ────────────────────────────────────────────
     val targetAlpha = when {
-        !isSynced || (isSelectionModeActive && isSelected) -> 1f
+        !isSynced -> 1f
         lingeredIsActive.value -> 1f
         distanceFromCurrent == 1 -> 0.75f   // was 0.65f
         distanceFromCurrent == 2 -> 0.50f   // was 0.45f
@@ -167,10 +169,10 @@ fun ViviMusicLyricsLine(
             onLongClick = onLongClick
         )
         .background(
-            if (isSelected && isSelectionModeActive)
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            if (isSelectionModeActive && isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .20f)
             else Color.Transparent
         )
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         // Auralis's row spacing: the gap between lines comes from the list, not from the row.
         .padding(horizontal = 4.dp, vertical = (3 * (lineSpacing / 1.3f).coerceIn(0.85f, 1.4f)).dp)
         // No per-line blur: the lyrics list applies Spicy Lyrics' viewport blur to every style.

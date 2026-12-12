@@ -1,6 +1,5 @@
 package com.auralis.music.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,10 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +58,10 @@ import androidx.compose.ui.unit.sp
 import com.auralis.music.R
 import com.auralis.music.ui.glass.LiquidGlassContext
 import com.auralis.music.ui.glass.LocalLiquidGlass
+import com.auralis.music.ui.glass.glassBarTint
+import com.auralis.music.ui.glass.isLiquidGlassSupported
 import com.auralis.music.ui.glass.liquidGlass
+import com.auralis.music.ui.glass.rememberGlassPress
 import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.theme.dynamicOnBackground
 import com.kyant.backdrop.Backdrop
@@ -106,6 +106,9 @@ internal fun LiquidGlassPageHeader(
 ) {
     val foreground = com.auralis.music.ui.glass.glassContentColor(glass.isDark)
     val reducedMotion = LocalReducedMotion.current
+    val capsulePress = if (!reducedMotion && !glass.frost && !glass.light && isLiquidGlassSupported()) {
+        rememberGlassPress()
+    } else null
     val statsWidth by animateDpAsState(
         targetValue = if (onOpenStats != null) 46.dp else 0.dp,
         animationSpec = if (reducedMotion) snap() else tween(300, easing = FastOutSlowInEasing),
@@ -164,7 +167,7 @@ internal fun LiquidGlassPageHeader(
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.94f else 1f,
+        targetValue = if (pressed && !reducedMotion && capsulePress == null) 0.94f else 1f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 900f),
         label = "headerCapsulePress"
     )
@@ -188,11 +191,10 @@ internal fun LiquidGlassPageHeader(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_auralis_header_logo),
-                contentDescription = str(R.string.auralis_logo),
-                colorFilter = ColorFilter.tint(foreground),
-                modifier = Modifier.size(26.dp)
+            LaunchHeaderLogo(
+                tint = foreground,
+                modifier = Modifier.size(26.dp),
+                acceptsHandoff = onOpenStats != null
             )
         }
         Box(
@@ -218,7 +220,11 @@ internal fun LiquidGlassPageHeader(
                     scaleY = pressScale
                     transformOrigin = TransformOrigin(anchorX, anchorY)
                 }
-                .liquidGlass(glass, CircleShape, tint = com.auralis.music.ui.glass.glassBarTint(glass.isDark))
+                .liquidGlass(
+                    glass, CircleShape, tint = glassBarTint(glass.isDark), press = capsulePress,
+                    // Leave room for the spring overshoot inside the header's 12dp side inset.
+                    pressedScale = 1.10f
+                )
                 .clip(CircleShape),
             contentAlignment = Alignment.CenterEnd
         ) {

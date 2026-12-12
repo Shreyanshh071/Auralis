@@ -59,6 +59,8 @@ import com.auralis.music.ui.components.bottomChromePadding
 import com.auralis.music.ui.glass.FloatingPageButton
 import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.OptionalGlassCard
+import com.auralis.music.ui.glass.frostInset
+import com.auralis.music.ui.glass.pageBackgroundGlass
 import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.PageGlowTopFade
 import com.auralis.music.ui.i18n.str
@@ -104,8 +106,7 @@ internal fun SettingsPage(
 ) {
     val background = MaterialTheme.dynamicBackground
     val section = LocalSettingsSection.current
-    val listBackdrop = rememberLayerBackdrop()
-    val glassEnabled = LocalLiquidGlass.current != null
+    val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
     val listState = rememberLazyListState()
     val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -116,106 +117,113 @@ internal fun SettingsPage(
     val titleColor = MaterialTheme.colorScheme.onBackground
     val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    OptionalGlassPage(
-        background = background,
-        accent = MaterialTheme.dynamicPrimary,
-        modifier = modifier.fillMaxSize().background(background),
-        glowWithoutGlass = true
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize()
-                .then(if (glassEnabled) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                .scrollHeaderSource(headerBlur),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+    // Recreate retained glass layers when their style changes, even on a covered page.
+    key(glassStyle) {
+        val listBackdrop = rememberLayerBackdrop()
+        OptionalGlassPage(
+            background = background,
+            accent = MaterialTheme.dynamicPrimary,
+            modifier = modifier.fillMaxSize().background(background),
+            glowWithoutGlass = true
         ) {
-            item(key = "settings_page_header", contentType = "header") {
-                key(titleColor, hintColor, background) {
-                Column(
-                    Modifier
-                        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
-                        .graphicsLayer {
-                            val fadeOutDistance = listState.settingsHeaderScrollRange(52.dp.toPx()) * (28f / 52f)
-                            alpha = if (listState.firstVisibleItemIndex > 0) 0f
-                                else (1f - listState.firstVisibleItemScrollOffset / fadeOutDistance).coerceIn(0f, 1f)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .then(if (glassStyle != null) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                    .scrollHeaderSource(headerBlur),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                item(key = "settings_page_header", contentType = "header") {
+                    key(titleColor, hintColor, background) {
+                        Column(
+                            Modifier
+                                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
+                                .graphicsLayer {
+                                    val fadeOutDistance = listState.settingsHeaderScrollRange(52.dp.toPx()) * (28f / 52f)
+                                    alpha = if (listState.firstVisibleItemIndex > 0) 0f
+                                        else (1f - listState.firstVisibleItemScrollOffset / fadeOutDistance).coerceIn(0f, 1f)
+                                }
+                        ) {
+                            section.icon?.let { icon ->
+                                SettingsBadge(icon, size = 58.dp, iconSize = 30.dp)
+                                Spacer(Modifier.height(16.dp))
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = titleColor,
+                                fontSize = 32.sp,
+                                lineHeight = 36.sp
+                            )
+                            section.hint?.let { hint ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(hint, color = hintColor, fontSize = 14.sp)
+                            }
                         }
-                ) {
-                    section.icon?.let { icon ->
-                        SettingsBadge(icon, size = 58.dp, iconSize = 30.dp)
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = titleColor,
-                        fontSize = 32.sp,
-                        lineHeight = 36.sp
-                    )
-                    section.hint?.let { hint ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(hint, color = hintColor, fontSize = 14.sp)
                     }
                 }
-                }
+                content()
             }
-            content()
-        }
-        if (headerBlur != null) {
-            ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
-        } else key(background) {
-            PageGlowTopFade(
-                height = statusBar + HeaderHeight,
-                background = background,
-                modifier = Modifier.align(Alignment.TopCenter)
+            if (headerBlur != null) {
+                ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
+            } else key(background) {
+                PageGlowTopFade(
+                    height = statusBar + HeaderHeight,
+                    background = background,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
+            FloatingPageButton(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                str(R.string.back),
+                listBackdrop,
+                Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 14.dp, top = 12.dp),
+                onClick = onBack
             )
+            Row(
+                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) { actions(listBackdrop) }
+            key(titleColor) { Text(
+                text = title,
+                color = titleColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 74.dp, end = 20.dp, top = 23.dp)
+                    .graphicsLayer {
+                        val range = listState.settingsHeaderScrollRange(52.dp.toPx())
+                        val fadeInStart = range * (28f / 52f)
+                        val scrolled = if (listState.firstVisibleItemIndex > 0) 1f
+                            else ((listState.firstVisibleItemScrollOffset - fadeInStart) / (range - fadeInStart))
+                                .coerceIn(0f, 1f)
+                        alpha = scrolled
+                        translationY = (1f - scrolled) * 8.dp.toPx()
+                    }
+            ) }
         }
-        FloatingPageButton(
-            Icons.AutoMirrored.Filled.ArrowBack,
-            str(R.string.back),
-            listBackdrop,
-            Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 14.dp, top = 12.dp),
-            onClick = onBack
-        )
-        Row(
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) { actions(listBackdrop) }
-        key(titleColor) { Text(
-            text = title,
-            color = titleColor,
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(start = 74.dp, end = 20.dp, top = 23.dp)
-                .graphicsLayer {
-                    val range = listState.settingsHeaderScrollRange(52.dp.toPx())
-                    val fadeInStart = range * (28f / 52f)
-                    val scrolled = if (listState.firstVisibleItemIndex > 0) 1f
-                        else ((listState.firstVisibleItemScrollOffset - fadeInStart) / (range - fadeInStart))
-                            .coerceIn(0f, 1f)
-                    alpha = scrolled
-                    translationY = (1f - scrolled) * 8.dp.toPx()
-                }
-        ) }
     }
 }
 
 @Composable
 internal fun SettingsBadge(icon: ImageVector, size: Dp = 36.dp, iconSize: Dp = 20.dp) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(if (size > 40.dp) LargeBadgeShape else BadgeShape)
-            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(iconSize))
+    val frost = pageBackgroundGlass()?.frost == true
+    val showBadge = !frost || size > 40.dp
+    val badge = if (showBadge) {
+        Modifier.frostInset(
+            if (size > 40.dp) LargeBadgeShape else BadgeShape,
+            MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)
+        )
+    } else Modifier
+    Box(Modifier.size(size).then(badge), contentAlignment = Alignment.Center) {
+        val tint = if (frost) MaterialTheme.dynamicPrimary else MaterialTheme.colorScheme.onSurface
+        Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 

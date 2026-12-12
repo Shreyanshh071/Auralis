@@ -1101,7 +1101,7 @@ fun AuralisTheme(
     }
 
     // Honour the system "remove animations" accessibility preference app-wide
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = rememberReducedMotion() || appearanceSettings.reduceEffects
 
     // Dynamic artwork ambient tints for LocalAuralisDynamicPalette
     val rawDynamicPalette = remember(activeArtworkPalette, isDark, artworkDominantColor, hasSongArtwork, rawTargetScheme) {

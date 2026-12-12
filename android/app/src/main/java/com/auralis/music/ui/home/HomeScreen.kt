@@ -1,6 +1,10 @@
 package com.auralis.music.ui.home
 
+import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.ScrollHeaderBlur
+import com.auralis.music.ui.glass.FrostHeaderBackdrop
+import com.auralis.music.ui.glass.isLiquidGlassSupported
+import com.auralis.music.ui.glass.pageBackgroundGlass
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
 import com.auralis.music.ui.glass.headerBlurProgress
@@ -12,15 +16,12 @@ import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import com.auralis.music.R
 import com.auralis.music.ui.components.rememberShimmerBrush
 import com.auralis.music.ui.components.tactileBounce
@@ -29,10 +30,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import com.auralis.music.ui.components.LiquidGlassHeaderHeight
+import com.auralis.music.ui.components.LaunchHeaderLogo
 import com.auralis.music.ui.components.LiquidGlassPageHeader
 import com.auralis.music.ui.components.LiquidGlassPageTitle
 import com.auralis.music.ui.components.rememberPageHeaderGlass
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -105,6 +109,8 @@ val MOOD_FILTER_PILLS = listOf(
 
 val LIME_ACCENT = Color(0xFFD4E157)
 val OLIVE_CARD_BG = Color(0xFF4A502E)
+
+private val HomeHeaderHeight = 64.dp
 
 /**
  * Enhanced Jetpack Compose Home Screen incorporating the 2-Phase Recommendation Engine:
@@ -190,13 +196,6 @@ fun HomeScreen(
         onDispose { scrollCallback(false) }
     }
     val reducedScrollMotion = LocalReducedMotion.current
-    val launchContentVisible = com.auralis.music.ui.components.LocalLaunchContentVisible.current
-    val entrance = remember { androidx.compose.animation.core.Animatable(if (reducedScrollMotion) 1f else 0f) }
-    val entranceDistance = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
-    androidx.compose.runtime.LaunchedEffect(launchContentVisible) {
-        if (launchContentVisible) entrance.animateTo(1f, androidx.compose.animation.core.tween(380,
-            easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
     val headerScope = rememberCoroutineScope()
     // Observe dynamic theme tokens at root of HomeScreen so dynamic theme transitions
     // immediately recompose the screen and visible elements without requiring scroll.
@@ -215,9 +214,12 @@ fun HomeScreen(
                 drawContent()
             }
         }
-    val headerBlur = rememberScrollHeaderBlur()
+    val frostHeader = LocalLiquidGlass.current?.frost == true
+    val headerBlur = if (frostHeader) null else rememberScrollHeaderBlur()
     val headerBackdrop = rememberLayerBackdrop(onDraw = headerBackdropDraw)
-    val headerGlass = rememberPageHeaderGlass(headerBackdrop)
+    val headerGlass = if (frostHeader) null else rememberPageHeaderGlass(headerBackdrop)
+    val recordHeaderBackdrop = isLiquidGlassSupported() && (frostHeader || headerGlass != null)
+    val headerStyle = androidx.compose.runtime.rememberUpdatedState(frostHeader to headerGlass?.light)
     androidx.compose.runtime.DisposableEffect(floatingHeaderState, headerGlass) {
         floatingHeaderState?.glass = headerGlass
         onDispose { floatingHeaderState?.glass = null }
@@ -227,7 +229,6 @@ fun HomeScreen(
             if (reducedScrollMotion) homeScrollState.scrollToItem(0) else homeScrollState.smoothScrollToTop()
         } }
     }
-    // All restored sections share the entrance above; keep their layout stable.
     var selectedTrackForMenu by remember { mutableStateOf<Track?>(null) }
     var selectedAlbumForMenu by remember { mutableStateOf<PlaylistResult?>(null) }
     var selectedPlaylistForMenu by remember { mutableStateOf<Playlist?>(null) }
@@ -237,13 +238,7 @@ fun HomeScreen(
         background = themeBackground,
         accent = themePrimary,
         glowBehindStatusBar = true,
-        modifier = modifier
-            .fillMaxSize()
-            .then(Modifier.graphicsLayer {
-                alpha = entrance.value
-                translationY = entranceDistance * (1f - entrance.value)
-            })
-            .background(themeBackground)
+        modifier = modifier.fillMaxSize().background(themeBackground)
     ) {
         CompositionLocalProvider(
             LocalContentColor provides themeOnBackground
@@ -251,88 +246,35 @@ fun HomeScreen(
             AuralisRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = onRefresh,
-                indicatorTopInset = if (headerGlass != null) com.auralis.music.ui.components.LiquidGlassHeaderHeight else 0.dp,
+                indicatorTopInset = when {
+                    frostHeader -> HomeHeaderHeight
+                    headerGlass != null -> LiquidGlassHeaderHeight
+                    else -> 0.dp
+                },
                 modifier = Modifier.fillMaxSize()
-                    .then(if (headerGlass != null) Modifier.layerBackdrop(headerBackdrop) else Modifier)
+                    .then(if (recordHeaderBackdrop) Modifier.layerBackdrop(headerBackdrop, headerStyle) else Modifier)
             ) {
                 LazyColumn(
                     state = homeScrollState,
                     modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur),
                     contentPadding = bottomChromePadding()
                 ) {
-                    // ================================================================
-                    // 1. TOP APP BAR: "Home" Title + Action Icons
-                    // ================================================================
                     item(key = "home_top_bar", contentType = "header") {
-                        if (headerGlass != null) LiquidGlassPageTitle(
-                            str(R.string.home), Modifier.padding(horizontal = 16.dp),
-                            scrollOffsetPx = {
-                                if (homeScrollState.firstVisibleItemIndex == 0) homeScrollState.firstVisibleItemScrollOffset
-                                else Int.MAX_VALUE
-                            }
-                        ) else Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(64.dp)
-                                .padding(start = 16.dp, end = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_auralis_header_logo),
-                                    contentDescription = str(R.string.auralis_logo),
-                                    colorFilter = ColorFilter.tint(themeOnBackground),
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Text(
-                                    text = str(R.string.home),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = themeOnBackground,
-                                    fontSize = 26.sp
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = onOpenStats,
-                                    modifier = Modifier.tactileBounce(scaleDown = 0.90f)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Equalizer,
-                                        contentDescription = str(R.string.stats),
-                                        tint = themeOnBackground.copy(alpha = 0.85f)
-                                    )
+                        when {
+                            frostHeader -> Spacer(Modifier.height(HomeHeaderHeight))
+                            headerGlass != null -> LiquidGlassPageTitle(
+                                str(R.string.home),
+                                Modifier.padding(horizontal = 16.dp),
+                                scrollOffsetPx = {
+                                    if (homeScrollState.firstVisibleItemIndex == 0) homeScrollState.firstVisibleItemScrollOffset
+                                    else Int.MAX_VALUE
                                 }
-                                IconButton(
-                                    onClick = onOpenHistory,
-                                    modifier = Modifier.tactileBounce(scaleDown = 0.90f)
-                                ) {
-                                    Icon(Icons.Default.History, contentDescription = str(R.string.history), tint = themeOnBackground.copy(alpha = 0.85f))
-                                }
-                                IconButton(
-                                    onClick = onOpenListenTogether,
-                                    modifier = Modifier.tactileBounce(scaleDown = 0.90f)
-                                ) {
-                                    Icon(Icons.Default.Groups, contentDescription = str(R.string.listen_together), tint = themeOnBackground.copy(alpha = 0.85f))
-                                }
-                                IconButton(
-                                    onClick = onOpenProfile,
-                                    modifier = Modifier.tactileBounce(scaleDown = 0.90f)
-                                ) {
-                                    Icon(Icons.Default.AccountCircle, contentDescription = str(R.string.profile), tint = themeOnBackground.copy(alpha = 0.85f))
-                                }
-                            }
+                            )
+                            else -> HomeHeader(
+                                themeOnBackground, onOpenStats, onOpenHistory, onOpenListenTogether, onOpenProfile
+                            )
                         }
-                    } }
+                    }
 
                 // ── OFFLINE: no shelves at all, cached or placeholder; the feed reloads on reconnect ──
                 if (uiState.isOffline) {
@@ -968,6 +910,17 @@ fun HomeScreen(
                 }
             }
             }
+        if (frostHeader) {
+            val pageBackdrop = pageBackgroundGlass()?.backdrop
+            val frostBackdrop = if (pageBackdrop != null) {
+                rememberCombinedBackdrop(pageBackdrop, headerBackdrop)
+            } else headerBackdrop
+            FrostHeaderBackdrop(frostBackdrop, themeBackground, HomeHeaderHeight)
+            HomeHeader(
+                themeOnBackground, onOpenStats, onOpenHistory, onOpenListenTogether, onOpenProfile,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
     }
     ScrollHeaderBlur(headerBlur, themeBackground) {
         homeScrollState.headerBlurProgress(start = 0f, ramp = 1f)
@@ -1082,6 +1035,55 @@ fun HomeScreen(
             },
             onDismiss = { selectedAlbumForMenu = null }
         )
+    }
+}
+
+@Composable
+private fun HomeHeader(
+    foreground: Color,
+    onOpenStats: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenListenTogether: () -> Unit,
+    onOpenProfile: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(HomeHeaderHeight).padding(start = 16.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LaunchHeaderLogo(tint = foreground, modifier = Modifier.size(28.dp))
+            Text(
+                text = str(R.string.home),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = foreground,
+                fontSize = 26.sp
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val iconTint = foreground.copy(alpha = 0.85f)
+            IconButton(onClick = onOpenStats, modifier = Modifier.tactileBounce(scaleDown = 0.90f)) {
+                Icon(Icons.Default.Equalizer, contentDescription = str(R.string.stats), tint = iconTint)
+            }
+            IconButton(onClick = onOpenHistory, modifier = Modifier.tactileBounce(scaleDown = 0.90f)) {
+                Icon(Icons.Default.History, contentDescription = str(R.string.history), tint = iconTint)
+            }
+            IconButton(onClick = onOpenListenTogether, modifier = Modifier.tactileBounce(scaleDown = 0.90f)) {
+                Icon(Icons.Default.Groups, contentDescription = str(R.string.listen_together), tint = iconTint)
+            }
+            IconButton(onClick = onOpenProfile, modifier = Modifier.tactileBounce(scaleDown = 0.90f)) {
+                Icon(Icons.Default.AccountCircle, contentDescription = str(R.string.profile), tint = iconTint)
+            }
+        }
     }
 }
 

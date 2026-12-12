@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import com.auralis.music.ui.theme.dynamicPrimary
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,7 @@ internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modif
     content: @Composable BoxScope.() -> Unit) {
     val backdrop = rememberLayerBackdrop()
     val glass = rememberPageHeaderGlass(backdrop)
+    val glassStyleFrame = rememberUpdatedState(glass?.let { it.frost to it.light })
     val pageGlow = remember { PageGlow() }
     pageGlow.enabled = glass != null || glowWithoutGlass
     pageGlow.topOffsetPx = if (glowBehindStatusBar)
@@ -128,7 +130,7 @@ internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modif
                 val behindBar = if (glowBehindStatusBar) Modifier.underStatusBar() else Modifier
                 if (glowBehindStatusBar) Box(Modifier.fillMaxSize().then(behindBar).background(background))
                 if (pageGlow.enabled) Box(Modifier.fillMaxSize().then(behindBar)
-                    .then(if (glass != null) Modifier.layerBackdrop(backdrop) else Modifier).drawWithCache {
+                    .then(if (glass != null && isLiquidGlassSupported()) Modifier.layerBackdrop(backdrop, glassStyleFrame) else Modifier).drawWithCache {
                     val image = renderPageGlow(size, background, accent)
                     val pageSize = IntSize(size.width.toInt(), size.height.toInt())
                     pageGlow.image = image
@@ -313,6 +315,15 @@ internal fun Modifier.pageCardSurface(shape: CornerBasedShape, color: Color, bor
     return if (glass == null) clip(shape).background(color).border(1.dp,border,shape)
     else liquidGlass(glass,shape,tint=glassSurfaceTint(glass.isDark).copy(alpha=if(glass.isDark) .30f else .48f),
         blurRadius=20.dp,lensDepth=8.dp,rimLens=true)
+}
+
+/** Insets share the outer card's frost finish without capturing a second backdrop. */
+@Composable
+internal fun Modifier.frostInset(shape: CornerBasedShape, fallback: Color, selected: Boolean = false): Modifier {
+    val frost = LocalPageCardGlass.current?.takeIf { it.frost }
+    val surface = clip(shape)
+    if (frost == null) return surface.background(fallback)
+    return surface.frostFinish(shape, MaterialTheme.dynamicPrimary, frost.isDark, selected, inset = true)
 }
 
 /** Keeps the existing Material surface byte-for-byte in the off branch. */

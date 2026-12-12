@@ -21,6 +21,7 @@ function fixture(doc, exists = true) {
   },
   async compareAndSet(uid, source, data, pending) {
    f.writes++;
+   if (f.failWrite) throw new LegacyUnavailable('legacy-budget', 900000);
    if (f.conflict) { const cb = f.conflict; f.conflict = null; cb(); return null; }
    if (source.updateTime !== (exists ? String(version) : null)) return null;
    legacy = { ...legacy, ...clone(data) }; exists = true; version++; marker = { id: pending.id, checksum: pending.checksum };
@@ -98,6 +99,29 @@ test('quota after cutover leaves cloud data usable and backs legacy work off', a
  await assert.rejects(f.client().synchronize({ force: true }));
  assert.equal(f.cloud.favorites.length, 2); assert.ok(f.state.nextAt >= f.now + 900000);
  const reads = f.reads; await f.client().synchronize(); assert.equal(f.reads, reads);
+});
+
+test('retrying a blocked legacy mirror does not rewrite a library with a deleted playlist', async () => {
+ const f = fixture({ playlists: [playlist('deleted', 1), playlist('keep', 120)], favorites: [song('saved')] });
+ await f.client().initialize('test');
+ const cloud = f.cloud;
+ cloud.playlists = cloud.playlists.filter((p) => p.id !== 'deleted');
+ cloud.deleted = [{ id: 'deleted', at: f.now }];
+ f.cloud = cloud;
+ const deletion = f.cloud.deleted[0];
+ f.failWrite = true;
+ for (let attempt = 0; attempt < 3; attempt++) {
+  f.now += 900000;
+  await assert.rejects(f.client().synchronize(), /legacy-budget/);
+  assert.equal(f.commits, 1, 'the already-accepted cloud deletion needs no new commit');
+  assert.deepEqual(f.cloud.deleted, [deletion]);
+ }
+ f.failWrite = false;
+ f.now += 900000;
+ await f.client().synchronize();
+ assert.deepEqual(f.legacy.librarySync.deleted, [deletion]);
+ assert.equal(f.legacy.playlists[0].tracks.length, 120);
+ assert.equal(f.commits, 1);
 });
 
 test('a legacy full replacement propagates an explicit unlike', async () => {

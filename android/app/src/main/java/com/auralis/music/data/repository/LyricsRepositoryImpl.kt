@@ -56,7 +56,7 @@ class LyricsRepositoryImpl(
             if (candidate == null || candidate.lines.isEmpty() || candidate.provider != LyricsProvider.SPICY_LYRICS) return current
             if (LyricsClient.tierOf(candidate) < LyricsClient.TIER_LINE) return current
             // Word sync from another source beats line-synced Spicy.
-            if (current != null && current.provider != LyricsProvider.SPICY_LYRICS &&
+            if (current != null &&
                 LyricsClient.tierOf(current) > LyricsClient.tierOf(candidate)) return current
             return candidate
         }
@@ -536,7 +536,8 @@ class LyricsRepositoryImpl(
         com.auralis.music.data.local.ImportedLyricsStore.read(videoId)?.let { return it }
         if (!spicyEnabled()) return null
         val existing = getCachedLyrics(title, artist, durationSec, videoId, album, channelTitle, durationMs, audioLeadingSilenceMs)
-        if (existing?.provider == LyricsProvider.SPICY_LYRICS && existing.fetchedAtMs?.let {
+        if (existing?.provider == LyricsProvider.SPICY_LYRICS && LyricsClient.tierOf(existing) == LyricsClient.TIER_WORD &&
+            existing.fetchedAtMs?.let {
                 clock() - it in 0 until 24 * 60 * 60_000L
             } == true) return existing
         val attemptKey = listOf(videoId, spotifyId, title, artist, durationMs).joinToString("|")

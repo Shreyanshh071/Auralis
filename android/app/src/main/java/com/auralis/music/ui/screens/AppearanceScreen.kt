@@ -80,6 +80,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.auralis.music.domain.model.MiniPlayerDesign
 import com.auralis.music.domain.model.ImmersiveBlendTarget
 import com.auralis.music.domain.model.PlayerDesign
@@ -108,6 +110,7 @@ fun AppearanceScreen(
     val context = LocalContext.current
     var launcherIcon by remember(context) { mutableStateOf(LauncherIcon.current(context)) }
     val scope = rememberCoroutineScope()
+    val activityScope = LocalLifecycleOwner.current.lifecycleScope
     val dataStore = remember { AppearanceSettingsDataStore(context.applicationContext) }
     val initialSettings = com.auralis.music.ui.theme.LocalAppearanceSettings.current
     val settings by dataStore.settingsFlow.collectAsState(initial = initialSettings)
@@ -117,7 +120,7 @@ fun AppearanceScreen(
     fun update(transform: AppearanceSettings.() -> AppearanceSettings) {
         scope.launch {
             val newSettings = settings.transform()
-            dataStore.updateSettings(newSettings)
+            dataStore.updateSettings(newSettings, preserveAppStyle = true)
         }
     }
 
@@ -195,7 +198,7 @@ fun AppearanceScreen(
                     subtitle = str(launcherIcon.label),
                     onClick = { activeDialog = AppearanceDialogType.APP_ICON }
                 )
-                if (settings.liquidGlass && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                if (settings.liquidGlass && !settings.lightGlass && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     AppearanceSwitchItem(
                         icon = Icons.Default.VisibilityOff,
                         title = str(R.string.progressive_header_blur),
@@ -509,6 +512,9 @@ fun AppearanceScreen(
         ThemeAndColorsScreen(
             settings = settings,
             onUpdateSettings = { newS -> update { newS } },
+            onAppStyleChange = { style ->
+                activityScope.launch { dataStore.setAppSurfaceStyle(style) }
+            },
             onBack = { showThemeAndColors = false }
         )
     }

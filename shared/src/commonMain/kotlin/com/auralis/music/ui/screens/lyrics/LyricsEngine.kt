@@ -156,55 +156,31 @@ object LyricsEngine {
             val line = lines[index]
             if (line.time > adjustedTime) break
 
-            val effEnd = line.effectiveEndTime
-            val expEnd = line.endTime
-            val lastWordEnd = line.words?.lastOrNull()?.let { it.endTime ?: (it.time + (it.duration ?: 0L)) }
-            val singingEnd = effEnd ?: expEnd ?: lastWordEnd
-
-            val nextStart: Long? = if (line.isBackground) {
-                (index + 1 until lines.size).firstOrNull { lines[it].time > line.time }?.let { lines[it].time }
-            } else {
-                (index + 1 until lines.size).firstOrNull { lines[it].time > line.time && !lines[it].isBackground }?.let { lines[it].time }
-                    ?: (index + 1 until lines.size).firstOrNull { lines[it].time > line.time }?.let { lines[it].time }
-            }
-
-            val isLineActive = when {
-                // Line-synced lyric without explicit end time: active until next line starts
-                singingEnd == null -> {
-                    val end = nextStart ?: Long.MAX_VALUE
-                    adjustedTime >= line.time && adjustedTime < end
-                }
-                // Multi-singer / duet: singing interval extends past the next line's start
-                nextStart != null && singingEnd > nextStart -> {
-                    adjustedTime >= line.time && adjustedTime <= singingEnd
-                }
-                // Standard main lyric line: gap bridging keeps line highlighted across vocal rests until next line begins.
-                // For musical breaks (>= 6s), release highlight after singing ends (+ grace period) instead of holding across the break.
-                nextStart != null && !line.isBackground -> {
-                    val isExtendedGap = (nextStart - singingEnd) >= 6_000L
-                    if (isExtendedGap) {
-                        adjustedTime >= line.time && adjustedTime <= (singingEnd + 2_500L)
-                    } else {
-                        adjustedTime >= line.time && adjustedTime < nextStart
-                    }
-                }
-                // Background vocal with next line ahead: active strictly while singing
-                nextStart != null && line.isBackground -> {
-                    adjustedTime >= line.time && adjustedTime <= singingEnd
-                }
-                // Final line of song: active through its singing end
-                else -> {
-                    adjustedTime >= line.time && adjustedTime <= singingEnd
-                }
-            }
-
-            if (isLineActive) {
-                active.add(index)
-            }
+            if (adjustedTime < visualActiveEndExclusive(lines, index)) active.add(index)
         }
 
         return active
     }
+
+    /** End of the player highlight, including the hold across a brief vocal rest. */
+    fun visualActiveEndExclusive(lines: List<LyricLine>, index: Int): Long {
+        val line = lines[index]
+        val lastWord = line.words?.lastOrNull()
+        val singingEnd = line.effectiveEndTime ?: line.endTime
+            ?: lastWord?.let { it.endTime ?: (it.time + (it.duration ?: 0L)) }
+        val following = (index + 1 until lines.size).asSequence()
+            .map { lines[it] }.filter { it.time > line.time }
+        val nextStart = (if (line.isBackground) null else following.firstOrNull { !it.isBackground }?.time)
+            ?: following.firstOrNull()?.time
+        return when {
+            singingEnd == null -> nextStart ?: Long.MAX_VALUE
+            nextStart == null || singingEnd > nextStart || line.isBackground -> after(singingEnd)
+            nextStart - singingEnd >= 6_000L -> after(singingEnd + 2_500L)
+            else -> nextStart
+        }
+    }
+
+    private fun after(time: Long): Long = if (time == Long.MAX_VALUE) time else time + 1L
 
     /**
      * Fill progress [0.0f .. 1.0f] for a single word.

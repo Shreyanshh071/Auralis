@@ -1,15 +1,14 @@
 package com.auralis.music.data.download
 
-import android.content.ContentValues
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.system.Os
 import com.auralis.music.domain.model.Track
 import java.io.File
-import java.io.FileInputStream
 import java.security.MessageDigest
 
 object PlaylistDownloadPaths {
@@ -39,6 +38,10 @@ object PlaylistDownloadPaths {
 
     const val INDIVIDUAL_SONGS = "Individual Songs"
 
+    internal fun taggedRoot(filesDir: File): File = File(filesDir, "tagged_downloads")
+
+    internal fun taggedFolder(filesDir: File, folderName: String): File = File(taggedRoot(filesDir), sanitize(folderName))
+
     /** With the artist: two songs downloaded on their own can share a title. */
     fun individualFileName(track: Track): String =
         "${sanitize(track.title, "Track")} - ${sanitize(track.artist, "Unknown Artist")}.m4a"
@@ -67,70 +70,30 @@ object PlaylistDownloadPaths {
 }
 
 class PlaylistDownloadFiles(private val context: Context) {
-    /** The public file already holding exactly [source]'s bytes under [fileName], if there is one. */
-    fun existingCopy(source: File, folderName: String, fileName: String): Pair<String, Long>? {
-        val displayName = PlaylistDownloadPaths.sanitize(fileName, "Track.m4a")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val (uri, bytes) = findPublished(PlaylistDownloadPaths.relativePath(folderName), displayName) ?: return null
-            return if (bytes == source.length() && verify(uri.toString())) uri.toString() to bytes else null
-        }
-        @Suppress("DEPRECATION")
-        val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val target = PlaylistDownloadPaths.legacyFile(root, folderName, fileName)
-        return if (target.isFile && target.length() == source.length()) target.toURI().toString() to target.length() else null
-    }
+    private val taggedRoot = PlaylistDownloadPaths.taggedRoot(context.filesDir)
 
-    fun publish(source: File, folderName: String, fileName: String, mimeType: String = "audio/mp4"): Pair<String, Long> {
-        require(source.isFile && source.length() > 1024) { "Source download is missing or incomplete" }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            publishMediaStore(source, folderName, fileName, mimeType)
-        } else {
-            @Suppress("DEPRECATION")
-            val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val dir = PlaylistDownloadPaths.legacyFolder(root, folderName)
-            check(dir.isDirectory || dir.mkdirs()) { "Cannot create playlist download folder" }
-            val target = PlaylistDownloadPaths.legacyFile(root, folderName, fileName)
-            val partial = File(dir, ".${target.name}.partial")
-            partial.delete()
-            source.copyTo(partial, overwrite = true)
-            check(partial.length() == source.length()) { "Playlist download copy is incomplete" }
-            if (target.exists()) target.delete()
-            check(partial.renameTo(target)) { "Unable to finalize playlist download" }
-            target.toURI().toString() to target.length()
-        }
-    }
+    private fun taggedFolder(folderName: String): File =
+        PlaylistDownloadPaths.taggedFolder(context.filesDir, folderName)
 
-    private fun publishMediaStore(source: File, folderName: String, fileName: String, mimeType: String): Pair<String, Long> {
-        val resolver = context.contentResolver
-        val relativePath = PlaylistDownloadPaths.relativePath(folderName)
-        val displayName = PlaylistDownloadPaths.sanitize(fileName, "Track.m4a")
-        findPublished(relativePath, displayName)?.let { (existing, bytes) ->
-            if (bytes == source.length() && verify(existing.toString())) return existing.toString() to bytes
-            resolver.delete(existing, null, null)
-        }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
-            "Unable to create public playlist download"
-        }
+    fun saveTaggedCopy(source: File, folderName: String, fileName: String): Pair<String, Long> {
+        val bytes = source.length()
+        require(source.isFile && bytes > 1024) { "Source download is missing or incomplete" }
+        val dir = taggedFolder(folderName)
+        check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "Cannot create offline download folder" }
+        val target = File(dir, PlaylistDownloadPaths.sanitize(fileName, "Track.m4a"))
+        val partial = File.createTempFile("tagged-", ".partial", dir)
         try {
-            resolver.openOutputStream(uri, "w")!!.use { output -> FileInputStream(source).use { it.copyTo(output) } }
-            val completed = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            check(resolver.update(uri, completed, null, null) == 1) { "Unable to finalize public playlist download" }
-            check(verify(uri.toString())) { "Published playlist download could not be verified" }
-            return uri.toString() to source.length()
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
+            source.copyTo(partial, overwrite = true)
+            check(partial.length() == bytes) { "Offline download copy is incomplete" }
+            Os.rename(partial.path, target.path)
+            return target.toURI().toString() to bytes
+        } finally {
+            partial.delete()
         }
     }
 
-    private fun findPublished(relativePath: String, displayName: String): Pair<Uri, Long>? {
-        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE)
+    private fun findPublished(relativePath: String, displayName: String): Uri? {
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
         val normalizedPath = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
         val altPath = normalizedPath.removeSuffix("/")
         val selection = "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
@@ -142,7 +105,7 @@ class PlaylistDownloadFiles(private val context: Context) {
             null
         )?.use { cursor ->
             if (!cursor.moveToFirst()) null
-            else ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0)) to cursor.getLong(1)
+            else ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
         }
     }
 
@@ -164,20 +127,24 @@ class PlaylistDownloadFiles(private val context: Context) {
         }
     }
 
-    /** Removes the public copy of [fileName] in [folderName], if there is one. */
-    fun deletePublished(folderName: String, fileName: String) {
+    /** Removes the tagged copy and any legacy shared copy of this download. */
+    fun deleteCopies(folderName: String, fileName: String) {
+        val names = PlaylistDownloadPaths.exportedNames(fileName).distinct()
+        val dir = taggedFolder(folderName)
+        names.forEach { File(dir, PlaylistDownloadPaths.sanitize(it, "Track.m4a")).delete() }
+        dir.delete()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val path = PlaylistDownloadPaths.relativePath(folderName)
-                PlaylistDownloadPaths.exportedNames(fileName).distinct().forEach { name ->
-                    findPublished(path, PlaylistDownloadPaths.sanitize(name, "Track.m4a"))?.let { (uri, _) ->
+                names.forEach { name ->
+                    findPublished(path, PlaylistDownloadPaths.sanitize(name, "Track.m4a"))?.let { uri ->
                         context.contentResolver.delete(uri, null, null)
                     }
                 }
             } else {
                 @Suppress("DEPRECATION")
                 val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                PlaylistDownloadPaths.exportedNames(fileName).forEach { PlaylistDownloadPaths.legacyFile(root, folderName, it).delete() }
+                names.forEach { PlaylistDownloadPaths.legacyFile(root, folderName, it).delete() }
                 deleteFolderIfEmpty(folderName)
             }
         }
@@ -225,27 +192,34 @@ class PlaylistDownloadFiles(private val context: Context) {
     }
 
     /** The whole folder, including copies left by earlier downloads the job no longer tracks. */
-    fun deleteFolder(folderName: String) {
-        runCatching { deleteFiles(publishedFiles(folderName)) }
-        deleteFolderIfEmpty(folderName)
+    fun deletePlaylistCopies(jobId: String, legacyFolder: String) {
+        taggedFolder(jobId).deleteRecursively()
+        runCatching { deleteFiles(publishedFiles(legacyFolder)) }
+        deleteFolderIfEmpty(legacyFolder)
     }
 
     /** Extra copies of a playlist's songs: a song saved again at a new position got a new file name. */
     fun pruneFolder(folderName: String, keepFiles: Collection<String>) {
         if (keepFiles.isEmpty()) return
-        runCatching {
-            val stale = PlaylistDownloadPaths.staleFiles(publishedFiles(folderName).map { it.first }, keepFiles).toSet()
-            deleteFiles(publishedFiles(folderName).filter { it.first in stale })
-        }
+        val files = taggedFolder(folderName).listFiles().orEmpty()
+            .filter { it.isFile && !it.name.endsWith(".partial") }
+            .map { it.toURI().toString() }
+        PlaylistDownloadPaths.staleFiles(files, keepFiles).forEach(::delete)
     }
 
     /** Folders of playlists whose download no longer exists, which nothing in the app can reach. */
-    fun deleteAbandonedFolders(activeFolders: Collection<String>) {
-        val keep = (activeFolders + PlaylistDownloadPaths.INDIVIDUAL_SONGS).mapTo(HashSet(), PlaylistDownloadPaths::relativePath)
-        runCatching { deleteFiles(publishedFiles().filter { it.second !in keep }) }
+    fun deleteAbandonedFolders(activeJobIds: Collection<String>) {
+        val keep = (activeJobIds + PlaylistDownloadPaths.INDIVIDUAL_SONGS).mapTo(HashSet()) {
+            taggedFolder(it).name
+        }
+        taggedRoot.listFiles().orEmpty().filter { it.isDirectory && it.name !in keep }
+            .forEach { it.deleteRecursively() }
     }
 
-    fun deleteAllPublished() {
+    fun deleteAll() {
+        taggedRoot.deleteRecursively()
         runCatching { deleteFiles(publishedFiles()) }
     }
+
+    fun taggedSizeBytes(): Long = taggedRoot.walkTopDown().filter(File::isFile).sumOf(File::length)
 }

@@ -34,9 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.R
@@ -309,12 +311,31 @@ private fun ArtistSpotlightCard(artist: ArtistAffinity, actions: SearchExploreAc
         Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp).height(236.dp).clip(shape)
             .border(1.dp, ink.copy(alpha = .08f), shape)
     ) {
-        // The photo on the right, washed into the card colour on the left for the text.
+        // The fade starts at the photo's inner edge, wherever that edge lands in the card.
         Box(Modifier.matchParentSize().then(if (glass != null) Modifier.layerBackdrop(backdrop) else Modifier).background(base)) {
-            ArtworkCard(url = photo, modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(1f),
-                cornerRadius = 0.dp, contentDescription = null, highRes = true)
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                0f to base, .38f to base.copy(alpha = .94f), .72f to base.copy(alpha = .35f), 1f to base.copy(alpha = .05f))))
+            ArtworkCard(
+                url = photo,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(1f)
+                    .drawWithCache {
+                        val isRtl = layoutDirection == LayoutDirection.Rtl
+                        val fade = Brush.horizontalGradient(
+                            0f to base,
+                            .06f to base,
+                            .22f to base.copy(alpha = .94f),
+                            .56f to base.copy(alpha = .44f),
+                            1f to base.copy(alpha = .05f),
+                            startX = if (isRtl) size.width else 0f,
+                            endX = if (isRtl) 0f else size.width
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(fade)
+                        }
+                    },
+                cornerRadius = 0.dp,
+                contentDescription = null,
+                highRes = true
+            )
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                 0f to Color.Transparent, .6f to Color.Transparent, 1f to base.copy(alpha = .7f))))
             Box(Modifier.matchParentSize().background(Brush.radialGradient(listOf(accent.copy(alpha = .22f), Color.Transparent),

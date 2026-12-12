@@ -1,5 +1,6 @@
 package com.auralis.music.ui.viewmodel
 
+import com.auralis.music.data.network.LyricsClient
 import com.auralis.music.domain.model.withInlineLyrics
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -68,11 +69,21 @@ internal fun selectSettledLyrics(cached: LyricsData?, displayed: LyricsData?, re
     val resultTier = lyricsTier(result)
     // Explicit source preference precedes word/line tier and duet enrichment.
     // Spicy leads only when nothing on hand has better timing: word sync beats line-synced Spicy.
-    val bestTier = maxOf(cachedTier, displayedTier, resultTier)
-    listOfNotNull(result, displayed, cached).firstOrNull {
-        it.provider == LyricsProvider.SPICY_LYRICS && lyricsTier(it) >= 2 && lyricsTier(it) >= bestTier
+    val candidates = listOfNotNull(result, displayed, cached)
+    val bestProviderTier = candidates.maxOfOrNull(LyricsClient::tierOf)
+    candidates.firstOrNull {
+        it.provider == LyricsProvider.SPICY_LYRICS && LyricsClient.tierOf(it) >= LyricsClient.TIER_LINE &&
+            LyricsClient.tierOf(it) == bestProviderTier
     }?.let { return it }
-    val verified = listOfNotNull(result, displayed, cached).filter { it.timingConfidence > 0 && lyricsTier(it) >= 2 }
+    // Timing confidence must not let line-synced Spicy displace genuine word timing.
+    if (bestProviderTier == LyricsClient.TIER_WORD && candidates.any { it.provider == LyricsProvider.SPICY_LYRICS }) {
+        return selectSettledLyrics(
+            cached?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD },
+            displayed?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD },
+            result?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD }
+        )
+    }
+    val verified = candidates.filter { it.timingConfidence > 0 && lyricsTier(it) >= 2 }
     if (verified.isNotEmpty()) {
         val topTier = verified.maxOf(::lyricsTier)
         val top = verified.filter { lyricsTier(it) == topTier }
@@ -1535,11 +1546,6 @@ class PlayerViewModel(
                 }
                 return false
             }
-            // A preferred source must never block the first usable lyric screen. Publish
-            // validated cache now, then let Spicy and the normal lookup run concurrently.
-            if (cached != null && lyricsTier(cached) >= 2 && isActive()) {
-                _uiState.update { it.copy(lyrics = cached, isLoadingLyrics = false) }
-            }
             // Spicy runs beside the normal race. Its answer usually lands 2-3s after a faster
             // provider's, so the race's pick is held back (up to SPICY_WAIT_MS from here) while
             // Spicy is still looking, instead of showing one source and swapping to Spicy.
@@ -1547,13 +1553,20 @@ class PlayerViewModel(
             val spicyJob = async { upgradeSpicy() }
             fun spicyPending() = spicyJob.isActive &&
                 android.os.SystemClock.elapsedRealtime() - spicyStartedAt < SPICY_WAIT_MS
+            suspend fun awaitSpicyPriorityWindow() {
+                if (spicyPending()) {
+                    val left = SPICY_WAIT_MS - (android.os.SystemClock.elapsedRealtime() - spicyStartedAt)
+                    kotlinx.coroutines.withTimeoutOrNull(left.coerceAtLeast(0L)) { spicyJob.await() }
+                }
+            }
             // Non-Musixmatch word sync can settle from cache. Musixmatch remains
             // visible while the other word sources get one chance to replace it.
             if (cached != null && lyricsTier(cached) == 3 && cached.provider != LyricsProvider.MUSIXMATCH &&
                 cached.timingSelectionVersion >= com.auralis.music.data.network.LyricsTimingConsensus.VERSION) {
+                if (cached.provider != LyricsProvider.SPICY_LYRICS) awaitSpicyPriorityWindow()
                 if (isActive()) {
-                    _uiState.update { it.copy(lyrics = cached, isLoadingLyrics = false) }
-                    triggerAiTranslation(track, cached, requestId)
+                    _uiState.update { it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false) }
+                    triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                 }
                 // MetroLyrics speaker layout (7.7): a cached word-sync entry written without
                 // line-level speakers (older cache rows, or a speaker-less source that won the
@@ -1593,15 +1606,23 @@ class PlayerViewModel(
             // A network upgrade is only attempted once per unique (title, artist, duration)
             // track per session, and the result is kept only if it ranks higher.
             val cachedIsUsable = lyricsTier(cached) >= 2 && cached?.provider != LyricsProvider.MUSIXMATCH
+            val showCached = cachedIsUsable && (cached?.provider == LyricsProvider.SPICY_LYRICS || !spicyPending())
             if (isActive()) {
-                _uiState.update { it.copy(lyrics = cached.takeIf { cachedIsUsable } ?: safeFallback, isLoadingLyrics = !cachedIsUsable) }
-                if (cachedIsUsable) {
+                _uiState.update {
+                    val visible = selectSettledLyrics(cached.takeIf { showCached }, it.lyrics, safeFallback)
+                    it.copy(lyrics = visible, isLoadingLyrics = visible == null)
+                }
+                if (showCached) {
                     triggerAiTranslation(track, cached, requestId)
                 }
             }
 
             val trackKey = (effectiveVideoId.takeIf { it.isNotBlank() } ?: "${track.title}::${track.artist}::$effectiveDurationSec").lowercase()
             if (cachedIsUsable && !lyricsUpgradeAttempted.add(trackKey)) {
+                awaitSpicyPriorityWindow()
+                if (isActive()) _uiState.update {
+                    it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false)
+                }
                 return@launch
             }
 
@@ -1660,10 +1681,7 @@ class PlayerViewModel(
                 finalDelivered.set(true)
                 // Let a Spicy lookup still in flight answer first; past the wait, the race's pick
                 // shows and a late Spicy result can still replace it.
-                if (spicyPending()) {
-                    val left = SPICY_WAIT_MS - (android.os.SystemClock.elapsedRealtime() - spicyStartedAt)
-                    kotlinx.coroutines.withTimeoutOrNull(left.coerceAtLeast(0L)) { spicyJob.await() }
-                }
+                awaitSpicyPriorityWindow()
 
                 if (isActive()) {
                     _uiState.update { state ->

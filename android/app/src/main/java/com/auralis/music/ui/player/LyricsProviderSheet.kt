@@ -247,7 +247,7 @@ private fun ProviderRow(name: String, state: ProviderRowState, syncType: SyncTyp
                         ?: str(R.string.lyrics_found_tap_to_use)
                     ProviderRowState.FETCHING -> str(R.string.fetching_lyrics)
                     ProviderRowState.NOT_FOUND -> str(R.string.lyrics_not_found)
-                    ProviderRowState.UNAVAILABLE -> "Temporarily unavailable - tap to retry"
+                    ProviderRowState.UNAVAILABLE -> str(R.string.lyrics_load_failed)
                     ProviderRowState.OTHER_VERSION -> "Found, but timed for a different version of this song"
                     ProviderRowState.IDLE -> str(R.string.tap_to_fetch)
                 },

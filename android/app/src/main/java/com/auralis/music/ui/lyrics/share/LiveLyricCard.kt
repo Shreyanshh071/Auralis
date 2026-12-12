@@ -9,11 +9,12 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.text.Layout
-import android.text.StaticLayout
+import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import android.text.TextUtils
-import com.auralis.music.domain.model.LyricLine
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontFamily
+import com.auralis.music.domain.model.LyricsAnimationMode
 import com.auralis.music.domain.model.Track
 import kotlin.math.PI
 import kotlin.math.sin
@@ -26,7 +27,12 @@ internal class LiveLyricCard(
     private val blurredArtwork: Bitmap?,
     lyricTypeface: Typeface,
     titleTypeface: Typeface,
-    bodyTypeface: Typeface
+    bodyTypeface: Typeface,
+    animation: LyricsAnimationMode,
+    measurer: TextMeasurer,
+    playerFont: FontFamily?,
+    lineSpacing: Float,
+    private val brandLogo: Drawable?
 ) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val backdrop = LinearGradient(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(),
@@ -38,12 +44,42 @@ internal class LiveLyricCard(
     private val artClip = Path().apply { addRoundRect(footerArt, 8f, 8f, Path.Direction.CW) }
     private val title = footerText(track.title, titleTypeface, 17f, Color.WHITE)
     private val artist = footerText(track.artist, bodyTypeface, 14f, 0xFFDDDADE.toInt())
-    private val brand = footerText("AURALIS", titleTypeface, 11f, 0xFFBEB8BF.toInt())
-    private val lines = clip.lines.map { CardLine(it, lyricTypeface) }
+    private val brandPaint = footerText("AURALIS", titleTypeface, 10.5f, 0xF2FFFFFF.toInt()).second.apply {
+        letterSpacing = .13f
+    }
+    private val brandWidth = 36f + brandPaint.measureText("AURALIS")
+    private val lines = clip.lines.mapIndexed { index, line ->
+        if (animation == LyricsAnimationMode.SPICY_LYRICS) {
+            SpicyCardLine(line, clip.spicyActiveEndsMs[index], measurer, playerFont, lineSpacing)
+        } else {
+            LiveLyricCardLine(line, clip.lineEndsMs[index], lyricTypeface, animation)
+        }
+    }
+    init {
+        brandLogo?.setBounds(165, 583, 179, 597)
+        brandLogo?.setTint(0xC7FFFFFF.toInt())
+    }
 
-    fun draw(canvas: Canvas, elapsedMs: Long, width: Float, height: Float) {
+    private val lineAdvance = lines.map { it.height + LINE_GAP }
+    private val blockHeight = lineAdvance.sum() - LINE_GAP
+    private val lyricScale = minOf(1f, LYRIC_HEIGHT / (blockHeight + 8f).coerceAtLeast(1f))
+
+    fun draw(canvas: Canvas, elapsedMs: Long, width: Float, height: Float, showStaticCover: Boolean = true) {
         canvas.save()
         canvas.scale(width / WIDTH, height / HEIGHT)
+        if (showStaticCover) drawStaticCover(canvas, elapsedMs)
+        paint.color = Color.WHITE
+        paint.shader = shade
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+        paint.shader = null
+        paint.color = Color.argb(53, 16, 13, 19)
+        canvas.drawRoundRect(67f, 233f, 413f, 616f, 24f, 24f, paint)
+
+        drawLyricsAndFooter(canvas, elapsedMs)
+        canvas.restore()
+    }
+
+    private fun drawStaticCover(canvas: Canvas, elapsedMs: Long) {
         paint.color = Color.WHITE
         paint.shader = backdrop
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
@@ -60,25 +96,16 @@ internal class LiveLyricCard(
             paint.color = Color.WHITE
             canvas.drawBitmap(bitmap, null, imageBounds, paint)
         }
-        paint.shader = shade
-        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
-        paint.shader = null
-        paint.color = Color.argb(53, 16, 13, 19)
-        canvas.drawRoundRect(67f, 233f, 413f, 616f, 24f, 24f, paint)
+    }
 
+    private fun drawLyricsAndFooter(canvas: Canvas, elapsedMs: Long) {
         val time = clip.lyricTimeAt(elapsedMs)
-        val active = lines.indexOfLast { it.line.time <= time }
-        val firstVisible = (active - 1).coerceIn(0, (lines.size - 4).coerceAtLeast(0))
-        var y = 260f
         canvas.save()
-        canvas.clipRect(88f, y, 392f, 526f)
-        for (index in firstVisible until minOf(firstVisible + 4, lines.size)) {
-            val line = lines[index]
-            canvas.save()
-            canvas.translate(88f, y)
-            line.draw(canvas, time, index == active, index < active)
-            canvas.restore()
-            y += line.layout.height + 14
+        canvas.translate(88f, 260f)
+        canvas.scale(lyricScale, lyricScale)
+        lines.forEachIndexed { index, line ->
+            line.draw(canvas, time)
+            canvas.translate(0f, lineAdvance[index])
         }
         canvas.restore()
 
@@ -99,8 +126,10 @@ internal class LiveLyricCard(
         }
         canvas.drawText(title.first, 157f, 554f, title.second)
         canvas.drawText(artist.first, 157f, 572f, artist.second)
-        canvas.drawText(brand.first, 157f, 589f, brand.second)
-        canvas.restore()
+        paint.color = 0x24FFFFFF
+        canvas.drawRoundRect(157f, 580f, 157f + brandWidth, 600f, 10f, 10f, paint)
+        brandLogo?.draw(canvas)
+        canvas.drawText("AURALIS", 185f, 594f, brandPaint)
     }
 
     private fun footerText(text: String, font: Typeface, size: Float, color: Int): Pair<String, TextPaint> {
@@ -112,63 +141,10 @@ internal class LiveLyricCard(
         return TextUtils.ellipsize(text, paint, 235f, TextUtils.TruncateAt.END).toString() to paint
     }
 
-    private class CardLine(val line: LyricLine, font: Typeface) {
-        private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = font
-            textSize = 23f
-        }
-        val layout: StaticLayout = StaticLayout.Builder.obtain(line.text, 0, line.text.length, paint, 304)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setIncludePad(false)
-            .setMaxLines(2)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
-        private val highlights = buildList {
-            var cursor = 0
-            for (word in line.words.orEmpty().flatMap { it.syllables ?: listOf(it) }) {
-                val text = word.word.trim()
-                if (text.isEmpty()) continue
-                val start = line.text.indexOf(text, cursor)
-                if (start == -1) continue
-                cursor = start + text.length
-                val path = Path()
-                layout.getSelectionPath(start, cursor, path)
-                val bounds = RectF()
-                path.computeBounds(bounds, true)
-                add(Highlight(word.time, word.duration, path, bounds, layout.isRtlCharAt(start)))
-            }
-        }
-
-        fun draw(canvas: Canvas, time: Long, active: Boolean, past: Boolean) {
-            paint.color = when {
-                active && highlights.isEmpty() -> Color.WHITE
-                past -> 0xABFFFFFF.toInt()
-                active -> 0x7AFFFFFF
-                else -> 0x51FFFFFF
-            }
-            layout.draw(canvas)
-            if (!active) return
-            paint.color = Color.WHITE
-            for (word in highlights) {
-                if (word.start > time) continue
-                canvas.save()
-                canvas.clipPath(word.path)
-                if (word.duration != null && word.duration > 0 && time - word.start < word.duration) {
-                    val bounds = word.bounds
-                    val swept = bounds.width() * (time - word.start) / word.duration
-                    if (word.rtl) canvas.clipRect(bounds.right - swept, bounds.top, bounds.right, bounds.bottom)
-                    else canvas.clipRect(bounds.left, bounds.top, bounds.left + swept, bounds.bottom)
-                }
-                layout.draw(canvas)
-                canvas.restore()
-            }
-        }
-    }
-
-    private data class Highlight(val start: Long, val duration: Long?, val path: Path, val bounds: RectF, val rtl: Boolean)
-
     companion object {
         const val WIDTH = 480
         const val HEIGHT = 854
+        private const val LINE_GAP = 12f
+        private const val LYRIC_HEIGHT = 266f
     }
 }

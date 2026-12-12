@@ -116,6 +116,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -1169,11 +1171,8 @@ fun ExperimentalLyricsView(
                                     }
                                 }
 
-                                val prevLineItem = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
-                                val nextLineItem = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
-                                val isPrevSelected = prevLineItem != null && selectedIndices.contains(prevLineItem.index)
-                                val isNextSelected = nextLineItem != null && selectedIndices.contains(nextLineItem.index)
-
+                                val previous = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
+                                val next = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
                                 ExperimentalLyricsLine(
                                     index = index,
                                     line = line,
@@ -1181,8 +1180,8 @@ fun ExperimentalLyricsView(
                                     isActiveLine = isActiveLine,
                                     bgVisible = bgVisible,
                                     isSelected = selectedIndices.contains(index),
-                                    isPrevSelected = isPrevSelected,
-                                    isNextSelected = isNextSelected,
+                                    isPrevSelected = previous?.index in selectedIndices,
+                                    isNextSelected = next?.index in selectedIndices,
                                     isSelectionModeActive = isSelectionModeActive,
                                     currentPositionState = currentPositionState,
                                     lyricsTextSize = 34f * (appearance.lyricsTextSize / 22f).coerceIn(0.8f, 1.4f),
@@ -1307,9 +1306,10 @@ fun ExperimentalLyricsView(
     }
 
     com.auralis.music.ui.lyrics.share.LyricSharePanel(
+        spotifyId = lyrics?.spotifyTrackId,
         visible = isSelectionModeActive && selectedIndices.isNotEmpty(),
         track = track,
-        lines = selectedIndices.sorted().mapNotNull { effectiveLines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        lines = selectedIndices.sorted().mapNotNull { effectiveLines.getOrNull(it)?.takeIf { line -> line.text.isNotBlank() } },
         liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
             effectiveLines, selectedIndices, isSynced, offsetMs, playbackDurationMs
         ),
@@ -1374,31 +1374,29 @@ internal fun ExperimentalLyricsLine(
         MetroSpeakerChangeGap
     } else 0.dp
 
-    val isLineSelected = isSelected && isSelectionModeActive
+    val showSelection = isSelected && isSelectionModeActive
     val selectionShape = RoundedCornerShape(
-        topStart = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
-        topEnd = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
-        bottomStart = if (isLineSelected && isNextSelected) 0.dp else 18.dp,
-        bottomEnd = if (isLineSelected && isNextSelected) 0.dp else 18.dp
+        topStart = if (showSelection && isPrevSelected) 0.dp else 18.dp,
+        topEnd = if (showSelection && isPrevSelected) 0.dp else 18.dp,
+        bottomStart = if (showSelection && isNextSelected) 0.dp else 18.dp,
+        bottomEnd = if (showSelection && isNextSelected) 0.dp else 18.dp
     )
-    val selectionBgAlpha by animateFloatAsState(
-        targetValue = if (isLineSelected) 0.16f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "expSelectionBg"
+    val selectionAlpha by animateFloatAsState(
+        if (showSelection) .16f else 0f,
+        tween(180, easing = FastOutSlowInEasing),
+        label = "lyric share selection"
     )
 
     val itemModifier = modifier
         .fillMaxWidth()
         .onSizeChanged { onSizeChanged(it.height) }
-        .then(if (isSpicyStyle && !isLineSelected) Modifier else Modifier.clip(selectionShape))
+        .then(if (isSpicyStyle && !showSelection) Modifier else Modifier.clip(selectionShape))
         .combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
         )
-        .background(
-            if (selectionBgAlpha > 0.005f) Color.White.copy(alpha = selectionBgAlpha) else Color.Transparent,
-            selectionShape
-        )
+        .background(Color.White.copy(alpha = selectionAlpha), selectionShape)
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         .then(
             if (speakerSide != null) {
                 // Keep the far side clear so a long line still visibly hugs its speaker's edge.
@@ -1485,14 +1483,14 @@ internal fun ExperimentalLyricsLine(
     ) {
         @Composable
         fun LineContent() {
-            val targetBlur = if (!standardBlur || !isSynced || isSelected || isSelectionModeActive || isActiveLine) {
+            val targetBlur = if (!standardBlur || !isSynced || isSelectionModeActive || isActiveLine) {
                 0f
             } else {
                 computeLyricsProgressiveBlur(
                     standardBlur = true,
                     isSynced = isSynced,
                     isPlain = syncType == SyncType.PLAIN,
-                    isSelected = isSelected,
+                    isSelected = false,
                     isCurrent = isActiveLine,
                     isUserInteracting = !isAutoScrollEnabled,
                     lineCenterPx = lineCenterPx,
@@ -1524,9 +1522,7 @@ internal fun ExperimentalLyricsLine(
                 val hasStarted by remember(line.time, currentPositionState) { derivedStateOf { currentPositionState.value >= line.time } }
                 val activeAlpha = 1.0f
                 val focusedAlpha = if (line.isBackground) 0.50f else 0.30f
-                val targetAlpha = if (isLineSelected) {
-                    if (line.isBackground) 0.85f else activeAlpha
-                } else if (!isSynced) {
+                val targetAlpha = if (!isSynced) {
                     0.85f
                 } else if (isSpicyStyle) {
                     if (isActiveLine) { if (line.isBackground) 1f else .85f }
@@ -1652,7 +1648,7 @@ internal fun ExperimentalLyricsLine(
                 } else {
                     Text(
                         text = mainText,
-                        style = lyricStyle.copy(color = if (isActiveLine || isLineSelected) expressiveAccent else lineColor),
+                        style = lyricStyle.copy(color = if (isActiveLine) expressiveAccent else lineColor),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

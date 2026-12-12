@@ -1,5 +1,8 @@
 package com.auralis.music.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,10 +40,19 @@ fun ArtworkThemed(artworkUrl: String?, content: @Composable () -> Unit) {
     val base = MaterialTheme.colorScheme
     val dark = base.background.luminance() < .5f
     val resolved = palette
-    val accent = resolved?.let { readableAccent(it.primary, dark) } ?: MaterialTheme.dynamicPrimary
-    val background = resolved?.let {
-        lerp(if (dark) Color(0xFF0E0E11) else Color(0xFFFAFAFA), it.primary, if (dark) .11f else .07f)
-    } ?: MaterialTheme.dynamicBackground
+    val paletteMotion = if (LocalReducedMotion.current) snap<Color>() else tween<Color>(220)
+    val accent by animateColorAsState(
+        resolved?.let { readableAccent(it.primary, dark) } ?: MaterialTheme.dynamicPrimary,
+        animationSpec = paletteMotion,
+        label = "detail accent"
+    )
+    val background by animateColorAsState(
+        resolved?.let {
+            lerp(if (dark) Color(0xFF0E0E11) else Color(0xFFFAFAFA), it.primary, if (dark) .11f else .07f)
+        } ?: MaterialTheme.dynamicBackground,
+        animationSpec = paletteMotion,
+        label = "detail background"
+    )
     val onBackground = if (dark) Color(0xFFF4F4F6) else Color(0xFF18191E)
     val surface = lerp(background, onBackground, .06f)
     val scheme = if (resolved == null) base else base.copy(

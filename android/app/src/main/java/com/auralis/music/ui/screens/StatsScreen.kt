@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -53,7 +55,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -79,8 +80,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -333,10 +337,15 @@ fun StatsScreen(
 
                     com.auralis.music.ui.components.AuralisDropdownMenu(
                         expanded = showOptionDropdown,
-                        onDismissRequest = { showOptionDropdown = false }
+                        onDismissRequest = { showOptionDropdown = false },
+                        modifier = Modifier.widthIn(min = 152.dp),
+                        offset = DpOffset(0.dp, 6.dp),
+                        useLiquidGlass = false
                     ) {
                         OptionStats.entries.forEach { opt ->
+                            val isSelected = opt == selectedOption
                             DropdownMenuItem(
+                                modifier = Modifier.semantics { selected = isSelected },
                                 text = {
                                     val name = when (opt) {
                                         OptionStats.CONTINUOUS -> str(R.string.continuous)
@@ -346,8 +355,20 @@ fun StatsScreen(
                                     }
                                     Text(
                                         text = name,
-                                        fontWeight = if (opt == selectedOption) FontWeight.Bold else FontWeight.Normal
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
+                                },
+                                trailingIcon = {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Spacer(Modifier.size(18.dp))
+                                    }
                                 },
                                 onClick = {
                                     viewModel.selectOption(opt)

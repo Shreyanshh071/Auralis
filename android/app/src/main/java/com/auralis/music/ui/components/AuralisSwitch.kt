@@ -45,7 +45,8 @@ internal fun AuralisSwitch(
     interactionSource: MutableInteractionSource? = null
 ) {
     val glass = LocalLiquidGlass.current
-    val glossy = glass != null && !glass.frost
+    val frost = glass?.frost == true
+    val glossy = glass != null && !glass.frost && !glass.light
     val reducedMotion = LocalReducedMotion.current
     val interactions = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
@@ -68,13 +69,19 @@ internal fun AuralisSwitch(
         Canvas(Modifier.size(54.dp, 32.dp).alpha(if (enabled) 1f else .48f)) {
             val fraction = position.coerceIn(0f, 1f)
             val track = lerp(foreground.copy(alpha = .12f), accent.copy(alpha = if (glass != null) .62f else 1f), fraction)
-            val rim = lerp(foreground.copy(alpha = .28f), accent.copy(alpha = .88f), fraction)
+            val rim = if (frost) {
+                lerp(foreground.copy(alpha = .12f), accent.copy(alpha = .30f), fraction)
+            } else {
+                lerp(foreground.copy(alpha = .28f), accent.copy(alpha = .88f), fraction)
+            }
             val radius = CornerRadius(size.height / 2f)
             if (glossy) {
                 drawRoundRect(
                     brush = Brush.verticalGradient(listOf(lerp(track, Color.White, .18f), track)),
                     cornerRadius = radius
                 )
+            } else if (frost) {
+                drawRoundRect(lerp(track, accent.copy(alpha = .33f), fraction), cornerRadius = radius)
             } else {
                 drawRoundRect(track, cornerRadius = radius)
             }
@@ -90,7 +97,7 @@ internal fun AuralisSwitch(
             val halfWidth = thumbRadius + 2.dp.toPx() * stretch.coerceIn(0f, 1f)
             val thumbTop = Offset(center.x - halfWidth, center.y - thumbRadius)
             val thumbSize = Size(halfWidth * 2f, thumbRadius * 2f)
-            val thumb = lerp(thumbOff, thumbOn, fraction)
+            val thumb = lerp(thumbOff, if (frost) accent else thumbOn, fraction)
             val thumbCorners = CornerRadius(thumbRadius)
             if (glossy) {
                 drawRoundRect(
@@ -115,10 +122,11 @@ internal fun AuralisSwitch(
             val mark = 1.dp.toPx()
             drawLine(offMark, center - Offset(3f * mark, 0f), center + Offset(3f * mark, 0f), stroke,
                 cap = StrokeCap.Round, alpha = (1f - fraction) * .7f)
+            val checkColor = if (frost) thumbOn else accent
             val checkCorner = center + Offset(-mark, 2.5f * mark)
-            drawLine(accent, center + Offset(-4f * mark, -.5f * mark), checkCorner, stroke,
+            drawLine(checkColor, center + Offset(-4f * mark, -.5f * mark), checkCorner, stroke,
                 cap = StrokeCap.Round, alpha = fraction)
-            drawLine(accent, checkCorner, center + Offset(4f * mark, -2.5f * mark), stroke,
+            drawLine(checkColor, checkCorner, center + Offset(4f * mark, -2.5f * mark), stroke,
                 cap = StrokeCap.Round, alpha = fraction)
         }
     }

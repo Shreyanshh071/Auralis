@@ -12,6 +12,8 @@ data class AppearanceSettings(
     val liquidGlass: Boolean = false,
     /** App style Frost: the glass surfaces become a flat, heavily blurred veil (no lens, rim or shadow). */
     val frostGlass: Boolean = false,
+    /** Low-resolution live blur for the Light Glass style. */
+    val lightGlass: Boolean = false,
     val progressiveHeaderBlur: Boolean = false,
 
     // ── Mini-player ──

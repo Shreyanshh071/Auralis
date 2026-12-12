@@ -195,7 +195,6 @@ private class DrawBackdropElement(
     }
 
     override fun update(node: DrawBackdropNode) {
-        val backdropChanged = node.backdrop != backdrop
         node.backdrop = backdrop
         node.shapeProvider = shapeProvider
         node.effects = effects
@@ -210,8 +209,8 @@ private class DrawBackdropElement(
         node.onDrawFront = onDrawFront
         node.backdropScale = backdropScale
         node.invalidateDrawCache()
-        // Refresh when a retained control starts sampling a different page.
-        if (backdropChanged) node.invalidateDraw()
+        // Styles can change their effects and surface while still sampling the same backdrop.
+        node.invalidateDraw()
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -410,6 +409,7 @@ private class DrawBackdropNode(
 
     override fun onObservedReadsChanged() {
         invalidateDrawCache()
+        invalidateDraw()
     }
 
     fun invalidateDrawCache() {

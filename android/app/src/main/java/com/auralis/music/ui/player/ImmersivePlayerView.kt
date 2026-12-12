@@ -1536,8 +1536,16 @@ private fun MetroPreviewText(
 internal fun LyricsSourceCaption(lyrics: LyricsData?, onChange: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (lyrics != null) {
+            val sourceLabel = lyrics.credits.firstOrNull()?.label
+            val caption = when {
+                lyrics.provider != LyricsProvider.SPICY_LYRICS || sourceLabel == lyrics.provider.label() ->
+                    str(R.string.lyrics_by_x, lyrics.provider.label())
+                sourceLabel == null || sourceLabel == "Unknown lyrics source" ->
+                    str(R.string.lyrics_via_spicy)
+                else -> str(R.string.lyrics_by_x_via_spicy, sourceLabel)
+            }
             Text(
-                text = str(R.string.lyrics_by_x, lyrics.provider.label()),
+                text = caption,
                 color = Color.White.copy(alpha = 0.6f),
                 fontSize = 13.sp,
                 maxLines = 1,

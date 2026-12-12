@@ -41,6 +41,7 @@ class SpicyLyricsSource(
 
     override suspend fun search(query: LyricsSearchQuery): LyricsCandidate? = withContext(Dispatchers.IO) {
         val key = apiKey().trim()
+        var fallback: LyricsCandidate? = null
         try {
             if (!isNativeKey(key) || (blockedKey == key && clock() < blockedUntil))
                 throw IOException("Spicy Lyrics is temporarily unavailable or needs a valid publishable key")
@@ -65,17 +66,20 @@ class SpicyLyricsSource(
                 if (response.code != 200) throw IOException("Spicy Lyrics lookup failed: HTTP ${response.code}")
                 val lyrics = SpicyLyricsParser.parse(JSONObject(response.body), recording)?.copy(fetchedAtMs = clock())
                     ?: throw IOException("Spicy Lyrics returned an unreadable response")
-                return@withContext LyricsCandidate(lyrics, 95, lyrics.syncType, provider)
+                val candidate = LyricsCandidate(lyrics, 95, lyrics.syncType, provider)
+                val tier = LyricsClient.tierOf(lyrics)
+                if (tier == LyricsClient.TIER_WORD) return@withContext candidate
+                if (fallback?.let { LyricsClient.tierOf(it.lyricsData) < tier } != false) fallback = candidate
             }
-            null
+            fallback
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            if (query.reportFailures) throw e
-            null
+            if (fallback == null && query.reportFailures) throw e
+            fallback
         } catch (e: org.json.JSONException) {
-            if (query.reportFailures) throw IOException("Spicy Lyrics returned an invalid response", e)
-            null
+            if (fallback == null && query.reportFailures) throw IOException("Spicy Lyrics returned an invalid response", e)
+            fallback
         }
     }
 

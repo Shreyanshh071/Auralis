@@ -76,10 +76,7 @@ import com.auralis.music.ui.player.playerNavigationBarInsets
 import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.screens.*
 import com.auralis.music.ui.theme.AuralisDuration
-import com.auralis.music.ui.theme.DetailArtworkDurationMillis
-import com.auralis.music.ui.theme.DetailArtworkMotion
-import com.auralis.music.ui.theme.DetailArtworkOverlay
-import com.auralis.music.ui.theme.LocalDetailArtworkMotion
+import com.auralis.music.ui.theme.DetailPageDurationMillis
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
 import com.auralis.music.ui.theme.dynamicSurface
@@ -920,17 +917,20 @@ fun AuralisApp(
     // Glass and Frost both work on light and dark themes; Frost swaps the lens for a flat veil.
     val glassEnabled = appearanceSettings.liquidGlass
     val frostEnabled = glassEnabled && appearanceSettings.frostGlass
+    val lightGlassEnabled = glassEnabled && appearanceSettings.lightGlass
+    val glassStyleFrame = rememberUpdatedState(Triple(glassEnabled, frostEnabled, lightGlassEnabled))
     // "Liquid glass" as the mini-player background style: glass on the mini player only.
     val miniPlayerSurface = com.auralis.music.ui.player.MiniPlayerBackgrounds.surface(appearanceSettings)
     val miniPlayerGlass = miniPlayerSurface == com.auralis.music.ui.player.MiniPlayerBackgrounds.Surface.LIQUID_GLASS
     // The pages are recorded for glass whenever anything is drawing it.
-    val recordGlassBackdrop = glassEnabled || miniPlayerGlass
+    val supportsGlassCapture = com.auralis.music.ui.glass.isLiquidGlassSupported()
+    val recordGlassBackdrop = supportsGlassCapture && (glassEnabled || miniPlayerGlass)
     val transitionProgress = remember { Animatable(1f) }
     // Tab alpha and translation change on a graphics layer without necessarily redrawing its
     // parent. Drive both backdrop recordings from the same animation so they contain the pixels
     // currently visible behind the dock and header on every transition frame.
     val tabBackdropFrame = remember {
-        androidx.compose.runtime.derivedStateOf { currentDestination to transitionProgress.value }
+        androidx.compose.runtime.derivedStateOf { Triple(currentDestination, transitionProgress.value, glassStyleFrame.value) }
     }
     val glassPageBackground = MaterialTheme.dynamicBackground
     val glassBackdropDraw: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit =
@@ -972,13 +972,13 @@ fun AuralisApp(
         ),
         label = "dockCollapse"
     )
-    val anyGlassContext = remember(combinedGlassBackdrop, glassIsDark) {
-        com.auralis.music.ui.glass.LiquidGlassContext(combinedGlassBackdrop, glassIsDark, dockCollapse)
+    val anyGlassContext = remember(combinedGlassBackdrop, glassIsDark, lightGlassEnabled) {
+        com.auralis.music.ui.glass.LiquidGlassContext(combinedGlassBackdrop, glassIsDark, dockCollapse, light = lightGlassEnabled)
     }
     // The app style: real glass, or the same recordings drawn as Frost.
     val appGlassContext = remember(anyGlassContext, frostEnabled) {
         if (frostEnabled) com.auralis.music.ui.glass.LiquidGlassContext(
-            combinedGlassBackdrop, glassIsDark, dockCollapse, frost = true) else anyGlassContext
+            combinedGlassBackdrop, glassIsDark, dockCollapse, frost = true, light = lightGlassEnabled) else anyGlassContext
     }
     val glassContext = if (glassEnabled) appGlassContext else null
     // The selected mini-player background applies in both expanded and tucked forms; its own
@@ -1044,7 +1044,6 @@ fun AuralisApp(
             .background(MaterialTheme.dynamicBackground)
     ) {
     CompositionLocalProvider(
-        LocalDetailArtworkMotion provides remember { DetailArtworkMotion() },
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.player.LocalPlayerModalVisualState provides remember {
             com.auralis.music.ui.player.PlayerModalVisualState()
@@ -1242,47 +1241,40 @@ fun AuralisApp(
                         val tabHeaderBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop(
                             onDraw = glassBackdropDraw
                         )
-                        val tabHeaderGlass = remember(tabHeaderBackdrop, glassIsDark, frostEnabled) {
+                        val tabHeaderGlass = remember(tabHeaderBackdrop, glassIsDark, frostEnabled, lightGlassEnabled) {
                             com.auralis.music.ui.glass.LiquidGlassContext(
-                                tabHeaderBackdrop, glassIsDark, dockCollapse, frost = frostEnabled
+                                tabHeaderBackdrop, glassIsDark, dockCollapse, frost = frostEnabled, light = lightGlassEnabled
                             )
                         }
 
                         var previousDestination by remember { mutableStateOf(currentDestination) }
                         var activeDestination by remember { mutableStateOf(currentDestination) }
                         var transitionDirection by remember { mutableIntStateOf(1) } // +1 forward (from right), -1 backward (from left)
-                        val detailArtworkMotion = LocalDetailArtworkMotion.current
-                        var slideTabs by remember { mutableStateOf(true) }
                         var openingDetailTab by remember { mutableStateOf(false) }
                         LaunchedEffect(currentDestination) {
                             if (currentDestination != activeDestination) {
+                                transitionProgress.snapTo(if (reducedMotion) 1f else 0f)
                                 openingDetailTab = currentDestination == AppDestination.EXPLORE && detailOriginDestination != null
-                                // The artwork moves in root coordinates. Keep the destination still
-                                // while measuring its photo so the overlay has one landing point.
-                                slideTabs = !openingDetailTab || detailArtworkMotion?.opening == null
                                 val prevIdx = AppDestinations.indexOfFirst { it == activeDestination }
                                 val newIdx = AppDestinations.indexOfFirst { it == currentDestination }
                                 transitionDirection = if (newIdx >= prevIdx) 1 else -1
                                 previousDestination = activeDestination
                                 activeDestination = currentDestination
                                 if (!reducedMotion) {
-                                    transitionProgress.snapTo(0f)
                                     transitionProgress.animateTo(
                                         targetValue = 1f,
                                         animationSpec = tween(
-                                            durationMillis = if (openingDetailTab) DetailArtworkDurationMillis else 200,
+                                            durationMillis = if (openingDetailTab) DetailPageDurationMillis else 200,
                                             easing = androidx.compose.animation.core.FastOutSlowInEasing
                                         )
                                     )
-                                } else {
-                                    transitionProgress.snapTo(1f)
                                 }
                             }
                         }
 
                         Box(
                             modifier = Modifier.fillMaxSize().then(
-                                if (glassEnabled) Modifier.layerBackdrop(tabHeaderBackdrop, tabBackdropFrame)
+                                if (glassEnabled && supportsGlassCapture) Modifier.layerBackdrop(tabHeaderBackdrop, tabBackdropFrame)
                                 else Modifier
                             )
                         ) {
@@ -1320,19 +1312,17 @@ fun AuralisApp(
                                             val visible = isCurrentlyActive || wasPrevious
                                             alpha = when {
                                                 reducedMotion -> if (isCurrentlyActive) 1f else 0f
+                                                visible && openingDetailTab -> 1f
                                                 isCurrentlyActive -> progress
                                                 wasPrevious -> 1f - progress
                                                 else -> 0f
                                             }
-                                            translationX = if (reducedMotion || !visible || !slideTabs) 0f
-                                                else if (isCurrentlyActive) (1f - progress) * transitionDirection * slideOffsetPx
-                                                else -progress * transitionDirection * slideOffsetPx
-                                            val scale = if (!reducedMotion && isCurrentlyActive && openingDetailTab && slideTabs) {
-                                                0.96f + 0.04f * progress
-                                            } else 1f
-                                            scaleX = scale
-                                            scaleY = scale
-                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                                            translationX = when {
+                                                reducedMotion || !visible -> 0f
+                                                openingDetailTab -> if (isCurrentlyActive) (1f - progress) * size.width else 0f
+                                                isCurrentlyActive -> (1f - progress) * transitionDirection * slideOffsetPx
+                                                else -> -progress * transitionDirection * slideOffsetPx
+                                            }
                                             clip = true
                                         }
                                         // The outer content already consumes this inset; restore
@@ -1550,7 +1540,8 @@ fun AuralisApp(
                                             val libVM = obtainLibraryViewModel()
                                             com.auralis.music.ui.explore.ExploreScreen(
                                                 uiState = searchUiState,
-                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination,
+                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination &&
+                                                    (!openingDetailTab || transitionProgress.targetValue == 1f && !transitionProgress.isRunning),
                                                 exploreChips = homeUiState.homeChips,
                                                 quickPicks = homeUiState.quickPicks,
                                                 topArtists = homeUiState.tasteProfile.topArtists,
@@ -1715,7 +1706,8 @@ fun AuralisApp(
                                             val libVM = obtainLibraryViewModel()
                                             LibraryScreen(
                                                 uiState = shownLibraryUiState,
-                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination,
+                                                animateDetailNavigation = isCurrentlyActive && currentDestination == destination &&
+                                                    (!openingDetailTab || transitionProgress.targetValue == 1f && !transitionProgress.isRunning),
                                                 isOffline = !isOnline,
                                                 floatingHeaderState = libraryHeaderState,
                                                 onRefresh = { libVM.refresh() },
@@ -1814,7 +1806,7 @@ fun AuralisApp(
                         }
                         // Keep one glass surface stationary while its page content transitions.
                         val headerPage = when (currentDestination) {
-                            AppDestination.HOME -> homeHeaderState
+                            AppDestination.HOME -> homeHeaderState.takeUnless { frostEnabled }
                             AppDestination.LIBRARY -> libraryHeaderState
                             else -> null
                         }
@@ -1848,7 +1840,6 @@ fun AuralisApp(
                                 collapsed = isProfileOpen || isHistoryOpen || isListenTogetherOpen || isStatsOpen
                             )
                         }
-                        DetailArtworkOverlay(Modifier.matchParentSize().zIndex(21f))
                     }
                 }
             }
@@ -1907,7 +1898,7 @@ fun AuralisApp(
             visible = isListenTogetherOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(togetherGlassBackdrop) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(togetherGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
                 ListenTogetherContent { isListenTogetherOpen = false }
@@ -2027,7 +2018,7 @@ fun AuralisApp(
             visible = isProfileOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(profileGlassBackdrop) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(profileGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             // The Lyrics settings preview plays the current song's own lyrics, in sync.
             val previewPosition = obtainPlayerViewModel().playbackPositionMs.collectAsState()
@@ -2114,7 +2105,7 @@ fun AuralisApp(
             visible = isHistoryOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(historyGlassBackdrop) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(historyGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
                 val listeningHistory by viewModelProvider.historyRepository.getHistory().collectAsState(initial = emptyList())
@@ -2195,13 +2186,20 @@ fun AuralisApp(
         if (effectiveTrack != null && activePV != null) {
             val isSubScreenOpen = isProfileOpen || isHistoryOpen || isListenTogetherOpen || isStatsOpen
             val playerSheetShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
-            val playerBackgroundGlass = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-            val playerContentGlass = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-            val playerOverlayBackdrop = com.kyant.backdrop.backdrops.rememberCombinedBackdrop(
-                combinedGlassBackdrop, playerBackgroundGlass, playerContentGlass)
-            val playerOverlayGlass = remember(playerOverlayBackdrop, glassIsDark, frostEnabled) {
-                com.auralis.music.ui.glass.LiquidGlassContext(playerOverlayBackdrop, glassIsDark, dockCollapse, frost = frostEnabled)
-            }
+            // Drop the recorded player layers once the collapse finishes, even while music continues.
+            val capturePlayerGlass = glassEnabled && supportsGlassCapture && isPlayerSheetActive
+            val playerBackgroundGlass = if (capturePlayerGlass) com.kyant.backdrop.backdrops.rememberLayerBackdrop() else null
+            val playerContentGlass = if (capturePlayerGlass) com.kyant.backdrop.backdrops.rememberLayerBackdrop() else null
+            val playerOverlayGlass = if (playerBackgroundGlass != null && playerContentGlass != null) {
+                val backdrop = com.kyant.backdrop.backdrops.rememberCombinedBackdrop(
+                    combinedGlassBackdrop, playerBackgroundGlass, playerContentGlass
+                )
+                remember(backdrop, glassIsDark, frostEnabled, lightGlassEnabled) {
+                    com.auralis.music.ui.glass.LiquidGlassContext(
+                        backdrop, glassIsDark, dockCollapse, frost = frostEnabled, light = lightGlassEnabled
+                    )
+                }
+            } else glassContext
 
             // Atmospheric background layer behind sheet (static fullscreen blurred artwork / gradient)
             val currentTrack = effectiveTrack
@@ -2225,7 +2223,7 @@ fun AuralisApp(
                         // Before graphicsLayer so the pills blur it at its current fade.
                         .hazeSource(state = pillHazeState, zIndex = 3f)
                         .fillMaxSize()
-                        .then(if (glassEnabled) Modifier.layerBackdrop(playerBackgroundGlass) else Modifier)
+                        .then(playerBackgroundGlass?.let { Modifier.layerBackdrop(it) } ?: Modifier)
                         .graphicsLayer {
                             shape = playerSheetShape
                             clip = true
@@ -2372,7 +2370,7 @@ fun AuralisApp(
                                 extractedColors = sharedPalette,
                                 modifier = Modifier.fillMaxSize()
                                     .background(MaterialTheme.dynamicBackground)
-                                    .then(if (glassEnabled) Modifier.layerBackdrop(playerBackgroundGlass) else Modifier)
+                                    .then(playerBackgroundGlass?.let { Modifier.layerBackdrop(it) } ?: Modifier)
                                     .hazeSource(state = playerBackdropHazeState, zIndex = 0f),
                                 isMiniPlayer = false,
                                 isPlaying = playerUiState.isPlaying,
@@ -2383,7 +2381,7 @@ fun AuralisApp(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(if (glassEnabled) Modifier.layerBackdrop(playerContentGlass) else Modifier)
+                                .then(playerContentGlass?.let { Modifier.layerBackdrop(it) } ?: Modifier)
                                 .graphicsLayer {
                                     val p = playerSheetProgress.value.coerceIn(0f, 1f)
                                     alpha = if (reducedMotion) {
@@ -2401,7 +2399,7 @@ fun AuralisApp(
                             val currentLibVM = obtainLibraryViewModel()
                             val modalPositionState = currentPV.playbackPositionMs.collectAsState()
                             CompositionLocalProvider(
-                                com.auralis.music.ui.glass.LocalLiquidGlass provides if (glassEnabled) playerOverlayGlass else null,
+                                com.auralis.music.ui.glass.LocalLiquidGlass provides playerOverlayGlass,
                                 com.auralis.music.ui.player.LocalClassicLyricsHazeState provides playerBackdropHazeState,
                                 com.auralis.music.ui.player.LocalPlayerSheetProgress provides { if (reducedMotion) 1f else playerSheetProgress.value }
                             ) {

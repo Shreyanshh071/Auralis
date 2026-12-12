@@ -24,11 +24,18 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import androidx.core.content.FileProvider
 import com.auralis.music.R
+import com.auralis.music.domain.model.LyricLine
+import com.auralis.music.ui.lyrics.SpicyLyricsPresentation
+import com.auralis.music.ui.lyrics.renderers.SpicyBackingText
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
@@ -66,7 +73,7 @@ object LyricCardRenderer {
         context: Context,
         trackTitle: String,
         artistName: String,
-        lines: List<String>,
+        lines: List<LyricLine>,
         artworkBitmap: Bitmap?,
         blurredBackground: Bitmap?,
         lyricTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
@@ -88,7 +95,19 @@ object LyricCardRenderer {
             typeface = lyricTypeface
             setShadowLayer(4 * U, 0f, U, AndroidColor.argb(70, 0, 0, 0))
         }
-        val lyricText = lines.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        val lyricText = SpannableStringBuilder().apply {
+            for (line in lines) {
+                val text = SpicyBackingText.displayText(line.text.trim(), line.isBackground)
+                if (text.isEmpty()) continue
+                if (isNotEmpty()) append('\n')
+                val start = length
+                append(text)
+                if (line.isBackground) {
+                    setSpan(StyleSpan(Typeface.ITALIC), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(SpicyLyricsPresentation.BACKGROUND_SIZE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
         val lyricLayout = buildLayout(lyricText, lyricPaint, contentWidth)
 
         val height = (padTop + brandHeight + gapBrandToLyrics + lyricLayout.height +
@@ -252,7 +271,7 @@ object LyricCardRenderer {
         context.startActivity(chooser)
     }
 
-    private fun buildLayout(text: String, paint: TextPaint, width: Int): StaticLayout =
+    private fun buildLayout(text: CharSequence, paint: TextPaint, width: Int): StaticLayout =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)

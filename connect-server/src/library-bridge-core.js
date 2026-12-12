@@ -48,7 +48,9 @@ export function reconcileLibrary(base, cloud, legacy, now) {
   const c = indexed(cloud.playlists); const l = indexed(legacy.playlists);
   const cloudDeleted = new Set(cloud.deleted.map((x) => x.id));
   for (const d of base.deleted) if (c.has(d.id) && !cloudDeleted.has(d.id)) deleted.delete(d.id);
-  for (const id of before.keys()) if (!c.has(id) || !l.has(id)) deleted.set(id, Math.max(deleted.get(id) ?? 0, now));
+  // A retry against the same baseline must preserve an already-recorded deletion. A fresh
+  // timestamp would make the snapshot look changed and rewrite the whole Cloudflare library.
+  for (const id of before.keys()) if ((!c.has(id) || !l.has(id)) && !deleted.has(id)) deleted.set(id, now);
   const playlists = mergeSet(base.playlists, cloud.playlists, legacy.playlists, (b, a, z) => ({
     ...(b && same({ ...a, tracks: [] }, { ...b, tracks: [] }) ? z : a),
     tracks: mergeTrackLists(b?.tracks ?? [], a.tracks, z.tracks),

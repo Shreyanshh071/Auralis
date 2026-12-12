@@ -1,10 +1,7 @@
 package com.auralis.music.ui.explore
 
 import com.auralis.music.ui.theme.LocalReducedMotion
-import com.auralis.music.ui.theme.LocalDetailArtworkMotion
-import com.auralis.music.ui.theme.artistArtworkKey
 import com.auralis.music.ui.theme.detailPageTransition
-import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
@@ -234,7 +231,6 @@ fun ExploreScreen(
     }
 
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
-    val artworkOpeningKey = LocalDetailArtworkMotion.current?.opening?.key
 
     val currentDetail = uiState.detailStack.lastOrNull() ?: when {
         uiState.selectedArtistPage != null -> com.auralis.music.ui.viewmodel.ExploreDetail.Artist(uiState.selectedArtistPage, uiState.isLoadingArtist)
@@ -287,8 +283,7 @@ fun ExploreScreen(
 
             detailPageTransition(
                 isBack = isNavigatingBack,
-                reducedMotion = reducedDetailMotion,
-                hasArtworkOpening = targetState != null && targetState == artworkOpeningKey
+                reducedMotion = reducedDetailMotion
             )
         },
         label = "SearchDetailTransition"
@@ -306,7 +301,7 @@ fun ExploreScreen(
 com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.artistPage.artist.thumbnail?.takeIf(String::isNotBlank) ?: renderedDetail.artistPage.bannerUrl) {
                         ArtistScreen(
                             artistPage = renderedDetail.artistPage,
-                            openingArtworkKey = targetKey?.takeIf { it == detailKey },
+                            artworkIdentity = renderedDetail.key,
                             isLoading = renderedDetail.isLoading,
                             loadFailed = renderedDetail.loadFailed,
                             onRetry = { retryScope.launch { onRefresh() } },
@@ -1052,8 +1047,7 @@ private fun SearchResultsView(
                             artworkUrl = artist.thumbnail?.takeUnless { it.contains("i.ytimg.com/vi/") },
                             round = true,
                             onClick = { onArtistClick(artist) },
-                            modifier = Modifier.weight(1f),
-                            artistKey = artistArtworkKey(artist.id, artist.name)
+                            modifier = Modifier.weight(1f)
                         )
                     }
                     primaryAlbum?.let { album ->
@@ -1311,31 +1305,17 @@ private fun SearchSectionTitle(text: String) {
 /** An artist offered while typing: round photo, name, and "Artist", opening their page on tap. */
 @Composable
 private fun SuggestedArtistRow(artist: Artist, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val art = rememberArtworkOpeningSource()
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable {
-                if (!artist.thumbnail.isNullOrBlank()) {
-                    art.start(artistArtworkKey(artist.id, artist.name), 20.dp) {
-                        coil.compose.AsyncImage(
-                            model = artist.thumbnail,
-                            contentDescription = null,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                onClick()
-            }
+            .clickable(onClick = onClick)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .then(art.modifier)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
@@ -1586,18 +1566,10 @@ private fun SearchMiniCard(
     artworkUrl: String?,
     round: Boolean,
     onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-    artistKey: String? = null
+    modifier: Modifier = Modifier
 ) {
-    val art = rememberArtworkOpeningSource()
-    val open = if (onClick != null && artistKey != null && !artworkUrl.isNullOrBlank()) ({
-        art.start(artistKey, 26.dp) {
-            ArtworkCard(artworkUrl, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false, sizeToConstraints = true)
-        }
-        onClick()
-    }) else onClick
-    SearchCard(modifier = modifier, onClick = open) {
-        SearchArtwork(artworkUrl, title, 52.dp, round, if (artistKey != null) art.modifier else Modifier)
+    SearchCard(modifier = modifier, onClick = onClick) {
+        SearchArtwork(artworkUrl, title, 52.dp, round)
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1634,10 +1606,9 @@ private fun androidx.compose.foundation.layout.RowScope.SearchHeroContent(
     title: String,
     titleColor: Color,
     subtitle: String,
-    playable: Boolean,
-    artworkModifier: Modifier = Modifier
+    playable: Boolean
 ) {
-    SearchArtwork(artworkUrl, title, 88.dp, round, artworkModifier)
+    SearchArtwork(artworkUrl, title, 88.dp, round)
     Spacer(modifier = Modifier.width(14.dp))
     Column(modifier = Modifier.weight(1f)) {
         Text(
@@ -1703,23 +1674,14 @@ private fun SearchHeroCard(
         }
         is SearchTopResult.ArtistResult -> {
             val artist = tr.artist
-            val art = rememberArtworkOpeningSource()
-            SearchCard(modifier = Modifier.fillMaxWidth(), onClick = {
-                if (!artist.thumbnail.isNullOrBlank()) {
-                    art.start(artistArtworkKey(artist.id, artist.name), 44.dp) {
-                        ArtworkCard(artist.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false, sizeToConstraints = true)
-                    }
-                }
-                onArtistClick(artist)
-            }) {
+            SearchCard(modifier = Modifier.fillMaxWidth(), onClick = { onArtistClick(artist) }) {
                 SearchHeroContent(
                     artworkUrl = artist.thumbnail,
                     round = true,
                     title = artist.name,
                     titleColor = MaterialTheme.colorScheme.onBackground,
                     subtitle = str(R.string.artist),
-                    playable = false,
-                    artworkModifier = art.modifier
+                    playable = false
                 )
             }
         }

@@ -143,7 +143,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -451,12 +450,6 @@ fun ClassicPlayerView(
                                         }
                                     }
                                     .hiddenWhileCanvasBackdrop(pageTrack.id) { headerCoverReveal }
-                                    .graphicsLayer {
-                                        shape = artworkShape
-                                        shadowElevation = if (coverAtRest) 14.dp.toPx() else 0f
-                                        ambientShadowColor = Color.Black.copy(alpha = .5f)
-                                        spotShadowColor = Color.Black.copy(alpha = .5f)
-                                    }
                                     .clip(artworkShape)
                                     .background(Color.Black.copy(alpha = 0.35f)),
                                 contentAlignment = Alignment.Center
@@ -495,12 +488,6 @@ fun ClassicPlayerView(
                             .hiddenWhileCanvasBackdrop(displayedTrack.id) { headerCoverReveal }
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .shadow(
-                                elevation = 14.dp,
-                                shape = artworkShape,
-                                ambientColor = Color.Black.copy(alpha = 0.50f),
-                                spotColor = Color.Black.copy(alpha = 0.50f)
-                            )
                             .clip(artworkShape)
                             .background(Color.Black.copy(alpha = 0.35f)),
                         contentAlignment = Alignment.Center

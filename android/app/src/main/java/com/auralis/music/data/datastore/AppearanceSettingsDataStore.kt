@@ -31,6 +31,18 @@ val Context.appearanceSettingsDataStore: DataStore<Preferences> by preferencesDa
     }
 )
 
+internal enum class AppSurfaceStyle {
+    SOLID, GLASS, FROST, LIGHT
+}
+
+internal val AppearanceSettings.appSurfaceStyle: AppSurfaceStyle
+    get() = when {
+        !liquidGlass -> AppSurfaceStyle.SOLID
+        lightGlass -> AppSurfaceStyle.LIGHT
+        frostGlass -> AppSurfaceStyle.FROST
+        else -> AppSurfaceStyle.GLASS
+    }
+
 class AppearanceSettingsDataStore(
     private val context: Context
 ) {
@@ -63,6 +75,7 @@ class AppearanceSettingsDataStore(
                 dynamicIconColors = preferences[DYNAMIC_ICON_COLORS] ?: defaults.dynamicIconColors,
                 liquidGlass = preferences[LIQUID_GLASS] ?: defaults.liquidGlass,
                 frostGlass = preferences[FROST_GLASS] ?: defaults.frostGlass,
+                lightGlass = preferences[LIGHT_GLASS] ?: defaults.lightGlass,
                 progressiveHeaderBlur = preferences[PROGRESSIVE_HEADER_BLUR] ?: defaults.progressiveHeaderBlur,
                 appTheme = preferences[APP_THEME] ?: defaults.appTheme,
                 colorPalette = preferences[COLOR_PALETTE] ?: defaults.colorPalette,
@@ -160,6 +173,7 @@ class AppearanceSettingsDataStore(
         val DYNAMIC_ICON_COLORS = booleanPreferencesKey("dynamic_icon_colors")
         val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
         val FROST_GLASS = booleanPreferencesKey("frost_glass")
+        val LIGHT_GLASS = booleanPreferencesKey("light_glass")
         val PROGRESSIVE_HEADER_BLUR = booleanPreferencesKey("progressive_header_blur")
         val APP_THEME = stringPreferencesKey("app_theme")
         val COLOR_PALETTE = stringPreferencesKey("color_palette")
@@ -237,15 +251,18 @@ class AppearanceSettingsDataStore(
         }
         .map { preferences -> fromPreferences(preferences) }
 
-    suspend fun updateSettings(settings: AppearanceSettings) {
+    suspend fun updateSettings(settings: AppearanceSettings, preserveAppStyle: Boolean = false) {
         try {
             dataStore.edit { preferences ->
                 preferences[HIGH_REFRESH_RATE] = settings.highRefreshRate
                 preferences[LANDSCAPE_SCALING] = settings.landscapeScaling
                 preferences[DYNAMIC_THEME] = settings.dynamicTheme
                 preferences[DYNAMIC_ICON_COLORS] = settings.dynamicIconColors
-                preferences[LIQUID_GLASS] = settings.liquidGlass
-                preferences[FROST_GLASS] = settings.frostGlass
+                if (!preserveAppStyle) {
+                    preferences[LIQUID_GLASS] = settings.liquidGlass
+                    preferences[FROST_GLASS] = settings.frostGlass
+                    preferences[LIGHT_GLASS] = settings.lightGlass
+                }
                 preferences[PROGRESSIVE_HEADER_BLUR] = settings.progressiveHeaderBlur
                 preferences[APP_THEME] = settings.appTheme
                 preferences[COLOR_PALETTE] = settings.colorPalette
@@ -308,6 +325,18 @@ class AppearanceSettingsDataStore(
             }
         } catch (e: Exception) {
             android.util.Log.e("AppearanceSettings", "Failed to update appearance settings", e)
+        }
+    }
+
+    internal suspend fun setAppSurfaceStyle(style: AppSurfaceStyle) {
+        try {
+            dataStore.edit { preferences ->
+                preferences[LIQUID_GLASS] = style != AppSurfaceStyle.SOLID
+                preferences[FROST_GLASS] = style == AppSurfaceStyle.FROST
+                preferences[LIGHT_GLASS] = style == AppSurfaceStyle.LIGHT
+            }
+        } catch (error: IOException) {
+            android.util.Log.e("AppearanceSettings", "Failed to save app style", error)
         }
     }
 
