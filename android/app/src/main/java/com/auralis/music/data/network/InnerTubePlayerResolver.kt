@@ -129,6 +129,66 @@ object InnerTubePlayerResolver {
 
     private val poTokenGenerator by lazy { com.zemer.cipher.potoken.PoTokenGenerator() }
 
+    internal sealed interface PremiumStreamResult {
+        data class Found(val url: String) : PremiumStreamResult
+        object StandardOnly : PremiumStreamResult
+        object Unavailable : PremiumStreamResult
+    }
+
+    private sealed interface SignedInOutcome {
+        data class Found(val url: String) : SignedInOutcome
+        object StandardOnly : SignedInOutcome
+        object Unavailable : SignedInOutcome
+    }
+
+    /** Pre-warms the WebView PO-token minter and player timestamp in the background when signed in. */
+    suspend fun warmUpPoTokens() = withContext(Dispatchers.IO) {
+        if (!YouTubeSession.isSignedIn || YouTubeSession.isKnownNonPremium) return@withContext
+        val visitorData = YouTubeSession.visitorData
+        if (visitorData.isBlank()) return@withContext
+        runCatching {
+            com.zemer.cipher.CipherDeobfuscator.signatureTimestamp()
+            poTokenGenerator.getWebClientPoToken("opwZ_PJ-F_E", visitorData)
+        }
+    }
+
+    /**
+     * Requests a signed-in YouTube Music Premium stream (`141`/`774`), distinguishing a free
+     * account that only receives standard audio from a transient/unavailable failure.
+     */
+    internal suspend fun resolvePremiumStream(videoId: String): PremiumStreamResult = withContext(Dispatchers.IO) {
+        if (!YouTubeSession.isSignedIn || YouTubeSession.isKnownNonPremium) return@withContext PremiumStreamResult.Unavailable
+        val session = YouTubeSession.revision
+        val visitorData = YouTubeSession.visitorData
+        val sts = com.zemer.cipher.CipherDeobfuscator.signatureTimestamp()
+            ?: PlayerJsCache.getSignatureTimestamp() ?: 20689
+        val tokens = if (visitorData.isNotBlank()) {
+            try {
+                poTokenGenerator.getWebClientPoToken(videoId, visitorData)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+        Log.i(TAG, "Signed-in resolve $videoId: sts=$sts, poTokens=${tokens != null}")
+        if (tokens == null) return@withContext PremiumStreamResult.Unavailable
+
+        val client = SIGNED_IN_CLIENTS.firstOrNull { it.name == "WEB_REMIX" } ?: return@withContext PremiumStreamResult.Unavailable
+        if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext PremiumStreamResult.Unavailable
+        when (val outcome = requestSignedInStreamOutcome(videoId, client, sts, tokens.playerRequestPoToken, premiumOnly = true)) {
+            is SignedInOutcome.Found -> {
+                val finalUrl = outcome.url + "&pot=" + java.net.URLEncoder.encode(tokens.streamingDataPoToken, "UTF-8")
+                if (!isPlayable(finalUrl)) return@withContext PremiumStreamResult.Unavailable
+                if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext PremiumStreamResult.Unavailable
+                Log.i(TAG, "Signed-in stream for $videoId via ${client.name} ${client.version}")
+                PremiumStreamResult.Found(finalUrl)
+            }
+            SignedInOutcome.StandardOnly -> PremiumStreamResult.StandardOnly
+            SignedInOutcome.Unavailable -> PremiumStreamResult.Unavailable
+        }
+    }
+
     /**
      * Age-restricted videos answer "Sign in to confirm your age" to every signed-out client. With
      * the user's own YouTube sign-in ([YouTubeSession]) the web clients serve them; the stream
@@ -139,6 +199,7 @@ object InnerTubePlayerResolver {
      * Premium playback only asks the Music client and requires a high-quality format from YouTube.
      */
     suspend fun resolveSignedInStream(videoId: String, premiumOnly: Boolean = false): String? = withContext(Dispatchers.IO) {
+        if (premiumOnly) return@withContext (resolvePremiumStream(videoId) as? PremiumStreamResult.Found)?.url
         if (!YouTubeSession.isSignedIn) return@withContext null
         val session = YouTubeSession.revision
         val visitorData = YouTubeSession.visitorData
@@ -158,10 +219,9 @@ object InnerTubePlayerResolver {
 
         for (client in SIGNED_IN_CLIENTS) {
             if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext null
-            if (premiumOnly && client.name != "WEB_REMIX") continue
-            val url = requestSignedInStream(videoId, client, sts, tokens.playerRequestPoToken, premiumOnly) ?: continue
-            val finalUrl = url + "&pot=" + java.net.URLEncoder.encode(tokens.streamingDataPoToken, "UTF-8")
-            if (premiumOnly && !isPlayable(finalUrl)) return@withContext null
+            val outcome = requestSignedInStreamOutcome(videoId, client, sts, tokens.playerRequestPoToken, premiumOnly = false)
+            if (outcome !is SignedInOutcome.Found) continue
+            val finalUrl = outcome.url + "&pot=" + java.net.URLEncoder.encode(tokens.streamingDataPoToken, "UTF-8")
             if (YouTubeSession.revision != session || !YouTubeSession.isSignedIn) return@withContext null
             Log.i(TAG, "Signed-in stream for $videoId via ${client.name} ${client.version}")
             return@withContext finalUrl
@@ -175,7 +235,7 @@ object InnerTubePlayerResolver {
             .header("Range", "bytes=0-0")
             .build()
         return NetworkClientProvider.okHttpClient.newCall(request).apply {
-            timeout().timeout(2, TimeUnit.SECONDS)
+            timeout().timeout(1500, TimeUnit.MILLISECONDS)
         }.execute().use {
             it.isSuccessful && it.header("Content-Type").orEmpty().let { type ->
                 type.startsWith("audio/") || type.startsWith("application/octet-stream")
@@ -192,6 +252,16 @@ object InnerTubePlayerResolver {
                 it.optString("signatureCipher", it.optString("cipher")).isNotBlank() }
             .maxByOrNull { it.optInt("bitrate") }
 
+    internal fun hasPlayableStandardAudio(formats: JSONArray): Boolean =
+        (0 until formats.length()).asSequence()
+            .mapNotNull(formats::optJSONObject)
+            .any { fmt ->
+                fmt.optString("mimeType").startsWith("audio/") &&
+                    fmt.optInt("itag") !in premiumAudioItags &&
+                    (fmt.optString("url").isNotBlank() ||
+                        fmt.optString("signatureCipher", fmt.optString("cipher")).isNotBlank())
+            }
+
     /**
      * After the CDN refused a signed-in stream: a wrong-but-non-throwing signature from a stale
      * player config only shows up this way, so let zemer-cipher refetch its configs.
@@ -201,9 +271,9 @@ object InnerTubePlayerResolver {
     }
 
     /** The best audio stream URL (signature and n parameter deciphered) from one signed-in client. */
-    private suspend fun requestSignedInStream(
+    private suspend fun requestSignedInStreamOutcome(
         videoId: String, client: SignedInClient, sts: Int, playerPoToken: String, premiumOnly: Boolean
-    ): String? {
+    ): SignedInOutcome {
         try {
             val version = if (client.name == "WEB_REMIX") YouTubeSession.clientVersion.ifBlank { client.version } else client.version
             val payload = JSONObject().apply {
@@ -237,18 +307,21 @@ object InnerTubePlayerResolver {
                 .apply { YouTubeSession.authHeaders(client.origin).forEach { (k, v) -> header(k, v) } }
                 .build()
 
-            val json = execute(request) ?: return null
+            val json = execute(request) ?: return SignedInOutcome.Unavailable
             val streamingData = json.optJSONObject("streamingData")
             if (streamingData == null) {
                 val playability = json.optJSONObject("playabilityStatus")
                 Log.w(TAG, "Signed-in ${client.name}: ${playability?.optString("status")} ${playability?.optString("reason")}")
-                return null
+                return SignedInOutcome.Unavailable
             }
-            val formats = streamingData.optJSONArray("adaptiveFormats") ?: return null
+            val formats = streamingData.optJSONArray("adaptiveFormats") ?: return SignedInOutcome.Unavailable
             val best = pickSignedInAudio(formats, premiumOnly)
             if (best == null) {
+                if (premiumOnly && hasPlayableStandardAudio(formats)) {
+                    return SignedInOutcome.StandardOnly
+                }
                 if (!premiumOnly) Log.w(TAG, "Signed-in ${client.name}: no audio formats (SABR-only=${streamingData.has("serverAbrStreamingUrl")})")
-                return null
+                return SignedInOutcome.Unavailable
             }
 
             val direct = best.optString("url")
@@ -256,19 +329,21 @@ object InnerTubePlayerResolver {
                 val cipher = best.optString("signatureCipher", best.optString("cipher"))
                 if (cipher.isBlank()) {
                     Log.w(TAG, "Signed-in ${client.name}: audio format has neither url nor signatureCipher")
-                    return null
+                    return SignedInOutcome.Unavailable
                 }
                 com.zemer.cipher.CipherDeobfuscator.deobfuscateStreamUrl(cipher, videoId) ?: run {
                     Log.w(TAG, "Signed-in ${client.name}: signature deciphering failed")
-                    return null
+                    return SignedInOutcome.Unavailable
                 }
             }
-            return com.zemer.cipher.CipherDeobfuscator.transformNParamInUrl(url)
+            val deciphered = com.zemer.cipher.CipherDeobfuscator.transformNParamInUrl(url)
+                ?: return SignedInOutcome.Unavailable
+            return SignedInOutcome.Found(deciphered)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Signed-in ${client.name} ${client.version} failed: ${e.javaClass.simpleName} ${e.message}")
-            return null
+            return SignedInOutcome.Unavailable
         }
     }
 

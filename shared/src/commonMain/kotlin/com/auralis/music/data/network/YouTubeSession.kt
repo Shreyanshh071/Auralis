@@ -27,9 +27,14 @@ object YouTubeSession {
     private const val KEY_DATA_SYNC_ID = "data_sync_id"
     private const val KEY_RAW_DATA_SYNC_ID = "raw_data_sync_id"
     private const val KEY_CLIENT_VERSION = "client_version"
+    private const val KEY_NON_PREMIUM_UNTIL = "non_premium_until_ms"
+    private const val NON_PREMIUM_TTL_MS = 12 * 3600 * 1000L
+    private const val NON_PREMIUM_CONFIRM_THRESHOLD = 2
     @Volatile private var rawDataSyncId: String = ""
     @Volatile var clientVersion: String = ""
         private set
+    @Volatile private var nonPremiumUntilMs: Long = 0L
+    private val standardOnlyVideoIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     // A primary account's DATASYNC_ID is "user||". Only "channel||user" delegates.
     val delegatedSessionId: String get() = rawDataSyncId.takeIf {
@@ -69,12 +74,40 @@ object YouTubeSession {
         clientVersion = p.getString(KEY_CLIENT_VERSION, "").orEmpty()
         _accountLabel.value = p.getString(KEY_ACCOUNT_LABEL, "").orEmpty()
         _signedIn.value = hasAuthCookies(cookie)
+        nonPremiumUntilMs = if (_signedIn.value) {
+            p.getString(KEY_NON_PREMIUM_UNTIL, "0")?.toLongOrNull() ?: 0L
+        } else 0L
+        standardOnlyVideoIds.clear()
     }
 
     val isSignedIn: Boolean get() = _signedIn.value
 
     @Volatile var revision: Long = 0
         private set
+
+    /** True when the signed-in YouTube account was confirmed to serve only standard (non-Premium) audio. */
+    val isKnownNonPremium: Boolean
+        get() = isSignedIn && System.currentTimeMillis() < nonPremiumUntilMs
+
+    /** Clears any cached non-Premium verdict when YouTube delivers a Premium audio stream. */
+    fun recordPremiumAudioFound() {
+        standardOnlyVideoIds.clear()
+        if (nonPremiumUntilMs != 0L) {
+            nonPremiumUntilMs = 0L
+            prefs?.putStrings(mapOf(KEY_NON_PREMIUM_UNTIL to ""))
+        }
+    }
+
+    /** Records a standard-only response from YouTube Music; marks the account non-Premium after confirmation. */
+    fun recordStandardOnlyAudio(videoId: String) {
+        if (!isSignedIn || videoId.isBlank()) return
+        standardOnlyVideoIds.add(videoId)
+        if (standardOnlyVideoIds.size >= NON_PREMIUM_CONFIRM_THRESHOLD && !isKnownNonPremium) {
+            val until = System.currentTimeMillis() + NON_PREMIUM_TTL_MS
+            nonPremiumUntilMs = until
+            prefs?.putStrings(mapOf(KEY_NON_PREMIUM_UNTIL to until.toString()))
+        }
+    }
 
     /** Stable selected-account identity for playlist links; never returns session cookies. */
     fun playlistSyncIdentity(): String {
@@ -99,8 +132,11 @@ object YouTubeSession {
             KEY_ACCOUNT_LABEL to accountLabel,
             KEY_DATA_SYNC_ID to this.dataSyncId,
             KEY_RAW_DATA_SYNC_ID to rawDataSyncId,
-            KEY_CLIENT_VERSION to clientVersion
+            KEY_CLIENT_VERSION to clientVersion,
+            KEY_NON_PREMIUM_UNTIL to ""
         ))
+        nonPremiumUntilMs = 0L
+        standardOnlyVideoIds.clear()
         _accountLabel.value = accountLabel
         _signedIn.value = hasAuthCookies(cookie)
         revision++
@@ -114,6 +150,8 @@ object YouTubeSession {
         dataSyncId = ""
         rawDataSyncId = ""
         clientVersion = ""
+        nonPremiumUntilMs = 0L
+        standardOnlyVideoIds.clear()
         prefs?.clear()
         _accountLabel.value = ""
         _signedIn.value = false
