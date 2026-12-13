@@ -101,12 +101,16 @@ internal fun ScrollHeaderBlur(
 internal fun SettingsHeaderBackdrop(
     backdrop: Backdrop,
     background: Color,
-    headerHeight: Dp
+    headerHeight: Dp,
+    strength: () -> Float
 ) {
     val scale = 0.5f
     Box(
         Modifier.fillMaxWidth().height(headerHeight + 16.dp)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                alpha = strength()
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
             .drawWithContent {
                 drawContent()
                 drawRect(BlurFootMask, blendMode = BlendMode.DstIn)

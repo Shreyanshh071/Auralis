@@ -43,6 +43,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -167,7 +168,11 @@ internal fun SettingsPage(
                 content()
             }
             if (showHeaderBlur) {
-                SettingsHeaderBackdrop(listBackdrop, background, headerHeight = statusBar + HeaderHeight)
+                val blurRamp = with(LocalDensity.current) { 52.dp.toPx() }
+                SettingsHeaderBackdrop(listBackdrop, background, headerHeight = statusBar + HeaderHeight) {
+                    if (listState.firstVisibleItemIndex > 0) 1f
+                    else (listState.firstVisibleItemScrollOffset / blurRamp).coerceIn(0f, 1f)
+                }
             } else if (!progressiveBlurControlsHeader) key(background) {
                 PageGlowTopFade(
                     height = statusBar + HeaderHeight,
