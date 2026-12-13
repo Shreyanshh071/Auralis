@@ -27,7 +27,7 @@
 
   <br />
 
-  [Website](https://auralis-self-nu.vercel.app) • [Download](#-download) • [Discord](https://discord.gg/nPUZBWcyuQ) • [Screenshots](#-screenshots) • [Features](#-key-features) • [FAQ](#-frequently-asked-questions-faq) • [Tech Stack](#%EF%B8%8F-architecture--tech-stack) • [Credits](#-credits) • [Sponsor](#-sponsor-this-project)
+  [Website](https://auralis-self-nu.vercel.app) • [Download](#-download) • [Discord](https://discord.gg/nPUZBWcyuQ) • [Screenshots](#-screenshots) • [Features](#-key-features) • [FAQ](#-frequently-asked-questions-faq) • [Tech Stack](#%EF%B8%8F-architecture--tech-stack) • [Contributing](#contributing) • [Credits](#-credits) • [Sponsor](#-sponsor-this-project)
 
 </div>
 
@@ -364,6 +364,22 @@ Fresh installs start with a starter set of songs from curated artists (*Tame Imp
 <br />
 
 > 🌐 **Have more questions?** Visit our official website & help center at **[auralis-self-nu.vercel.app/#faq](https://auralis-self-nu.vercel.app/#faq)** for additional FAQs, setup guides, and feature walkthroughs — or ask the community on **[Discord](https://discord.gg/nPUZBWcyuQ)**.
+
+---
+
+## Contributing
+
+Read the [repository guidelines](AGENTS.md) for build commands and platform details before opening a pull request.
+
+1. Fork the repository, create a descriptive branch, and keep each pull request focused on one fix or feature.
+2. Match the surrounding code. Guard newer Android APIs with `Build.VERSION.SDK_INT` to support Android 7.0 (API 24). Keep desktop features shared across Windows and macOS, and guard OS-specific APIs.
+3. Preserve existing features and animations when making performance changes. Include before-and-after screenshots or a short recording for UI changes.
+4. Test on the affected platform, then describe what you tested in the pull request. For Android, use a device or emulator. For desktop, check both Windows and macOS when possible.
+
+> [!NOTE]
+> Using AI is fine. Keep the AI slop out of pull requests. Read the code, run it, and make sure you understand it before you submit.
+
+Found a bug? Include the Auralis version, your OS version and device model, steps to reproduce it, and what you expected to happen. A screenshot or relevant logs (`adb logcat` on Android) can help. [Report a bug on GitHub](https://github.com/Shreyanshh071/Auralis/issues).
 
 ---
 
