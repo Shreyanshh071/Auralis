@@ -14,7 +14,7 @@ data class AppearanceSettings(
     val frostGlass: Boolean = false,
     /** Low-resolution live blur for the Light Glass style. */
     val lightGlass: Boolean = false,
-    val progressiveHeaderBlur: Boolean = false,
+    val progressiveHeaderBlur: Boolean = true,
 
     // ── Mini-player ──
     val miniPlayerDesign: String = "New mini player",

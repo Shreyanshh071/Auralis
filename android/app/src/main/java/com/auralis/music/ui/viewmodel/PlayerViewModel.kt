@@ -478,15 +478,6 @@ class PlayerViewModel(
                                 )
                             }
                             loadLyrics(activeTrack, reqId)
-                            viewModelScope.launch(Dispatchers.IO) {
-                                val isPaused = context?.let { ctx ->
-                                    com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-                                } ?: false
-                                if (!isPaused) {
-                                    historyRepository.addToHistory(activeTrack)
-                                    historyRepository.recordPlay(activeTrack)
-                                }
-                            }
                         } else {
                             _uiState.update {
                                 it.copy(
@@ -592,15 +583,6 @@ class PlayerViewModel(
                         durationMs = effectiveTrack.duration * 1000L,
                         errorMessage = null
                     )
-                }
-                viewModelScope.launch {
-                    val isPaused = context?.let { ctx ->
-                        com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-                    } ?: false
-                    if (!isPaused) {
-                        historyRepository.addToHistory(effectiveTrack)
-                        historyRepository.recordPlay(effectiveTrack)
-                    }
                 }
                 loadLyrics(effectiveTrack, reqId)
 
@@ -762,15 +744,6 @@ class PlayerViewModel(
                     }
                 } catch (_: Exception) {}
             }
-
-            val isPaused = context?.let { ctx ->
-                com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-            } ?: false
-            if (!isPaused) {
-                val finalTrack = _uiState.value.currentTrack ?: track
-                historyRepository.addToHistory(finalTrack)
-                historyRepository.recordPlay(finalTrack)
-            }
         }
 
         loadLyrics(track, requestId)
@@ -913,15 +886,6 @@ class PlayerViewModel(
 
         playJob?.cancel()
         lyricsJob?.cancel()
-        playJob = viewModelScope.launch(Dispatchers.IO) {
-            val isPaused = context?.let { ctx ->
-                com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-            } ?: false
-            if (!isPaused) {
-                historyRepository.addToHistory(track)
-                historyRepository.recordPlay(track)
-            }
-        }
         loadLyrics(track, reqId)
 
         if (_playerSettings.value.autoLoadMore && (audioPlayer?.queueManager ?: queueManager).isNearEnd(4)) {

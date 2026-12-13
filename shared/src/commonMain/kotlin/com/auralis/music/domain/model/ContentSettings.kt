@@ -58,7 +58,7 @@ data class ContentSettings(
     val proxyUsername: String = "",
     val proxyPassword: String = "",
     val disabledLyricsProviders: Set<LyricsProviderId> = emptySet(),
-    val romanizationEnabled: Boolean = false,
+    val romanizationEnabled: Boolean = true,
     val romanizedScripts: Set<RomanizationScript> = RomanizationScript.entries.toSet(),
     val showMostStatsPlaylists: Boolean = true,
     val showWrappedCard: Boolean = false,

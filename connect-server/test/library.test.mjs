@@ -450,3 +450,21 @@ test('everything survives a restart: state, edits and the memory of applied oper
   assert.deepEqual(behind.items.map((i) => i.id), ['kept'], 'a device that missed the notification catches up from its cursor');
   assert.equal((await fullPull(uid, 'x')).playlists[0].tracks[0].id, 'a');
 }, { timeout: 120_000 });
+
+test('removing the first song writes one track block and preserves the rest across devices', async () => {
+  const uid = account();
+  const tracks = Array.from({ length: 1720 }, (_, i) => song(String(i)));
+  const { epoch } = await migrate(uid, { playlists: [playlist('p', tracks)] });
+  const seen = (await fullPull(uid, 'phone')).playlists[0].rev;
+  const phone = await socket(uid, 'phone');
+  try {
+    const before = (await phone.call({ t: 'stats' })).rows.written;
+    const result = await phone.call({ t: 'push', v: 1, epoch, ops: [
+      op({ t: 'pl.put', ifRev: seen, v: playlist('p', []), tracks: tracks.slice(1) }),
+    ] });
+    assert.equal(result.results[0].s, 'ok');
+    const written = (await phone.call({ t: 'stats' })).rows.written - before;
+    assert.equal(written, 4, 'playlist metadata, one block, operation ID and counters');
+    assert.deepEqual((await fullPull(uid, 'pc')).playlists[0].tracks, tracks.slice(1));
+  } finally { phone.close(); }
+});

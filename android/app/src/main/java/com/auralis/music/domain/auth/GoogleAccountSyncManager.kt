@@ -5,6 +5,10 @@ import android.content.SharedPreferences
 import com.auralis.music.data.network.YouTubeChannelInfo
 import com.auralis.music.data.network.YouTubeDataApiClient
 import com.auralis.music.data.network.YouTubePlaylistItem
+import com.auralis.music.data.sync.StatsCloudSync
+import com.auralis.music.data.sync.LibraryPush
+import com.auralis.music.data.sync.SyncBaseline
+import com.auralis.music.data.sync.syncLibraryChanges
 import com.auralis.music.domain.model.Playlist
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.repository.HistoryRepository
@@ -18,11 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import androidx.room.withTransaction
@@ -375,32 +376,31 @@ class GoogleAccountSyncManager(
             // backup) before this account's lands, so accounts never mix.
             takeOverLocalLibrary(uid)
 
-            coroutineScope {
-                // Stats don't wait for the library: both are fetched and written side by side.
-                val stats = async { com.auralis.music.data.sync.StatsCloudSync.restoreIfNeeded() }
-
-                val synced = syncLibrary(uid)
-                if (libraryCloud.enabled) {
-                    // The backend's verified import already fetched this profile data. Never let
-                    // an unrelated Firestore profile read block an authoritative cloud library.
-                    try {
-                        val profile = libraryCloud.call(uid, org.json.JSONObject().put("t", "profile.picks"))
-                        val picks = profile.optJSONObject("picks")
-                        if (profile.optBoolean("available") && picks != null) {
-                            com.auralis.music.data.datastore.OnboardingStore.restorePicks(uid,
-                                mapOf("artists" to picks.optString("artists"), "tracks" to picks.optString("tracks", "[]")))
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { /* Library sync stays independent of optional onboarding. */ }
-                }
-                val updated = _userProfile.value.copy(
-                    lastSyncedTimestamp = System.currentTimeMillis(),
-                    syncedPlaylistsCount = synced.account.playlists.size
-                )
-                _userProfile.value = updated
-                persistProfile(updated)
-                stats.await()
+            // History may still be importing or waiting on the legacy Firestore bridge. It
+            // must never keep isRestoring set or delay the playlist observer and push callbacks.
+            libraryScope.launch {
+                StatsCloudSync.refreshAccount(uid)
             }
+            val synced = syncLibrary(uid)
+            if (libraryCloud.enabled) {
+                // The backend's verified import already fetched this profile data. Never let
+                // an unrelated Firestore profile read block an authoritative cloud library.
+                try {
+                    val profile = libraryCloud.call(uid, org.json.JSONObject().put("t", "profile.picks"))
+                    val picks = profile.optJSONObject("picks")
+                    if (profile.optBoolean("available") && picks != null) {
+                        com.auralis.music.data.datastore.OnboardingStore.restorePicks(uid,
+                            mapOf("artists" to picks.optString("artists"), "tracks" to picks.optString("tracks", "[]")))
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { /* Library sync stays independent of optional onboarding. */ }
+            }
+            val updated = _userProfile.value.copy(
+                lastSyncedTimestamp = System.currentTimeMillis(),
+                syncedPlaylistsCount = synced.account.playlists.size
+            )
+            _userProfile.value = updated
+            persistProfile(updated)
             _syncMessage.value = "Your cloud playlists and library were successfully restored!"
             return@withContext true
         } catch (e: Exception) {
@@ -411,8 +411,6 @@ class GoogleAccountSyncManager(
         } finally {
             isRestoring = false
             _isSyncing.value = false
-            com.auralis.music.data.sync.StatsCloudSync.upload()
-            com.auralis.music.data.sync.StatsCloudSync.startLiveUpdates()
         }
     }
 
@@ -449,6 +447,7 @@ class GoogleAccountSyncManager(
 
     /** One sync at a time: two running together would each merge against a stale library. */
     private val syncLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var appliedPush: Pair<String, Pair<SyncBaseline, Long>>? = null
 
     private fun cloudTrack(t: com.auralis.music.domain.model.Track) = mapOf(
         "id" to t.id, "title" to t.title, "artist" to t.artist, "album" to t.album,
@@ -479,7 +478,7 @@ class GoogleAccountSyncManager(
      * Merges this device's library with the account's in one Firestore transaction, then applies
      * what other devices changed here, so no device can overwrite what another one added.
      */
-    private suspend fun syncLibrary(uid: String): com.auralis.music.data.sync.SyncPlan = syncLock.withLock {
+    private suspend fun syncLibrary(uid: String, pushed: LibraryPush? = null): com.auralis.music.data.sync.SyncPlan = syncLock.withLock {
         val pins = com.auralis.music.ui.library.LibraryPinStore
         pins.load(context)
         val local = com.auralis.music.data.sync.SyncedLibrary(
@@ -501,13 +500,13 @@ class GoogleAccountSyncManager(
                 if (route.migrating) "Your library is being moved to a new sync service. Changes are saved on this phone and will sync when it finishes."
                 else "Couldn't check where your library syncs. Your changes are saved on this phone and will sync later.")
             is com.auralis.music.data.sync.LibraryRoute.Cloudflare -> {
-                val result = libraryCloud.sync(uid, route.epoch, baseline, protected, { local })
+                val result = libraryCloud.sync(uid, route.epoch, baseline, protected, { local }, pushed = pushed)
                 // Signed out or switched while syncing: never apply this account's library to another's phone.
                 check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "Account changed during sync" }
                 accountSaved = result.saved
                 if (result.refused > 0) android.util.Log.w("CloudSync", "[CloudSync] The library server refused ${result.refused} changes")
                 // Other devices' edits arrive by notification while the app is showing; nothing is polled.
-                if (inForeground) libraryCloud.watch(uid) { backupLibraryToCloud() }
+                if (inForeground) libraryCloud.watch(uid) { update -> backupLibraryToCloud(update) }
                 result.plan
             }
             com.auralis.music.data.sync.LibraryRoute.Firestore -> {
@@ -561,6 +560,7 @@ class GoogleAccountSyncManager(
         }
         pins.replace(context, plan.pins, plan.pinsAt)
         if (accountSaved) prefs.edit().putString(baselineKey, plan.baseline.encode()).commit()
+        appliedPush = if (pushed != null && accountSaved) uid to (plan.baseline to plan.pinsAt) else null
         rememberAccountItems(uid, plan.addedPlaylistIds, plan.addFavorites.mapTo(HashSet()) { it.id })
         android.util.Log.d("CloudSync", "[CloudSync OK] ${plan.account.playlists.size} playlists, ${plan.account.favorites.size} liked; " +
             "${plan.writePlaylists.size} updated here, ${plan.deletePlaylists.size} removed, account changed=${plan.accountChanged}")
@@ -568,7 +568,7 @@ class GoogleAccountSyncManager(
     }
 
     /** Syncs the library with the account, keeping what other devices added. */
-    suspend fun backupLibraryToCloud(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun backupLibraryToCloud(pushed: LibraryPush? = null): Boolean = withContext(Dispatchers.IO) {
         if (isDeletingAccount || isSwitchingAccount || isRestoring) return@withContext false
         val fbUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null } ?: return@withContext false
         if (fbUser.isAnonymous) return@withContext false
@@ -577,7 +577,7 @@ class GoogleAccountSyncManager(
         if (!com.auralis.music.data.sync.LocalDataOwner.belongsTo(uid)) return@withContext false
 
         try {
-            val plan = syncLibrary(uid)
+            val plan = syncLibrary(uid, pushed)
             val updated = _userProfile.value.copy(
                 lastSyncedTimestamp = System.currentTimeMillis(),
                 syncedPlaylistsCount = plan.account.playlists.size,
@@ -594,10 +594,7 @@ class GoogleAccountSyncManager(
         }
     }
 
-    /**
-     * Starts background observation of local library changes to keep cloud Firestore backup automatically up to date.
-     */
-    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    /** Observe local edits independently of listening history and its legacy bridge. */
     fun startContinuousCloudSync(scope: CoroutineScope) {
         followForeground()
         // Import may be pending on quota/credentials before a library notification subscription
@@ -630,16 +627,16 @@ class GoogleAccountSyncManager(
                 libraryRepository.getSavedAlbums(),
                 com.auralis.music.ui.library.LibraryPinStore.changedAt
             ) { playlists, favorites, artists, albums, pins ->
-                listOf(playlists, favorites, artists, albums, pins)
+                // Room also invalidates these queries when playback updates track metadata.
+                // Only changes to the fields used by the merge should restart the edit timer.
+                SyncBaseline.snapshot(playlists, favorites, albums, artists) to pins
             }
             // Short, so another device sees a reorder within a couple of seconds; leaving the app
             // sends anything still waiting (see followForeground).
-            .debounce(1000L)
-            .collect {
+            .syncLibraryChanges { snapshot ->
                 val activeUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
-                if (activeUser != null && !activeUser.isAnonymous) {
+                activeUser == null || activeUser.isAnonymous || appliedPush == (activeUser.uid to snapshot) ||
                     backupLibraryToCloud()
-                }
             }
         }
     }

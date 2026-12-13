@@ -1,11 +1,16 @@
 package com.auralis.music.ui.lyrics.share
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ComposeShader
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -39,6 +44,10 @@ internal class LiveLyricCard(
         Color.rgb(86, 57, 68), Color.rgb(27, 20, 28), Shader.TileMode.CLAMP)
     private val shade = LinearGradient(0f, 0f, 0f, HEIGHT.toFloat(),
         Color.argb(38, 0, 0, 0), Color.argb(164, 0, 0, 0), Shader.TileMode.CLAMP)
+    private val coverVignette by lazy { createCoverVignette() }
+    private val lyricShade = LinearGradient(0f, 0f, 0f, HEIGHT.toFloat(),
+        intArrayOf(0x55000000, 0x89000000.toInt(), 0x90000000.toInt(), 0x63000000),
+        floatArrayOf(0f, .31f, .68f, 1f), Shader.TileMode.CLAMP)
     private val imageBounds = RectF()
     private val footerArt = RectF(88f, 538f, 144f, 594f)
     private val artClip = Path().apply { addRoundRect(footerArt, 8f, 8f, Path.Direction.CW) }
@@ -64,19 +73,49 @@ internal class LiveLyricCard(
     private val blockHeight = lineAdvance.sum() - LINE_GAP
     private val lyricScale = minOf(1f, LYRIC_HEIGHT / (blockHeight + 8f).coerceAtLeast(1f))
 
-    fun draw(canvas: Canvas, elapsedMs: Long, width: Float, height: Float, showStaticCover: Boolean = true) {
+    fun draw(canvas: Canvas, elapsedMs: Long, width: Float, height: Float, background: LiveLyricMotionBackground?) {
         canvas.save()
         canvas.scale(width / WIDTH, height / HEIGHT)
-        if (showStaticCover) drawStaticCover(canvas, elapsedMs)
+        if (background == null) drawStaticCover(canvas, elapsedMs)
         paint.color = Color.WHITE
-        paint.shader = shade
-        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+        if (background?.animatedCover == true) {
+            paint.shader = coverVignette
+            canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+            paint.shader = lyricShade
+            canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+        } else {
+            paint.shader = shade
+            canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+            paint.shader = null
+            paint.color = Color.argb(53, 16, 13, 19)
+            canvas.drawRoundRect(67f, 233f, 413f, 616f, 24f, 24f, paint)
+        }
         paint.shader = null
-        paint.color = Color.argb(53, 16, 13, 19)
-        canvas.drawRoundRect(67f, 233f, 413f, 616f, 24f, 24f, paint)
-
         drawLyricsAndFooter(canvas, elapsedMs)
         canvas.restore()
+    }
+
+    // Fade the moving frame into the soft album colors at all four edges.
+    // The same shader runs on the preview canvas and the encoder's transparent overlay.
+    private fun createCoverVignette(): Shader {
+        val colors = blurredArtwork?.let { bitmap ->
+            BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(Matrix().apply {
+                    setScale(WIDTH.toFloat() / bitmap.width, HEIGHT.toFloat() / bitmap.height)
+                })
+            }
+        } ?: backdrop
+        val mask = RadialGradient(
+            0f, 0f, 1f,
+            intArrayOf(0x14000000, 0x24000000, 0x82000000.toInt(), 0xE8000000.toInt()),
+            floatArrayOf(0f, .38f, .76f, 1f), Shader.TileMode.CLAMP
+        ).apply {
+            setLocalMatrix(Matrix().apply {
+                setScale(WIDTH * .56f, HEIGHT * .54f)
+                postTranslate(WIDTH * .5f, HEIGHT * .5f)
+            })
+        }
+        return ComposeShader(colors, mask, PorterDuff.Mode.DST_IN)
     }
 
     private fun drawStaticCover(canvas: Canvas, elapsedMs: Long) {

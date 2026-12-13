@@ -1,5 +1,8 @@
 package com.auralis.music.ui.lyrics
 
+import androidx.compose.runtime.collectAsState
+import com.auralis.music.data.datastore.ContentSettingsStore
+
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -1628,7 +1631,13 @@ internal fun ExperimentalLyricsLine(
                     presentationWordTimestamps(effectiveWords)
                 }
 
-                if (isSynced && isSpicy && mainText.isNotBlank()) {
+                val japaneseReadings = rememberJapaneseLyricReadings(mainText)
+                if (japaneseReadings.isNotEmpty()) {
+                    JapaneseLyricReadings(
+                        mainText, japaneseReadings, line.words, { currentPositionState.value },
+                        isSynced && isActiveLine, lyricStyle, if (isActiveLine) expressiveAccent else lineColor
+                    )
+                } else if (isSynced && isSpicy && mainText.isNotBlank()) {
                     com.auralis.music.ui.lyrics.renderers.SpicyLyricsLine(line.copy(text = mainText),
                         if (syncType == SyncType.RICHSYNC) line.words else null, currentPositionState,
                         lyricStyle, isActiveLine, inactiveColor = lineColor)
@@ -1653,14 +1662,18 @@ internal fun ExperimentalLyricsLine(
                     )
                 }
 
-                RomanizedLine(
+                if (japaneseReadings.isEmpty()) RomanizedLine(
                     text = line.text,
                     color = (if (isActiveLine) expressiveAccent else lineColor).copy(alpha = 0.65f),
                     fontSize = 13.sp,
                     textAlign = agentTextAlign
                 )
 
-                line.translatedText?.let { trans ->
+                val containsTranscription = LocalLyricsContainTranscription.current
+                val settings by ContentSettingsStore.current.collectAsState()
+                line.translatedText?.takeIf {
+                    showLyricSubtitle(settings.romanizationEnabled, japaneseReadings.isNotEmpty(), containsTranscription)
+                }?.let { trans ->
                     Text(
                         text = trans,
                         fontSize = 13.sp,

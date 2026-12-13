@@ -6,6 +6,7 @@ import com.auralis.music.data.datastore.PrivacyDataStore
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.entity.PlaybackEventEntity
 import com.auralis.music.data.local.mapper.toEntity
+import com.auralis.music.data.repository.HistoryRepositoryImpl
 import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ object ListeningTimeTracker {
     /** The listen being recorded. [eventId] is set once its row exists. */
     private class Listen(val startedAtWallMs: Long) {
         var eventId: Long? = null
+        var recordedMs = 0L
     }
 
     /** Serialises the database side of flushes, so one listen can never get two rows. */
@@ -57,6 +59,7 @@ object ListeningTimeTracker {
     private var lastPositionMs: Long? = null
     private var lastSampleElapsed: Long? = null
     private var wasPlaying = false
+    private var historyPaused = true
 
     /** Idempotent: safe to call from both the activity and the media service. */
     fun start(context: Context) {
@@ -64,9 +67,11 @@ object ListeningTimeTracker {
         val appContext = context.applicationContext
         val player = AuralisAudioPlayer.getInstance(appContext)
         job = scope.launch {
-            combine(player.currentTrack, player.isPlaying, player.isBuffering) { t, playing, buffering ->
-                t to (playing && !buffering)
-            }.collect { (current, playing) ->
+            combine(player.currentTrack, player.isPlaying, player.isBuffering,
+                PrivacyDataStore(appContext).settingsFlow) { t, playing, buffering, privacy ->
+                Triple(t, playing && !buffering, privacy.pauseListenHistory)
+            }.collect { (current, playing, paused) ->
+                    historyPaused = paused
                     val now = SystemClock.elapsedRealtime()
                     if (current?.id != track?.id) {
                         flush(appContext)
@@ -91,7 +96,8 @@ object ListeningTimeTracker {
                     kotlinx.coroutines.delay(POSITION_SAMPLE_MS)
                     val now = SystemClock.elapsedRealtime()
                     if (track?.id == player.currentTrack.value?.id) sampleProgress(player, now)
-                    if (accumulatedMs > 0L && now - lastFlushElapsed >= PERIODIC_FLUSH_MS) {
+                    if (crossesHistoryThreshold(listen.recordedMs, accumulatedMs) ||
+                        (accumulatedMs > 0L && now - lastFlushElapsed >= PERIODIC_FLUSH_MS)) {
                         flush(appContext)
                         lastFlushElapsed = now
                     }
@@ -113,16 +119,17 @@ object ListeningTimeTracker {
 
     private var lastFlushElapsed = 0L
 
-    private fun sampleProgress(player: AuralisAudioPlayer, now: Long, playing: Boolean = player.isPlaying()) {
+    private fun sampleProgress(player: AuralisAudioPlayer, now: Long,
+        playing: Boolean = player.isPlaying() && !player.isBuffering.value) {
         val position = player.rawPositionMs().coerceAtLeast(0L)
         val previous = lastPositionMs
         val elapsed = lastSampleElapsed?.let { (now - it).coerceAtLeast(0L) } ?: 0L
-        if (playing && wasPlaying && previous != null) {
+        if (!historyPaused && playing && wasPlaying && previous != null) {
             accumulatedMs += measuredProgressMs(previous, position, elapsed, POSITION_SAMPLE_MS)
         }
         lastPositionMs = position
         lastSampleElapsed = now
-        wasPlaying = playing
+        wasPlaying = playing && !historyPaused
     }
 
     private suspend fun flush(context: Context) {
@@ -134,7 +141,7 @@ object ListeningTimeTracker {
         accumulatedMs = 0L
         if (finished.id.isBlank() || listenedMs <= 0L) return
         // A skip under a second is noise, but once a listen has a row every second counts.
-        if (current.eventId == null && listenedMs < MIN_RECORDED_MS) {
+        if (current.recordedMs == 0L && listenedMs < MIN_RECORDED_MS) {
             accumulatedMs += listenedMs
             return
         }
@@ -148,24 +155,31 @@ object ListeningTimeTracker {
             dbMutex.lock()
             try {
                 val existing = current.eventId
-                if (existing != null && db.playbackEventDao().addPlayTime(existing, listenedMs) > 0) {
-                    return@withContext
-                }
-                // Ensure the song row exists even if the app UI never saw this song.
-                db.trackDao().upsertTrackPreservingFavorite(finished.toEntity())
-                current.eventId = db.playbackEventDao().insertEvent(
-                    PlaybackEventEntity(
-                        trackId = finished.id,
-                        timestamp = current.startedAtWallMs,
-                        playTimeMs = listenedMs
+                if (existing == null || db.playbackEventDao().addPlayTime(existing, listenedMs) == 0) {
+                    db.trackDao().upsertTrackPreservingFavorite(finished.toEntity())
+                    current.eventId = db.playbackEventDao().insertEvent(
+                        PlaybackEventEntity(trackId = finished.id, timestamp = current.startedAtWallMs, playTimeMs = listenedMs)
                     )
-                )
+                }
+                val qualified = crossesHistoryThreshold(current.recordedMs, listenedMs)
+                current.recordedMs += listenedMs
+                if (qualified) {
+                    val history = HistoryRepositoryImpl(db.trackDao(), db.historyDao(), db.playCountDao())
+                    // Match the measured event's sync key, even when history arrives later.
+                    history.addToHistoryAt(finished, current.startedAtWallMs)
+                    history.recordPlay(finished)
+                }
             } finally {
                 dbMutex.unlock()
             }
         }
     }
 }
+
+internal const val HISTORY_MIN_MS = 10_000L
+
+internal fun crossesHistoryThreshold(recordedMs: Long, pendingMs: Long) =
+    recordedMs < HISTORY_MIN_MS && recordedMs + pendingMs >= HISTORY_MIN_MS
 
 /** Stationary playback and position jumps (seeks) contribute no listening time. */
 internal fun measuredProgressMs(previousMs: Long, currentMs: Long, elapsedMs: Long, sampleSlackMs: Long): Long {

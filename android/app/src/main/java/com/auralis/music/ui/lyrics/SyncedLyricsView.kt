@@ -143,7 +143,10 @@ fun SyncedLyricsView(
     val japaneseContext = remember(lyrics?.lines, lyrics?.plainLyrics) {
         com.auralis.music.domain.lyrics.LyricsRomanizationContext.isJapanese(lyrics)
     }
-    CompositionLocalProvider(LocalJapaneseRomanizationContext provides japaneseContext) {
+    CompositionLocalProvider(
+        LocalJapaneseRomanizationContext provides japaneseContext,
+        LocalLyricsContainTranscription provides lyrics?.translatedLanguage.equals("Romanized", ignoreCase = true)
+    ) {
         SyncedLyricsContent(
             lyrics = lyrics,
             positionState = positionState,

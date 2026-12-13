@@ -119,12 +119,6 @@ class PlayerControllerImpl(
 
         syncQueueState(qState)
         audioPlayer.play(track)
-
-        // Log track play for local taste profiler and analytics
-        scope.launch {
-            historyRepository.addToHistory(track)
-            historyRepository.recordPlay(track)
-        }
     }
 
     override fun togglePlayPause() {
@@ -148,10 +142,6 @@ class PlayerControllerImpl(
         if (nextTrack != null) {
             syncQueueState(queueManager.state)
             audioPlayer.play(nextTrack)
-            scope.launch {
-                historyRepository.addToHistory(nextTrack)
-                historyRepository.recordPlay(nextTrack)
-            }
         } else {
             audioPlayer.pause()
         }
@@ -166,10 +156,6 @@ class PlayerControllerImpl(
         if (prevTrack != null) {
             syncQueueState(queueManager.state)
             audioPlayer.play(prevTrack)
-            scope.launch {
-                historyRepository.addToHistory(prevTrack)
-                historyRepository.recordPlay(prevTrack)
-            }
         } else {
             seekTo(0L)
         }

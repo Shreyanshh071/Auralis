@@ -270,6 +270,7 @@ private fun SharePanelContent(
     val coverBackground = backgrounds.cover?.takeUnless { it in failedBackgrounds }
     val canvasBackground = backgrounds.canvas?.takeUnless { it in failedBackgrounds }
     val selectedBackground = chosenBackground?.takeIf { it == coverBackground || it == canvasBackground }
+    val motionBackground = selectedBackground?.let { LiveLyricMotionBackground(it, it == coverBackground) }
     val measurer = rememberTextMeasurer()
     val lineSpacing = LocalAppearanceSettings.current.lyricsLineSpacing.coerceIn(1.1f, 1.6f)
     fun liveRenderer(clip: LiveLyricClip) = LiveLyricCard(
@@ -305,7 +306,7 @@ private fun SharePanelContent(
             var video: java.io.File? = null
             var retainForShare = false
             try {
-                val file = LiveLyricVideo.export(context, track, exportCard, selectedBackground)
+                val file = LiveLyricVideo.export(context, track, exportCard, motionBackground)
                 video = file
                 if (action == ExportAction.SHARE) {
                     LiveLyricVideo.share(context, file, track)
@@ -412,7 +413,7 @@ private fun SharePanelContent(
             val bmp = preview
             if (useLive) {
                 if (liveCard != null) {
-                    LiveCardPreview(liveCard, description, selectedBackground) { failedUrl ->
+                    LiveCardPreview(liveCard, description, motionBackground) { failedUrl ->
                         failedBackgrounds = failedBackgrounds + failedUrl
                         if (chosenBackground == failedUrl) chosenBackground = null
                     }
@@ -529,7 +530,7 @@ private fun ShareFormatTab(label: String, selected: Boolean, enabled: Boolean, p
 }
 
 @Composable
-private fun LiveCardPreview(card: LiveLyricCard, description: String, background: String?, onError: (String) -> Unit) {
+private fun LiveCardPreview(card: LiveLyricCard, description: String, background: LiveLyricMotionBackground?, onError: (String) -> Unit) {
     var backgroundReady by remember(background) { mutableStateOf(false) }
     val elapsed = remember(card, background, backgroundReady) { mutableLongStateOf(0L) }
     LaunchedEffect(card, background, backgroundReady) {
@@ -545,11 +546,11 @@ private fun LiveCardPreview(card: LiveLyricCard, description: String, background
     ) {
         if (background != null) key(background) {
             LiveLyricBackgroundPreview(background, Modifier.matchParentSize(),
-                onReady = { backgroundReady = true }, onError = { onError(background) })
+                onReady = { backgroundReady = true }, onError = { onError(background.url) })
         }
         Canvas(Modifier.fillMaxSize()) {
             card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height,
-                showStaticCover = !backgroundReady)
+                background = background.takeIf { backgroundReady })
         }
     }
 }

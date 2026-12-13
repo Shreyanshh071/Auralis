@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.auralis.music.data.local.AuralisDatabase
+import com.auralis.music.data.service.HISTORY_MIN_MS
 import com.auralis.music.data.local.entity.PlaybackEventEntity
 import com.auralis.music.data.local.mapper.toEntity
 import com.auralis.music.data.local.mapper.toDomain
@@ -11,14 +12,12 @@ import com.auralis.music.domain.repository.StatsRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import androidx.room.withTransaction
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.sample
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,8 +40,6 @@ object StatsCloudSync {
     private const val COLLECTION = "listening"
     /** Re-send listens this far behind the last upload: one may still have been growing then. */
     private const val IN_PROGRESS_OVERLAP_MS = 30L * 60_000L
-    /** At most one upload per this interval while listening. */
-    private const val UPLOAD_INTERVAL_MS = 120_000L
     /** Two listens of one song starting this close together are the same listen. */
     private const val SAME_LISTEN_WINDOW_MS = CloudListens.SAME_LISTEN_WINDOW_MS
     private const val BATCH_LIMIT = 400
@@ -99,7 +96,6 @@ object StatsCloudSync {
      * stats change, and checks the account again every [PULL_INTERVAL_MS] while the app runs, so
      * listening on the Windows app shows up here too.
      */
-    @OptIn(FlowPreview::class)
     fun start(scope: CoroutineScope) {
         if (!::appContext.isInitialized) return
         appScope = scope
@@ -113,25 +109,22 @@ object StatsCloudSync {
             }
         }
         scope.launch(Dispatchers.IO) { followCloud(scope) }
+        // History is written on track change. Keep it off the slower play-time sampler,
+        // and ignore metadata-only changes to the joined track rows.
         scope.launch(Dispatchers.IO) {
-            restoreIfNeeded()
-            listenForOtherDevices(scope)
-            upload()
-            var lastLegacyUpload = System.currentTimeMillis()
+            AuralisDatabase.getInstance(appContext).historyDao().getHistoryWithTracksFlow()
+                .map { rows -> rows.map { it.history.trackId to it.history.playedAt } }
+                .historyChanges()
+                .collect {
+                    val uid = signedInUid() ?: return@collect
+                    if (!paused && cloudOn()) cloudUpload(uid, historyChange = true)
+                }
+        }
+        scope.launch(Dispatchers.IO) {
             AuralisDatabase.getInstance(appContext).playbackEventDao()
                 .getTotalPlayTimeInRange(0L, Long.MAX_VALUE)
-                .combine(AuralisDatabase.getInstance(appContext).historyDao().getHistoryWithTracksFlow()) { total, history ->
-                    total to history.map { it.history.trackId to it.history.playedAt }
-                }
-                .distinctUntilChanged()
-                .sample(30_000L)
-                .collect {
-                    val now = System.currentTimeMillis()
-                    if (cloudOn() || now - lastLegacyUpload >= UPLOAD_INTERVAL_MS) {
-                        upload()
-                        lastLegacyUpload = now
-                    }
-                }
+                .playTimeCheckpoints()
+                .collect { upload() }
         }
     }
 
@@ -155,7 +148,8 @@ object StatsCloudSync {
             if (signedInUid() != uid || !LocalDataOwner.belongsTo(uid)) return@withTransaction
             val from = incoming.minOf { it.timestamp } - CloudListens.SAME_LISTEN_WINDOW_MS
             val to = incoming.maxOf { it.timestamp } + CloudListens.SAME_LISTEN_WINDOW_MS
-            val plan = CloudListens.plan(incoming.filter { it.playTimeMs > 0 }, dao.getEventsSince(from).filter { it.timestamp <= to })
+            val existing = dao.getEventsSince(from).filter { it.timestamp <= to }
+            val plan = CloudListens.plan(incoming.filter { it.playTimeMs > 0 }, existing)
             db.trackDao().upsertTracksPreservingFavorite(plan.inserts.map { it.track.toEntity() })
             dao.insertEvents(plan.inserts.map { PlaybackEventEntity(trackId = it.track.id, timestamp = it.timestamp, playTimeMs = it.playTimeMs) })
             for (g in plan.grows) {
@@ -166,8 +160,13 @@ object StatsCloudSync {
             val existingHistory = historyDao.getHistoryWithTracks().map {
                 com.auralis.music.domain.model.HistoryEntry(it.track.toDomain(), it.history.playedAt)
             }
+            // A longer listen only qualifies once. Subsequent updates must not undo a manual removal.
+            val short = existing.filter { it.playTimeMs < HISTORY_MIN_MS }.mapTo(hashSetOf()) { it.trackId to it.timestamp }
+            val newlyQualified = plan.grows.filter { (it.track.id to it.timestamp) in short }
+            // Zero denotes a separate, explicit history entry from a compatible client.
+            val candidates = if (backfillHistory) incoming else plan.inserts + newlyQualified + incoming.filter { it.playTimeMs == 0L }
             val mergedHistory = com.auralis.music.domain.model.mergeSyncedHistory(existingHistory,
-                (if (backfillHistory) incoming else plan.inserts + incoming.filter { it.playTimeMs == 0L }).map {
+                candidates.filter { it.playTimeMs == 0L || it.playTimeMs >= HISTORY_MIN_MS }.map {
                     com.auralis.music.domain.model.HistoryEntry(it.track, it.timestamp)
                 })
             if (mergedHistory != existingHistory) {
@@ -183,9 +182,13 @@ object StatsCloudSync {
 
     @Volatile private var appScope: CoroutineScope? = null
 
-    /** After signing in: live listens from other devices now, not at the next 15-minute check. */
-    fun startLiveUpdates() {
-        appScope?.let { scope -> scope.launch(Dispatchers.IO) { if (!cloudOn()) listenForOtherDevices(scope) } }
+    /** Called once the library owner is established on startup, sign-in or manual refresh. */
+    suspend fun refreshAccount(uid: String) {
+        if (!::appContext.isInitialized || paused || signedInUid() != uid || !LocalDataOwner.belongsTo(uid)) return
+        restoreIfNeeded()
+        if (paused || signedInUid() != uid || !LocalDataOwner.belongsTo(uid)) return
+        if (!cloudOn()) appScope?.let { listenForOtherDevices(it) }
+        upload()
     }
 
     @Volatile private var listenerUid: String? = null
@@ -246,12 +249,13 @@ object StatsCloudSync {
                 val pullStarted = System.currentTimeMillis()
                 val days = if (restoredBefore && pulledAt > 0L) {
                     // A margin for clock differences between devices.
-                    collection(uid).whereGreaterThan("updatedAt", pulledAt - PULL_OVERLAP_MS).get().await().documents
-                } else collection(uid).get().await().documents
+                    awaitLegacyHistory { collection(uid).whereGreaterThan("updatedAt", pulledAt - PULL_OVERLAP_MS).get(Source.SERVER).await().documents }
+                } else awaitLegacyHistory { collection(uid).get(Source.SERVER).await().documents }
                 val added = importDays(days, uid, backfillHistory = !restoredBefore)
                 prefs.edit().putBoolean("restored_$uid", true).putLong("pulled_at_$uid", pullStarted).apply()
                 Log.i(TAG, "Restored $added listens from the account (${days.size} days checked)")
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Restore failed, will retry next start: ${e.message}")
             }
         }
@@ -274,6 +278,7 @@ object StatsCloudSync {
                 val watermarkKey = "watermark_$uid"
                 val watermark = prefs.getLong(watermarkKey, 0L)
                 val events = db.playbackEventDao().getEventsSince((watermark - IN_PROGRESS_OVERLAP_MS).coerceAtLeast(0L))
+                    .filter { it.playTimeMs >= HISTORY_MIN_MS }
                 if (events.isEmpty()) return@withLock
 
                 val tracks = HashMap<String, com.auralis.music.data.local.entity.TrackEntity?>()
@@ -307,11 +312,12 @@ object StatsCloudSync {
                             SetOptions.merge()
                         )
                     }
-                    batch.commit().await()
+                    awaitLegacyHistory { batch.commit().await(); Unit }
                 }
                 prefs.edit().putLong(watermarkKey, events.maxOf { it.timestamp }).apply()
                 Log.i(TAG, "Uploaded ${events.size} listens across ${byDay.size} days")
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Upload failed, will retry: ${e.message}")
             }
         }
@@ -405,20 +411,39 @@ object StatsCloudSync {
     val accountWideClearAvailable = kotlinx.coroutines.flow.MutableStateFlow(false)
     @Volatile private var cloudBridge: Boolean? = null
     @Volatile private var cloudStartedFor: String? = null
-    private const val CLOUD_UPLOAD_INTERVAL_MS = 30_000L
-    @Volatile private var lastCloudUpload = 0L
+    private val discovery = Mutex()
+    private var failedDiscoveryUid: String? = null
+    private var retryDiscoveryAt = 0L
+    private var retryDelayMs = 5_000L
 
     /** Whether this account's listens use the service. Asks once per account; a refusal or outage means no. */
     private suspend fun cloudOn(): Boolean {
         if (!AccountSyncHub.accountSyncOn || !::appContext.isInitialized) return false
         val uid = signedInUid() ?: return false
         if (cloudKnownOn == uid) return true
-        val status = runCatching { listensCloud.status(uid) }.getOrNull() ?: return false
-        cloudBridge = status.optBoolean("bridge", true)
-        cloudKnownOn = uid
-        accountWideClearAvailable.value = true
-        listener?.remove(); listener = null; listenerUid = null
-        return true
+        return discovery.withLock {
+            if (cloudKnownOn == uid) return@withLock true
+            if (failedDiscoveryUid == uid && android.os.SystemClock.elapsedRealtime() < retryDiscoveryAt) return@withLock false
+            val status = try { listensCloud.status(uid) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (signedInUid() != uid) return@withLock false
+            if (status == null) {
+                // The foreground listener checks local state every two seconds. A service
+                // outage must not turn that into one request every two seconds per device.
+                if (failedDiscoveryUid != uid) retryDelayMs = 5_000L
+                failedDiscoveryUid = uid
+                retryDiscoveryAt = android.os.SystemClock.elapsedRealtime() + retryDelayMs
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(120_000L)
+                return@withLock false
+            }
+            failedDiscoveryUid = null
+            cloudBridge = status.optBoolean("bridge", true)
+            cloudKnownOn = uid
+            accountWideClearAvailable.value = true
+            listener?.remove(); listener = null; listenerUid = null
+            true
+        }
     }
 
     private fun toCloudListens(events: List<ListenEvent>, clearedBefore: Long) = events
@@ -449,7 +474,14 @@ object StatsCloudSync {
     private suspend fun applyPulled(uid: String, pulled: ListensPulled) {
         if (pulled.clearedBefore > 0) applyClear(uid, pulled.clearedBefore)
         val added = importListens(toCloudListens(pulled.events, pulled.clearedBefore), uid, backfillHistory = pulled.reset)
-        recentHistoryBatcher.markSent(uid, pulled.events)
+        // Room observers also see remote inserts. Remember what the server already has
+        // before releasing the mutex so another phone won't upload those listens back.
+        if (pulled.events.isNotEmpty()) {
+            recentHistoryBatcher.markSent(uid, pulled.events)
+            val now = System.currentTimeMillis()
+            val measured = pulled.events.filter { it.listenedMs > 0 && it.startedAt >= now - 7 * 86_400_000L }
+            if (measured.isNotEmpty()) batcher.markSent(uid, measured, now)
+        }
         if (added > 0) Log.i(TAG, "Added $added listens from the account")
     }
 
@@ -462,36 +494,45 @@ object StatsCloudSync {
     private suspend fun cloudRestore(uid: String) {
         if (!LocalDataOwner.belongsTo(uid)) return
         mutex.withLock {
+            if (paused || signedInUid() != uid || !LocalDataOwner.belongsTo(uid)) return@withLock
+            var sessionStatus: org.json.JSONObject? = null
             if (cloudStartedFor != uid) {
                 try {
                     val status = listensCloud.status(uid) ?: return@withLock
+                    sessionStatus = status
                     cloudBridge = status.optBoolean("bridge", true)
                     if (!status.optBoolean("imported")) {
-                        val docs = collection(uid).get().await().documents
+                        val docs = awaitLegacyHistory { collection(uid).get(Source.SERVER).await().documents }
                         listensCloud.push(uid, firestoreEvents(docs), import = true)
                         listensCloud.markImported(uid)
                     } else if (cloudBridge == true) {
                         val started = System.currentTimeMillis()
                         val since = prefs.getLong("cloud_bridge_$uid", 0L)
-                        val docs = collection(uid).whereGreaterThan("updatedAt", since - PULL_OVERLAP_MS).get().await().documents
+                        val docs = awaitLegacyHistory {
+                            collection(uid).whereGreaterThan("updatedAt", since - PULL_OVERLAP_MS).get(Source.SERVER).await().documents
+                        }
                         val fromOldApps = firestoreEvents(docs).filter { it.device == null }
                         if (fromOldApps.isNotEmpty()) listensCloud.push(uid, fromOldApps, legacy = true)
                         prefs.edit().putLong("cloud_bridge_$uid", started).apply()
                     }
                     cloudStartedFor = uid
-                } catch (e: ListensImportLater) { Log.i(TAG, "History copy continues tomorrow") }
+                } catch (e: CancellationException) { throw e }
+                catch (e: ListensImportLater) { Log.i(TAG, "History copy continues tomorrow") }
                 catch (e: Exception) { Log.w(TAG, "Listening history bridge will retry: ${e.javaClass.simpleName}") }
             }
             // After a bridge restore: copy to Firestore what updated apps recorded while it was retired.
             try {
-                val status = listensCloud.status(uid)
+                val status = sessionStatus ?: listensCloud.status(uid)
+                if (status != null) cloudBridge = status.optBoolean("bridge", true)
                 if (status != null && status.optBoolean("bridge", true) && status.has("backfillFrom")) {
                     val from = status.optLong("backfillFrom")
-                    listensCloud.daysSince(uid, from) { _, list -> if (list.isNotEmpty()) mirror(uid, list) }
+                    listensCloud.daysSince(uid, from) { _, list -> if (list.isNotEmpty()) mirror(uid, list, requireAck = true) }
                     listensCloud.markBackfilled(uid, from)
                 }
-            } catch (e: Exception) { Log.w(TAG, "Listening backfill to Firestore will retry: ${e.javaClass.simpleName}") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Log.w(TAG, "Listening backfill to Firestore will retry: ${e.javaClass.simpleName}") }
             try { listensCloud.pull(uid) { applyPulled(uid, it) } }
+            catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.w(TAG, "Listening history pull failed, will retry: ${e.javaClass.simpleName}") }
         }
     }
@@ -508,48 +549,48 @@ object StatsCloudSync {
     }
 
     /**
-     * This phone's measured listens, sending only increased time, at most every 30 seconds, and mirrored
+     * This phone's measured listens, sending only increased time alongside recent history, and mirrored
      * to Firestore (writes only, marked with this device) while old app versions may read it.
      */
-    private suspend fun cloudUpload(uid: String, force: Boolean = false) {
+    private suspend fun cloudUpload(uid: String, historyChange: Boolean = false) {
         if (!LocalDataOwner.belongsTo(uid)) return
         val now = System.currentTimeMillis()
         mutex.withLock {
             try {
-                statsRepository.removeEstimatedListens()
-                statsRepository.mergeChunkedListens()
+                if (paused || signedInUid() != uid || !LocalDataOwner.belongsTo(uid)) return@withLock
                 val db = AuralisDatabase.getInstance(appContext)
                 val recent = recentHistoryBatcher.ready(uid, db.historyDao().getHistoryWithTracks().map {
                     com.auralis.music.domain.model.HistoryEntry(it.track.toDomain(), it.history.playedAt)
                 }, device)
-                if (recent.isNotEmpty()) {
-                    listensCloud.push(uid, recent)
-                    recentHistoryBatcher.markSent(uid, recent)
-                    Log.i(TAG, "Sent ${recent.size} recent history entries to the account")
+                if (historyChange && recent.isEmpty()) return@withLock
+                statsRepository.removeEstimatedListens()
+                statsRepository.mergeChunkedListens()
+                val mine = db.playbackEventDao().getEventsSince(now - 7 * 86_400_000L).filter { it.playTimeMs >= HISTORY_MIN_MS }.map {
+                    ListenEvent(it.trackId, it.timestamp, it.playTimeMs)
                 }
-                if (!force && now - lastCloudUpload < CLOUD_UPLOAD_INTERVAL_MS) return@withLock
+                // Filter acknowledgments before looking up titles and artists for a week of plays.
                 val tracks = HashMap<String, com.auralis.music.data.local.entity.TrackEntity?>()
-                val mine = db.playbackEventDao().getEventsSince(now - 7 * 86_400_000L).filter { it.playTimeMs > 0 }.map { ev ->
+                val ready = batcher.ready(uid, mine, now, includePlaying = true).map { ev ->
                     val t = tracks.getOrPut(ev.trackId) { db.trackDao().getTrackById(ev.trackId) }
-                    ListenEvent(ev.trackId, ev.timestamp, ev.playTimeMs, t?.title, t?.artist, t?.album, t?.thumbnail, t?.duration ?: 0L, device,
+                    ListenEvent(ev.trackId, ev.startedAt, ev.listenedMs, t?.title, t?.artist, t?.album, t?.thumbnail, t?.duration ?: 0L, device,
                         t?.toDomain()?.let { track -> com.auralis.music.domain.model.TrackArtists.encode(
                             com.auralis.music.data.network.OfficialArtistResolver.cached(track.id) ?: track.artists) })
                 }
-                val ready = batcher.ready(uid, mine, now, includePlaying = true)
-                lastCloudUpload = now
+                pushHistoryBatch(recent, ready) { listensCloud.push(uid, it) }
+                if (recent.isNotEmpty()) recentHistoryBatcher.markSent(uid, recent)
                 if (ready.isEmpty()) return@withLock
-                listensCloud.push(uid, ready)
                 batcher.markSent(uid, ready, now)
-                if (cloudBridge != false) runCatching { mirror(uid, ready) }
+                if (cloudBridge != false) runCatching { mirror(uid, ready, requireAck = false) }
                     .onFailure { Log.w(TAG, "Listening mirror to Firestore failed: ${it.javaClass.simpleName}") }
                 Log.i(TAG, "Sent ${ready.size} measured listens to the account")
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.w(TAG, "Listening upload failed, will retry: ${e.javaClass.simpleName}")
             }
         }
     }
 
-    private suspend fun mirror(uid: String, events: List<ListenEvent>) {
+    private suspend fun mirror(uid: String, events: List<ListenEvent>, requireAck: Boolean) {
         val firestore = FirebaseFirestore.getInstance()
         for (days in events.groupBy { dayFormat.format(Instant.ofEpochMilli(it.startedAt)) }.entries.chunked(BATCH_LIMIT)) {
             val batch = firestore.batch()
@@ -560,7 +601,11 @@ object StatsCloudSync {
                 }
                 batch.set(collection(uid).document(day), mapOf("events" to map, "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
             }
-            batch.commit().await()
+            // Firestore queues writes locally and retries quota failures itself. Only the
+            // one-time backfill needs confirmation before its completion marker is sent.
+            val commit = batch.commit()
+            if (requireAck) awaitLegacyHistory { commit.await(); Unit }
+            else commit.addOnFailureListener { Log.w(TAG, "Listening mirror failed: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -574,7 +619,7 @@ object StatsCloudSync {
         while (true) {
             kotlinx.coroutines.delay(2_000L)
             val uid = signedInUid() ?: continue
-            if (!cloudOn() || paused) continue
+            if (paused || !AccountSyncHub.inForeground || !cloudOn()) continue
             if (AccountSyncHub.inForeground) {
                 AccountSyncHub.client(appContext).listen(uid, "listens") { frame ->
                     if (paused || signedInUid() != uid) return@listen
@@ -583,7 +628,8 @@ object StatsCloudSync {
                 }
             }
             if (AccountSyncHub.foregroundCount != seenForeground) {
-                if (seenForeground >= 0) { cloudRestore(uid); cloudUpload(uid, force = true) }
+                // The shared socket already requests a catch-up on registration/reconnect.
+                if (seenForeground >= 0) cloudUpload(uid)
                 seenForeground = AccountSyncHub.foregroundCount
             }
         }

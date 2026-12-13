@@ -173,7 +173,8 @@ fun ArtworkCard(
     // Fades in only when loaded from disk or network; a memory-cache hit still shows instantly.
     crossfade: Boolean = true,
     // Opt in only for bounded browsing thumbnails; player and large artwork keep explicit sizes.
-    sizeToConstraints: Boolean = false
+    sizeToConstraints: Boolean = false,
+    retainArtworkOnReload: Boolean = false
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val artworkHidden = url == com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN ||
@@ -243,6 +244,8 @@ fun ArtworkCard(
     }
 
     var isError by remember(activeUrl) { mutableStateOf(false) }
+    var lastArtwork by remember { mutableStateOf<Painter?>(null) }
+    var artworkReady by remember(activeUrl) { mutableStateOf(false) }
 
     val context = LocalContext.current
     val imageRequest = remember(context, activeUrl, highRes, crossfade, sizeToConstraints) {
@@ -280,8 +283,12 @@ fun ArtworkCard(
         }
     }
 
-    val onStateCallback = remember(resolvedUrl, fallbackUrl, activeUrl) {
+    val onStateCallback = remember(resolvedUrl, fallbackUrl, activeUrl, retainArtworkOnReload) {
         { state: AsyncImagePainter.State ->
+            if (retainArtworkOnReload && state is AsyncImagePainter.State.Success) {
+                lastArtwork = state.painter
+            }
+            if (retainArtworkOnReload) artworkReady = state is AsyncImagePainter.State.Success
             if (state is AsyncImagePainter.State.Error) {
                 if (!isPrimaryError && !resolvedUrl.isNullOrBlank() && !fallbackUrl.isNullOrBlank() && resolvedUrl != fallbackUrl) {
                     isPrimaryError = true
@@ -299,6 +306,15 @@ fun ArtworkCard(
             .background(Color(0xFF141414)),
         contentAlignment = Alignment.Center
     ) {
+        val retained = lastArtwork.takeIf { retainArtworkOnReload && !artworkHidden && !artworkReady }
+        if (retained != null) {
+            androidx.compose.foundation.Image(
+                painter = retained,
+                contentDescription = if (activeUrl.isNullOrBlank() || isError) contentDescription else null,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         if (!activeUrl.isNullOrBlank() && !isError) {
             AsyncImage(
                 model = imageRequest ?: activeUrl,
@@ -307,7 +323,7 @@ fun ArtworkCard(
                 onState = onStateCallback,
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
+        } else if (retained == null) {
             Icon(
                 imageVector = Icons.Default.MusicNote,
                 contentDescription = null,

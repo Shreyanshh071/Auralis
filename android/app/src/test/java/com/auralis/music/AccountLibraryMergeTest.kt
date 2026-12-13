@@ -18,6 +18,19 @@ class AccountLibraryMergeTest {
     private fun agreed(vararg lists: Playlist) =
         SyncBaseline(playlists = lists.associate { it.id to AccountLibraryMerge.fingerprint(it) })
 
+    @Test fun removalPropagatesOnlyToTheEditedPlaylist() {
+        val before = list("first", "keep", "removed")
+        val after = list("first", "keep")
+        val other = list("second", "removed")
+        val base = agreed(before, other)
+        val original = lib(before, other)
+        val phone = AccountLibraryMerge.merge(lib(after, other), original, base, now, cloudAuthoritative = true)
+        assertTrue(phone.accountChanged)
+        val receiver = AccountLibraryMerge.merge(original, phone.account, base, now, cloudAuthoritative = true)
+        assertEquals(listOf(after), receiver.writePlaylists)
+        assertEquals(other, receiver.account.playlists.last())
+    }
+
     @Test fun `a playlist added on another device reaches this one and stays in the account`() {
         val shared = list("shared", "a")
         val plan = AccountLibraryMerge.merge(lib(shared), lib(shared, list("new", "b")), agreed(shared), now)

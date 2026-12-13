@@ -12,7 +12,7 @@ import { RateLimit, validDeviceId } from './core.js';
 import { IMPORT_DAILY_ROWS, MAX_PUSH_EVENTS, clearBefore, dayOf, mergeListens } from './listens-core.js';
 import { MAX_SETTINGS_KEYS, RETIRE_ACKNOWLEDGEMENT, SETTINGS_PLATFORMS, bridgeActive, mergeSettings, preference, topicEnabled } from './settings-core.js';
 import { CHUNK_TRACKS, ITEM, MAX_BODY_BYTES, MAX_ITEMS, MAX_OPS, MAX_PLAYLISTS, OP_MEMORY_COUNT, OP_MEMORY_MS, PAGE_BYTES,
-  PROTOCOL_VERSION, REMOVAL_MEMORY_COUNT, REMOVAL_MEMORY_MS, checksum, chunks, counts, library, operation, pilotAllowed, sameSecret, validId,
+  PROTOCOL_VERSION, REMOVAL_MEMORY_COUNT, REMOVAL_MEMORY_MS, checksum, chunks, editedChunks, counts, library, operation, pilotAllowed, sameSecret, validId,
 } from './library-core.js';
 
 const CLOSE_EXPIRED = 4401;
@@ -300,8 +300,8 @@ export class LibraryAccount extends DurableObject {
 
   /** Rewrites only the chunks whose content changed: appending a song writes one row. */
   writeTracks(id, list) {
-    const next = chunks(list);
     const before = this.q('SELECT seq, body FROM playlist_chunks WHERE playlist_id = ? ORDER BY seq', id);
+    const next = editedChunks(list, before);
     next.forEach((body, seq) => {
       if (before[seq]?.body === body) return;
       this.q('INSERT INTO playlist_chunks (playlist_id, seq, body) VALUES (?, ?, ?) ON CONFLICT(playlist_id, seq) DO UPDATE SET body = excluded.body',

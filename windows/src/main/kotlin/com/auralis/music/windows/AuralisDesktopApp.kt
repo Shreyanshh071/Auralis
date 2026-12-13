@@ -69,6 +69,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import com.auralis.music.windows.profile.historyUploads
 import kotlinx.coroutines.flow.first
 
 enum class DesktopDestination(val label: String, val icon: ImageVector) {
@@ -449,23 +452,25 @@ fun AuralisDesktopApp(
         }
     }
     // While signed in, keep the account current: library edits a few seconds after they happen,
-    // listening within about 20 seconds, remote listening each minute. Remote library edits arrive
+    // recent history after five seconds, measured time at checkpoints. Remote library edits arrive
     // by notification once the account is on the Cloudflare library; on Firestore they are checked
     // every 15 minutes, because every check there is a billed read for every running desktop.
     androidx.compose.runtime.LaunchedEffect(accountState.profile?.uid) {
         if (accountState.profile?.uid.isNullOrBlank()) return@LaunchedEffect
-        account.onLibraryChanged = {
-            if (account.syncCloudLibrary(library, listeningStats, history)) libraryViewModel.refresh()
+        account.onLibraryChanged = { update ->
+            if (account.syncCloudLibrary(library, listeningStats, history, update)) libraryViewModel.refresh()
         }
         launch {
             kotlinx.coroutines.flow.combine(library.getPlaylists(), library.getFavoriteTracks(),
-                library.getSavedAlbums(), library.getSavedArtists()) { a, b, c, d -> listOf<Any>(a, b, c, d) }
-                .distinctUntilChanged()
-                .collect {
+                library.getSavedAlbums(), library.getSavedArtists()) { a, b, c, d ->
+                    com.auralis.music.data.sync.SyncBaseline.snapshot(a, b, c, d)
+                }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+                .distinctUntilChanged().conflate()
+                .collect { snapshot ->
                     // Applying remote edits emits this flow too; finish the merge and baseline
                     // before handling its next value instead of cancelling our own sync.
                     kotlinx.coroutines.delay(5_000)
-                    runCatching { account.syncCloudLibrary(library, listeningStats, history) }
+                    runCatching { account.syncCloudLibrary(library, listeningStats, history, observed = snapshot) }
                         .onFailure { com.auralis.music.util.Log.w("AccountSync", "Library upload failed: ${it.message}") }
                 }
         }
@@ -474,13 +479,22 @@ fun AuralisDesktopApp(
         val listensOnCloud = account.listensOnCloud()
         listensCloudActive = listensOnCloud
         launch {
-            // The recorder saves every 5 s while playing, so sample rather than debounce.
-            @OptIn(kotlinx.coroutines.FlowPreview::class)
-            kotlinx.coroutines.flow.combine(listeningStats.listens, history.getHistory()) { listens, recents -> listens to recents }
-                .sample(if (listensOnCloud) 30_000L else 20_000L).collect {
-                if (listensOnCloud) account.syncListensCloudInBackground(listeningStats, history)
-                else runCatching { account.pushListens(listeningStats) }
-                    .onFailure { com.auralis.music.util.Log.w("AccountSync", "Listening upload failed: ${it.message}") }
+            if (listensOnCloud) {
+                historyUploads(
+                    history.getHistory().map { entries -> entries.map { it.track.id to it.playedAt } },
+                    listeningStats.listens.map { plays ->
+                        plays.sumOf { if (it.id.startsWith("cloud_")) 0L else it.timeMs }
+                    }
+                ).flowOn(kotlinx.coroutines.Dispatchers.Default).conflate().collect {
+                    account.syncListensCloudInBackground(listeningStats, history, localOnly = true).join()
+                }
+            } else {
+                @OptIn(kotlinx.coroutines.FlowPreview::class)
+                kotlinx.coroutines.flow.combine(listeningStats.listens, history.getHistory()) { listens, recents -> listens to recents }
+                    .sample(20_000L).collect {
+                        runCatching { account.pushListens(listeningStats) }
+                            .onFailure { com.auralis.music.util.Log.w("AccountSync", "Listening upload failed: ${it.message}") }
+                    }
             }
         }
         val libraryChecks = com.auralis.music.windows.profile.LibraryCheckSchedule()

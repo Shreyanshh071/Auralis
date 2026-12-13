@@ -713,6 +713,7 @@ class PaxsenixLyricsSourceTest {
                 stored.remove(trackId)
             }
 
+            override suspend fun countLyrics(): Int = stored.size
             override suspend fun clearAllLyrics() {
                 stored.clear()
             }

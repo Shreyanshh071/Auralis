@@ -28,6 +28,9 @@
     <string name="app_icon_aurora">Aurora</string>
     <string name="app_icon_frost">Frosted Ice</string>
     <string name="app_icon_change_failed">Couldn’t change the app icon</string>
+    <string name="app_icon_refresh_title">App icon changed</string>
+    <string name="app_icon_refresh_message">Your new icon will appear when your Android launcher refreshes. This can take a little while.</string>
+    <string name="app_icon_hide_notice">Don’t show again</string>
     <string name="package_name">com.auralis.music</string>
     <string name="custom_url_scheme">com.auralis.music</string>
     <string name="activity_not_found_for_google_sign_in">Activity not found for Google Sign-In</string>
@@ -509,6 +512,7 @@
     <string name="ishaan_thakur">Ishaan Thakur</string>
     <string name="contributor">Contributor</string>
     <string name="ai_lyrics_translation">AI lyrics translation</string>
+    <string name="google_lyrics_translation_hint">Google Translate · Sends lyric text to Google</string>
     <string name="provider">Provider</string>
     <string name="api_credentials">API credentials</string>
     <string name="api_key">API key</string>

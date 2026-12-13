@@ -85,6 +85,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.MaterialTheme
@@ -130,10 +131,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -146,6 +149,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -405,6 +409,8 @@ fun ImmersivePlayerContainer(
     )
     val onHeroSwipeStartNow by rememberUpdatedState(onHeroSwipeStart)
     val heroSwipeScope = androidx.compose.runtime.rememberCoroutineScope()
+    val reducedSwipeMotion = LocalReducedMotion.current
+    val swipeDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
 
     Box(
         modifier = Modifier
@@ -419,7 +425,7 @@ fun ImmersivePlayerContainer(
             }
             // Runs before the children and the sheet, so one place decides what a drag is. Left to
             // race, the sheet's pull-down won any swipe that curved, and the swipe was lost.
-            .pointerInput(pagerState) {
+            .pointerInput(pagerState, swipeDirection, reducedSwipeMotion) {
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -436,39 +442,43 @@ fun ImmersivePlayerContainer(
                         }
                     }
                     onHeroSwipeStartNow()
+                    val startPage = pagerState.currentPage
                     val velocity = androidx.compose.ui.input.pointer.util.VelocityTracker()
                     val released = kotlinx.coroutines.CompletableDeferred<Unit>()
                     val dragging = heroSwipeScope.launch {
                         pagerState.scroll(MutatePriority.UserInput) { released.await() }
                     }
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                        velocity.addPointerInputChange(change)
-                        if (!change.pressed) {
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            velocity.addPointerInputChange(change)
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val dx = change.positionChange().x
                             change.consume()
-                            break
+                            if (dx != 0f) pagerState.dispatchRawDelta(-dx * swipeDirection)
                         }
-                        val dx = change.positionChange().x
-                        change.consume()
-                        if (dx != 0f) pagerState.dispatchRawDelta(-dx)
+                    } finally {
+                        released.complete(Unit)
                     }
-                    released.complete(Unit)
-                    val speed = velocity.calculateVelocity().x
-                    val fastPx = 300.dp.toPx()
+                    val speed = -velocity.calculateVelocity().x * swipeDirection
                     heroSwipeScope.launch {
                         dragging.join()
-                        val offset = pagerState.currentPageOffsetFraction
-                        val target = pagerState.currentPage + when {
-                            speed < -fastPx && offset >= 0f -> 1
-                            speed > fastPx && offset <= 0f -> -1
-                            offset > .25f -> 1
-                            offset < -.25f -> -1
+                        val drag = (pagerState.currentPage - startPage) + pagerState.currentPageOffsetFraction
+                        val projected = drag + (speed * .10f / pagerState.layoutInfo.pageSize.coerceAtLeast(1)).coerceIn(-.30f, .30f)
+                        val target = startPage + when {
+                            projected > .33f -> 1
+                            projected < -.33f -> -1
                             else -> 0
                         }
-                        // Starts at full speed, so letting go carries on from the finger.
                         pagerState.animateScrollToPage(
                             target.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0)),
-                            animationSpec = tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
+                            animationSpec = if (reducedSwipeMotion) snap() else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
                         )
                     }
                 }
@@ -535,24 +545,12 @@ fun ImmersivePlayerContainer(
                     .heroFadeMask { 1f - sheetProgress().coerceIn(0f, 1f) }
             ) { page ->
                 val pageTrack = queue.getOrNull(page)?.let { if (it.id == track.id) track else it } ?: track
-                // The same depth as the other players: a card shrinks and dims as it leaves.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .hiddenWhileCanvasBackdrop(pageTrack.id) { 1f - sheetProgress() }
-                        .graphicsLayer {
-                            val pageOffset = kotlin.math.abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                .coerceIn(0f, 1f)
-                            val scale = 1f - (pageOffset * 0.15f)
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            val pageOffset = kotlin.math.abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                                .coerceIn(0f, 1f)
-                            if (pageOffset > 0.001f) drawRect(Color.Black, alpha = (pageOffset * 0.70f).coerceIn(0f, 0.70f))
-                        }
+                PlayerSwipeArtwork(
+                    pagerState = pagerState,
+                    page = page,
+                    direction = swipeDirection,
+                    animate = !reducedSwipeMotion,
+                    modifier = Modifier.hiddenWhileCanvasBackdrop(pageTrack.id) { 1f - sheetProgress() }
                 ) {
                     ArtworkCard(
                         url = pageTrack.thumbnail,
@@ -997,6 +995,81 @@ private fun sheetBackdropAlpha(p: Float): Float = (p / 0.7f).coerceIn(0f, 1f)
 
 /** Title, controls and chrome fade in over the second half of the slide, behind the cover. */
 private fun sheetChromeAlpha(p: Float): Float = ((p - 0.35f) / 0.6f).coerceIn(0f, 1f)
+
+@Composable
+internal fun PlayerSwipeArtwork(
+    pagerState: PagerState,
+    page: Int,
+    direction: Float,
+    animate: Boolean,
+    modifier: Modifier,
+    content: @Composable () -> Unit
+) {
+    if (!animate) {
+        Box(Modifier.fillMaxSize().then(modifier)) { content() }
+        return
+    }
+    val density = LocalDensity.current
+    val blurLevels = remember(density) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            (1..5).map { level ->
+                val radius = with(density) { (level * 2).dp.toPx() }
+                BlurEffect(radius, radius, TileMode.Clamp)
+            }
+        } else emptyList()
+    }
+    fun offset() = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+
+    // Keep the two artwork pages over the same viewport. The higher page's mask
+    // exposes the lower page underneath, so reversing direction reverses the wipe.
+    Box(
+        Modifier.fillMaxSize()
+            .zIndex(page.toFloat())
+            .then(modifier)
+            .graphicsLayer {
+                val distance = offset()
+                translationX = -distance * size.width * direction
+                compositingStrategy = if (distance > .001f && distance < .999f)
+                    CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                alpha = if (kotlin.math.abs(distance) >= .999f) 0f else 1f
+                clip = true
+            }
+            .drawWithContent {
+                val distance = offset()
+                if (kotlin.math.abs(distance) >= .999f) return@drawWithContent
+                drawContent()
+                if (distance <= .001f || size.width <= 0f) return@drawWithContent
+
+                val feather = size.width * .38f
+                val reach = size.width * 1.05f
+                val centerX = if (direction > 0f) size.width + reach else -reach
+                val farCorner = kotlin.math.hypot(size.width + reach, size.height / 2f)
+                val firstContact = reach - feather
+                val solidRadius = firstContact + (farCorner - firstContact) * (1f - distance)
+                val outerRadius = solidRadius + feather
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to Color.Black,
+                        (solidRadius / outerRadius) to Color.Black,
+                        1f to Color.Transparent,
+                        center = Offset(centerX, size.height / 2f),
+                        radius = outerRadius
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            val distance = offset().coerceIn(-1f, 1f)
+            val amount = kotlin.math.abs(distance)
+            // Subtle movement within the fixed viewport keeps the swipe under the finger.
+            translationX = distance * size.width * .07f * direction
+            scaleX = 1f + amount * .15f
+            scaleY = scaleX
+            renderEffect = blurLevels.getOrNull((amount * 5f + .5f).toInt() - 1)
+        }) { content() }
+    }
+}
 
 /**
  * Dissolves the banner's lower edge into the backdrop. [solidity] firms that edge back up
@@ -2027,7 +2100,7 @@ private fun PreviewStyledLine(
             style = mode, item = entry, index = 0, lines = listOf(entry), isActiveLine = true,
             effectivePlaybackPosition = position, currentPlaybackPosition = position, currentLineTime = line.time,
             lineColor = Color.White, lyricsTextSize = fontSize, lyricsLineSpacing = lineSpacing,
-            lyricsGlowEffect = appearance.enableGlowingLyricsEffect, hasActiveTranslations = false,
+            lyricsGlowEffect = appearance.enableGlowingLyricsEffect,
             agentAlignment = Alignment.Start, agentTextAlign = TextAlign.Left, expressiveAccent = Color.White
         )
     }

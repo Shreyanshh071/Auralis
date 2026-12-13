@@ -20,22 +20,25 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 
+internal fun supportsProgressiveHeaderBlur(settings: AppearanceSettings): Boolean =
+    settings.liquidGlass && !settings.lightGlass && !settings.frostGlass &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 @Composable
 internal fun rememberScrollHeaderBlur(): HazeState? {
     val settings = LocalAppearanceSettings.current
-    val enabled = settings.liquidGlass && !settings.lightGlass && settings.progressiveHeaderBlur &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val enabled = supportsProgressiveHeaderBlur(settings) && settings.progressiveHeaderBlur
     return if (enabled) remember { HazeState() } else null
 }
 
@@ -52,7 +55,7 @@ internal fun LazyListState.headerBlurProgress(start: Float, ramp: Float): Float 
 private val BlurFootMask = Brush.verticalGradient(
     *Array(7) { i ->
         val fraction = i / 6f
-        (0.58f + fraction * 0.42f) to Color.Black.copy(alpha = 1f - EaseInOut.transform(fraction))
+        (0.38f + fraction * 0.62f) to Color.Black.copy(alpha = 1f - EaseInOut.transform(fraction))
     }
 )
 
@@ -79,11 +82,12 @@ internal fun ScrollHeaderBlur(
                 drawRect(BlurFootMask, blendMode = BlendMode.DstIn)
             }
             .hazeEffect(state) {
+                blurEnabled = true
                 backgroundColor = background
                 blurRadius = 24.dp
                 noiseFactor = 0f
-                inputScale = HazeInputScale.Fixed(0.35f)
-                progressive = HazeProgressive.verticalGradient(easing = EaseInOut, startIntensity = 1f, endIntensity = 0f)
+                // Feather the captured blur into the original content with BlurFootMask.
+                inputScale = HazeInputScale.Fixed(0.5f)
             }
     )
 }

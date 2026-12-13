@@ -587,6 +587,9 @@ private fun FolderCardItem(
     onPause: () -> Unit = {},
     onResume: () -> Unit = {}
 ) {
+    val art = com.auralis.music.ui.theme.rememberArtworkOpeningSource("download:${folder.id}")
+    val displayArt = folder.coverUrl
+        ?: folder.downloadedTracks.firstOrNull { it.thumbnail.isNotBlank() && it.thumbnail != com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN }?.thumbnail
     var showMenu by remember { mutableStateOf(false) }
     val isDownloading = folder.status == "DOWNLOADING"
     val isPaused = folder.status == PlaylistDownloadCoordinator.PAUSED
@@ -620,7 +623,19 @@ private fun FolderCardItem(
                 else MaterialTheme.dynamicPrimary.copy(alpha = 0.20f),
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable { onClick() },
+            .clickable {
+                if (folder.playlist != null || !displayArt.isNullOrBlank()) {
+                    val key = com.auralis.music.ui.theme.playlistArtworkKey("smart_downloaded_folder_${folder.id}")
+                    art.start(key, 10.dp) {
+                        if (folder.playlist != null) {
+                            PlaylistCoverArt(folder.playlist, emptyList(), 0.dp, crossfade = false)
+                        } else {
+                            ArtworkCard(displayArt, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                        }
+                    }
+                }
+                onClick()
+            },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.dynamicSurface)
     ) {
@@ -639,12 +654,11 @@ private fun FolderCardItem(
                     Box(
                         modifier = Modifier
                             .size(54.dp)
+                            .then(art.modifier)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.dynamicPrimary.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        val displayArt = folder.coverUrl
-                            ?: folder.downloadedTracks.firstOrNull { it.thumbnail.isNotBlank() && it.thumbnail != com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN }?.thumbnail
                         // A playlist's folder wears the playlist's cover from the first moment, as its
                         // page shows it, not the art of whichever songs have finished so far.
                         if (folder.playlist != null || !displayArt.isNullOrBlank()) {

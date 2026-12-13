@@ -198,7 +198,7 @@ fun AppearanceScreen(
                     subtitle = str(launcherIcon.label),
                     onClick = { activeDialog = AppearanceDialogType.APP_ICON }
                 )
-                if (settings.liquidGlass && !settings.lightGlass && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                if (com.auralis.music.ui.glass.supportsProgressiveHeaderBlur(settings)) {
                     AppearanceSwitchItem(
                         icon = Icons.Default.VisibilityOff,
                         title = str(R.string.progressive_header_blur),
@@ -544,22 +544,46 @@ fun AppearanceScreen(
     when (activeDialog) {
         AppearanceDialogType.APP_ICON -> {
             val changeFailed = str(R.string.app_icon_change_failed)
+            val preferences = remember(context) {
+                context.getSharedPreferences("launcher_icon", android.content.Context.MODE_PRIVATE)
+            }
+            var showNotice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             LauncherIconPicker(
                 selected = launcherIcon,
                 onSelect = { icon ->
-                    if (icon != launcherIcon) {
-                        try {
-                            icon.enable(context)
-                            launcherIcon = icon
-                        } catch (error: IllegalArgumentException) {
-                            Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
-                        } catch (error: SecurityException) {
-                            Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
-                        }
+                    if (icon == launcherIcon) return@LauncherIconPicker
+                    try {
+                        icon.enable(context)
+                        launcherIcon = icon
+                        showNotice = !preferences.getBoolean("hide_refresh_notice", false)
+                    } catch (error: IllegalArgumentException) {
+                        Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
+                    } catch (error: SecurityException) {
+                        Toast.makeText(context, changeFailed, Toast.LENGTH_SHORT).show()
                     }
                 },
                 onDismiss = { activeDialog = null }
             )
+            if (showNotice) {
+                com.auralis.music.ui.components.AuralisAlertDialog(
+                    onDismissRequest = { showNotice = false },
+                    title = { Text(str(R.string.app_icon_refresh_title)) },
+                    text = { Text(str(R.string.app_icon_refresh_message)) },
+                    confirmButton = {
+                        TextButton(onClick = { showNotice = false }) {
+                            Text(str(R.string.got_it))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            preferences.edit().putBoolean("hide_refresh_notice", true).apply()
+                            showNotice = false
+                        }) {
+                            Text(str(R.string.app_icon_hide_notice))
+                        }
+                    }
+                )
+            }
         }
         AppearanceDialogType.THEME -> {
             AppearanceOptionsDialog(

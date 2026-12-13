@@ -1,5 +1,15 @@
 package com.auralis.music.windows.profile
 
+import com.auralis.music.windows.history.HISTORY_MIN_MS
+import com.auralis.music.data.sync.LibraryPush
+import com.auralis.music.data.sync.SyncBaseline
+import com.auralis.music.data.sync.ListenEvent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.map
+
 import com.auralis.music.domain.auth.UserProfile
 import com.auralis.music.windows.together.FirestoreRest
 import com.sun.jna.platform.win32.Crypt32Util
@@ -184,6 +194,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
     @Volatile var beforeSignOut: (suspend () -> Unit)? = null
 
     fun signOut() {
+        historySession = null
         if (mutable.value.busy) return
         restoreJob?.cancel()
         mutable.value = mutable.value.copy(busy = true)
@@ -227,13 +238,13 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
                 ensureActive()
                 if (mutable.value.profile?.uid != uid) return@async emptyList<Pair<String, org.json.JSONObject>>() to 0
                 recentAdded = stats.importListens(cloudListens(recent))
-                history?.importHistory(cloudListens(recent).map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
+                history?.importHistory(cloudListens(recent).filter { it.timeMs >= HISTORY_MIN_MS }.map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
             }
             val days = api.list("users/$uid/listening")
             ensureActive()
             if (mutable.value.profile?.uid != uid) return@async emptyList<Pair<String, org.json.JSONObject>>() to 0
             val added = stats.importListens(cloudListens(days))
-            history?.importHistory(cloudListens(days).map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
+            history?.importHistory(cloudListens(days).filter { it.timeMs >= HISTORY_MIN_MS }.map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
             days to (recentAdded + added)
         }
         fun track(o: org.json.JSONObject) = com.auralis.music.domain.model.Track(
@@ -351,16 +362,22 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
 
     private val librarySyncLock = Mutex()
 
+    private var appliedLibraryPush: Pair<String, SyncBaseline>? = null
+
     /** Retry failed restores, then merge remote edits even when this device has been idle. */
     internal suspend fun syncCloudLibrary(
         library: com.auralis.music.domain.repository.LibraryRepository,
         stats: com.auralis.music.desktop.library.DesktopListeningStats,
-        history: com.auralis.music.domain.repository.HistoryRepository? = null
+        history: com.auralis.music.domain.repository.HistoryRepository? = null,
+        pushed: LibraryPush? = null,
+        observed: SyncBaseline? = null
     ): Boolean = librarySyncLock.withLock {
         val uid = mutable.value.profile?.uid?.takeIf { it.isNotBlank() } ?: return@withLock false
         try {
+            if (observed != null && appliedLibraryPush == (uid to observed)) return@withLock true
+            appliedLibraryPush = null
             if (pulledUid != uid) pullCloudBackup(library, stats, history)
-            val saved = pushLibrary(library)
+            val saved = pushLibrary(library, pushed)
             if (saved && mutable.value.profile?.uid == uid) mutable.value = mutable.value.copy(syncMessage = null)
             saved
         } catch (e: CancellationException) { throw e }
@@ -403,6 +420,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         com.auralis.music.data.sync.LibraryCloudClient(libraryUrl.ifBlank { accountSyncUrl }, device,
             com.auralis.music.data.sync.FileLibraryCloudStore(File(sessionFile.parentFile, "library-cloud")), okhttp3.OkHttpClient(), scope,
             log = { com.auralis.music.util.Log.i("AccountSync", it) }, libraryEnabled = libraryUrl.isNotBlank(),
+            networkKey = ::accountNetworkKey,
             token = { uid, refresh ->
                 // Only the signed-in account's token, and only for that account's library.
                 withContext(Dispatchers.IO) { runCatching { api.accountIdTokenFor(uid, refresh) }.getOrNull() }
@@ -426,6 +444,9 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         map.keys().asSequence().mapNotNull { map.optJSONObject(it)?.let(com.auralis.music.data.sync.ListenEvent::fromJson) }.toList()
     }
 
+    private data class HistorySession(val uid: String, val bridge: Boolean, val checkedAt: Long)
+    @Volatile private var historySession: HistorySession? = null
+
     private suspend fun applyListens(pulled: com.auralis.music.data.sync.ListensPulled,
         stats: com.auralis.music.desktop.library.DesktopListeningStats, history: com.auralis.music.domain.repository.HistoryRepository?, uid: String) {
         if (pulled.clearedBefore > 0) stats.removeBefore(pulled.clearedBefore)
@@ -437,7 +458,8 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         }
         if (listens.isEmpty()) return
         stats.importListens(listens)
-        history?.importHistory(listens.map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
+        history?.importHistory(listens.filter { it.timeMs == 0L || it.timeMs >= HISTORY_MIN_MS }
+            .map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
         recentHistoryBatcher.markSent(uid, pulled.events)
     }
 
@@ -461,9 +483,15 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
      */
     suspend fun syncListensCloud(stats: com.auralis.music.desktop.library.DesktopListeningStats,
         history: com.auralis.music.domain.repository.HistoryRepository? = null,
-        includePlaying: Boolean = false): Int = withContext(Dispatchers.IO) {
+        includePlaying: Boolean = false, localOnly: Boolean = false): Int = withContext(Dispatchers.IO) {
         val uid = mutable.value.profile?.uid?.takeIf { it.isNotBlank() } ?: return@withContext 0
         if (!accountSyncOn) return@withContext 0
+        // The subscription handles incoming changes and catches up on reconnect.
+        val session = historySession
+        if (localOnly && session?.uid == uid && listensStartedFor == uid &&
+            System.nanoTime() - session.checkedAt < 900_000_000_000L) {
+            return@withContext uploadHistory(uid, stats, history, includePlaying, session.bridge)
+        }
         watchListens(stats, history)
         val status = listensCloud.status(uid) ?: return@withContext 0
         val bridge = status.optBoolean("bridge", true)
@@ -494,26 +522,29 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         }
         if (mutable.value.profile?.uid != uid) return@withContext 0
         listensCloud.pull(uid) { applyListens(it, stats, history, uid) }
+        historySession = HistorySession(uid, bridge, System.nanoTime())
+        uploadHistory(uid, stats, history, includePlaying, bridge)
+    }
+
+    private suspend fun uploadHistory(uid: String, stats: com.auralis.music.desktop.library.DesktopListeningStats,
+        history: com.auralis.music.domain.repository.HistoryRepository?, includePlaying: Boolean, bridge: Boolean): Int {
         val recent = recentHistoryBatcher.ready(uid, history?.getHistory()?.first().orEmpty(), listenDevice)
-        if (recent.isNotEmpty()) {
-            listensCloud.push(uid, recent)
-            recentHistoryBatcher.markSent(uid, recent)
-            com.auralis.music.util.Log.i("AccountSync", "Sent ${recent.size} recent history entries to the account")
-        }
         val now = System.currentTimeMillis()
-        val mine = stats.listens.value.filter { !it.id.startsWith("cloud_") && it.timeMs > 0 }.map { l ->
+        val mine = stats.listens.value.filter { !it.id.startsWith("cloud_") && it.timeMs >= HISTORY_MIN_MS }.map { l ->
             com.auralis.music.data.sync.ListenEvent(l.track.id, l.startedAt, l.timeMs, l.track.title, l.track.artist, l.track.album,
                 l.track.thumbnail, l.track.duration, listenDevice,
                 com.auralis.music.domain.model.TrackArtists.encode(
                     com.auralis.music.data.network.OfficialArtistResolver.cached(l.track.id) ?: l.track.artists))
         }
         val ready = listenBatcher.ready(uid, mine, now, includePlaying = includePlaying)
-        if (ready.isEmpty()) return@withContext recent.size
-        listensCloud.push(uid, ready)
-        listenBatcher.markSent(uid, ready, now)
-        if (bridge) runCatching { mirrorListens(uid, ready) }
+        val batch = historyBatch(ready, recent)
+        if (batch.isEmpty() || mutable.value.profile?.uid != uid) return 0
+        listensCloud.push(uid, batch)
+        if (recent.isNotEmpty()) recentHistoryBatcher.markSent(uid, recent)
+        if (ready.isNotEmpty()) listenBatcher.markSent(uid, ready, now)
+        if (bridge && ready.isNotEmpty()) runCatching { mirrorListens(uid, ready) }
             .onFailure { com.auralis.music.util.Log.w("AccountSync", "Listening mirror to Firestore failed: ${it.javaClass.simpleName}") }
-        ready.size + recent.size
+        return batch.size
     }
 
     private val listensSyncLock = Mutex()
@@ -525,10 +556,12 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
      * a request while one is running is covered by it or by the next.
      */
     fun syncListensCloudInBackground(stats: com.auralis.music.desktop.library.DesktopListeningStats,
-        history: com.auralis.music.domain.repository.HistoryRepository? = null): Job = scope.launch {
-        if (!listensSyncLock.tryLock()) return@launch
+        history: com.auralis.music.domain.repository.HistoryRepository? = null, localOnly: Boolean = false): Job = scope.launch {
+        val uid = mutable.value.profile?.uid ?: return@launch
+        if (localOnly) listensSyncLock.lock() else if (!listensSyncLock.tryLock()) return@launch
         try {
-            val sent = syncListensCloud(stats, history, includePlaying = true)
+            if (mutable.value.profile?.uid != uid) return@launch
+            val sent = syncListensCloud(stats, history, includePlaying = true, localOnly = localOnly)
             if (sent > 0) com.auralis.music.util.Log.i("AccountSync", "Sent $sent measured listens to the account")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { com.auralis.music.util.Log.w("AccountSync", "Listening sync failed: ${e.javaClass.simpleName}: ${e.message}") }
@@ -591,7 +624,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
     internal val accountSync: com.auralis.music.data.sync.LibraryCloudClient get() = libraryCloud
 
     /** Called when another device changed the library, so the app can sync without polling. */
-    @Volatile var onLibraryChanged: (suspend () -> Unit)? = null
+    @Volatile var onLibraryChanged: (suspend (LibraryPush?) -> Unit)? = null
 
     /** Whether this account's library is on Cloudflare: remote edits then arrive by notification. */
     val libraryNotifies: Boolean get() = mutable.value.profile?.uid?.let {
@@ -645,7 +678,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
      * devices changed. Only after this session read the account's backup ([pullCloudBackup]). The
      * merge never drops what another device added, and pins set on phones stay in the account.
      */
-    suspend fun pushLibrary(library: com.auralis.music.domain.repository.LibraryRepository): Boolean = withContext(Dispatchers.IO) {
+    suspend fun pushLibrary(library: com.auralis.music.domain.repository.LibraryRepository, pushed: LibraryPush? = null): Boolean = withContext(Dispatchers.IO) {
         val uid = mutable.value.profile?.uid?.takeIf { it.isNotBlank() } ?: return@withContext false
         if (pulledUid != uid) return@withContext false
         suspend fun local(): com.auralis.music.data.sync.SyncedLibrary = com.auralis.music.data.sync.SyncedLibrary(
@@ -663,11 +696,11 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
                 return@withContext false
             }
             is com.auralis.music.data.sync.LibraryRoute.Cloudflare -> {
-                val result = libraryCloud.sync(uid, route.epoch, baseline, serviceLinkedPlaylists(), ::local, ::duplicates)
+                val result = libraryCloud.sync(uid, route.epoch, baseline, serviceLinkedPlaylists(), ::local, ::duplicates, pushed)
                 plan = result.plan
                 accountSaved = result.saved
                 if (result.refused > 0) com.auralis.music.util.Log.w("AccountSync", "The library server refused ${result.refused} changes")
-                libraryCloud.watch(uid) { onLibraryChanged?.invoke() }
+                libraryCloud.watch(uid) { update -> onLibraryChanged?.invoke(update) }
             }
             com.auralis.music.data.sync.LibraryRoute.Firestore -> {
                 libraryCloud.stopWatching()
@@ -694,6 +727,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         plan.removeArtists.forEach { library.removeArtist(it) }
         rememberAccountItems(uid, plan.addedPlaylistIds, plan.addFavorites.mapTo(HashSet()) { it.id })
         if (accountSaved) syncMarks.putStrings(mapOf(baselineKey(uid) to plan.baseline.encode()))
+        if (pushed != null && accountSaved) appliedLibraryPush = uid to plan.baseline
         accountSaved
     }
 
@@ -745,7 +779,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         val markKey = "listens_watermark_$uid"
         val watermark = syncMarks.getString(markKey, "0")?.toLongOrNull() ?: 0L
         // Re-send the last half hour: a listen may still have been growing at the last upload.
-        val pending = stats.listens.value.filter { !it.id.startsWith("cloud_") && it.timeMs > 0 && it.startedAt >= watermark - 30 * 60_000L }
+        val pending = stats.listens.value.filter { !it.id.startsWith("cloud_") && it.timeMs >= HISTORY_MIN_MS && it.startedAt >= watermark - 30 * 60_000L }
         if (pending.isEmpty()) return@withContext 0
         val day = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(java.time.ZoneOffset.UTC)
         for ((date, listens) in pending.groupBy { day.format(java.time.Instant.ofEpochMilli(it.startedAt)) }) {
@@ -798,7 +832,7 @@ class DesktopAccount(private val sessionFile: File, private val scope: Coroutine
         val days = api.queryGreaterThan("users/$uid", "listening", "updatedAt", since - 10 * 60_000L)
         if (mutable.value.profile?.uid != uid) return@withContext 0
         val added = stats.importListens(cloudListens(days))
-        history?.importHistory(cloudListens(days).map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
+        history?.importHistory(cloudListens(days).filter { it.timeMs >= HISTORY_MIN_MS }.map { com.auralis.music.domain.model.HistoryEntry(it.track, it.startedAt) }, uid)
         syncMarks.putStrings(mapOf("pulled_at_$uid" to started.toString()))
         added
     }
@@ -822,3 +856,24 @@ internal fun sameNameAndSongs(existing: com.auralis.music.domain.model.Playlist,
     tracks: List<com.auralis.music.domain.model.Track>): Boolean =
     existing.title.trim().equals(title.trim(), ignoreCase = true) && tracks.isNotEmpty() &&
         existing.tracks.map { it.id }.toSet() == tracks.map { it.id }.toSet() && existing.tracks.size == tracks.size
+
+
+// A measured play supersedes its zero-duration recent entry in the same upload.
+internal fun historyBatch(measured: List<ListenEvent>, recent: List<ListenEvent>) =
+    (measured + recent).distinctBy { it.key }
+
+
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+internal fun <T> historyUploads(recents: Flow<T>, measuredMs: Flow<Long>) =
+    kotlinx.coroutines.flow.merge(
+        recents.distinctUntilChanged().debounce(5_000L).map { Unit },
+        measuredMs.distinctUntilChanged().sample(120_000L).map { Unit }
+    )
+
+private fun accountNetworkKey(): String? = runCatching {
+    java.net.NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }
+        .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
+        .map { it.hostAddress }.sorted().joinToString().ifEmpty { null }
+}.getOrNull()

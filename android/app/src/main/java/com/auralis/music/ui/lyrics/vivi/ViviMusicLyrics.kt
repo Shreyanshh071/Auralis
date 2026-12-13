@@ -5,6 +5,9 @@
 
 package com.auralis.music.ui.lyrics.vivi
 
+import com.auralis.music.ui.lyrics.LocalLyricsContainTranscription
+import com.auralis.music.ui.lyrics.showLyricSubtitle
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -206,7 +209,18 @@ fun ViviMusicLyricsLine(
         modifier = itemModifier,
         horizontalAlignment = agentAlignment
     ) {
-        if (wordData != null) {
+        val containsTranscription = LocalLyricsContainTranscription.current
+        val hasAlignedReadings = (showRomanized || containsTranscription) && ViviJapaneseLyricReadings(
+            entry, entry.text, { effectivePlaybackPosition }, isSynced && (isActive || lingeredIsActive.value),
+            TextStyle(
+                fontSize = textSize.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = agentTextAlign,
+                lineHeight = (textSize * lineSpacing.coerceAtMost(1.3f)).sp
+            ),
+            textColor.copy(alpha = if (isActive || lingeredIsActive.value) 1f else .45f)
+        )
+        if (!hasAlignedReadings && wordData != null) {
             // ── WORD-BY-WORD mode — Ocean Wave ────────────────────────────────
             // ONE global wave progress (0→1) sweeps continuously from the first
             // word to the last. Each word just reads where the wave front sits
@@ -330,7 +344,7 @@ fun ViviMusicLyricsLine(
                     }
                 }
             }
-        } else {
+        } else if (!hasAlignedReadings) {
             // ── SENTENCE-LEVEL fallback ───────────────────────────────────────
             // No word timestamps → highlight the whole sentence at once, Apple-style.
             val targetSentenceAlpha = if (isActive || lingeredIsActive.value) 1f else 0.45f
@@ -368,7 +382,7 @@ fun ViviMusicLyricsLine(
         }
 
         // ── Romanized text ────────────────────────────────────────────────────
-        if (showRomanized) {
+        if (showRomanized && !hasAlignedReadings) {
             val romanizedText by entry.romanizedTextFlow.collectAsState()
             romanizedText?.let { romanized ->
                 Text(
@@ -384,7 +398,7 @@ fun ViviMusicLyricsLine(
         }
 
         // ── Translated text ───────────────────────────────────────────────────
-        if (showTranslated) {
+        if (showTranslated && showLyricSubtitle(showRomanized, hasAlignedReadings, containsTranscription)) {
             val translatedText by entry.translatedTextFlow.collectAsState()
             translatedText?.let { translated ->
                 Text(

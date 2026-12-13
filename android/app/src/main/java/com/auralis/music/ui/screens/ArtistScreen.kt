@@ -78,6 +78,9 @@ import com.auralis.music.ui.library.CollapsedArtworkTitle
 import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
+import com.auralis.music.ui.theme.artistArtworkKey
+import com.auralis.music.ui.theme.rememberArtworkOpeningSource
+import com.auralis.music.ui.theme.detailArtworkArrival
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
@@ -365,14 +368,20 @@ fun ArtistScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(items = artistPage.similarArtists, key = { it.id }, contentType = { "artist" }) { similar ->
+                                val art = rememberArtworkOpeningSource("similar:${artistPage.artist.id}:${similar.id}")
                                 Column(
                                     modifier = Modifier.width(112.dp).clip(RoundedCornerShape(16.dp))
-                                        .clickable { onOpenArtist(similar) }.padding(6.dp),
+                                        .clickable {
+                                            art.start(artistArtworkKey(similar.id, similar.name), 50.dp) {
+                                                ArtworkCard(similar.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                                            }
+                                            onOpenArtist(similar)
+                                        }.padding(6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     ArtworkCard(
                                         url = similar.thumbnail,
-                                        modifier = Modifier.size(100.dp).clip(CircleShape),
+                                        modifier = Modifier.size(100.dp).then(art.modifier).clip(CircleShape),
                                         cornerRadius = 50.dp,
                                         contentDescription = similar.name
                                     )
@@ -568,8 +577,16 @@ private fun ArtistHero(
                 }
             }
             // Measure the final photo slot even while the full-resolution image loads.
-            Box(Modifier.fillMaxWidth().height(photoHeight)) {
-                if (photo != null) {
+            Box(Modifier.fillMaxWidth().height(photoHeight).then(detailArtworkArrival(
+                artworkIdentity ?: artistArtworkKey(artistPage.artist.id, artistPage.artist.name),
+                corner = 0.dp, active = true, scrim = null
+            ))) {
+                if (photo == null && !artistPage.artist.thumbnail.isNullOrBlank()) {
+                    ArtworkCard(
+                        artistPage.artist.thumbnail, Modifier.matchParentSize(),
+                        cornerRadius = 0.dp, crossfade = false, retainArtworkOnReload = true
+                    )
+                } else if (photo != null) {
                     Image(
                         photo, artistPage.artist.name,
                         Modifier.matchParentSize()

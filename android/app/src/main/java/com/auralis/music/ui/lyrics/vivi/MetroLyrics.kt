@@ -4,6 +4,9 @@
  */
 package com.auralis.music.ui.lyrics.vivi
 
+import com.auralis.music.ui.lyrics.LocalLyricsContainTranscription
+import com.auralis.music.ui.lyrics.showLyricSubtitle
+
 import android.graphics.BlurMaskFilter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -281,7 +284,15 @@ fun MetroLyricsLine(
 
             val baseLineColor = expressiveAccent.copy(alpha = if (entry.isBackground) focusedAlpha else animatedAlpha)
 
-            if (isSynced && effectiveWords.isNotEmpty() && (isActive || distanceFromCurrent <= 3) && mainText.isNotEmpty()) {
+            val playbackClock = LocalViviPlaybackClock.current
+            val containsTranscription = LocalLyricsContainTranscription.current
+            val hasAlignedReadings = (showRomanized || containsTranscription) && ViviJapaneseLyricReadings(
+                entry, mainText,
+                { playbackClock?.invoke()?.plus(lyricsOffset) ?: effectivePlaybackPosition },
+                isSynced && isActive, lyricStyle, baseLineColor
+            )
+            if (!hasAlignedReadings && isSynced && effectiveWords.isNotEmpty() &&
+                (isActive || distanceFromCurrent <= 3) && mainText.isNotEmpty()) {
                 WordLevelCanvasLyrics(
                     mainText = mainText,
                     words = effectiveWords,
@@ -295,7 +306,7 @@ fun MetroLyricsLine(
                     focusedAlpha = focusedAlpha,
                     alignment = agentTextAlign
                 )
-            } else {
+            } else if (!hasAlignedReadings) {
                 Text(
                     text = mainText,
                     style = lyricStyle.copy(color = if (isActive && !entry.isBackground) expressiveAccent else baseLineColor),
@@ -303,7 +314,7 @@ fun MetroLyricsLine(
                 )
             }
 
-            if (subText != null) {
+            if (!hasAlignedReadings && subText != null) {
                 Text(
                     text = subText,
                     fontSize = 18.sp,
@@ -315,7 +326,7 @@ fun MetroLyricsLine(
                 )
             }
 
-            if (showTranslated) {
+            if (showTranslated && showLyricSubtitle(showRomanized, hasAlignedReadings, containsTranscription)) {
                 val translatedText by entry.translatedTextFlow.collectAsState()
                 translatedText?.let { translated ->
                     Text(

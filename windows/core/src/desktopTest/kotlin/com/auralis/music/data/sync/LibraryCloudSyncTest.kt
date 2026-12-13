@@ -32,7 +32,7 @@ class LibraryCloudSyncTest {
     private inner class Server {
         var state = "cloudflare"; var epoch = 2; var rev = 0L; var floor = 0L
         var offline = false; var loseNextAck = false
-        var pushes = 0; var scans = 0
+        var pushes = 0; var scans = 0; var pulls = 0
         val playlists = LinkedHashMap<String, Triple<Long, JSONObject, JSONArray>>()
         val gone = HashMap<String, Pair<Long, Long>>()
         val items = HashMap<String, JSONObject>()
@@ -107,6 +107,7 @@ class LibraryCloudSyncTest {
         }
 
         private fun pull(frame: JSONObject): JSONObject {
+            pulls++
             if (state != "cloudflare") return refuse("authority")
             val full = frame.optBoolean("full")
             val cursor = frame.optLong("cursor")
@@ -153,8 +154,8 @@ class LibraryCloudSyncTest {
         /** The app was closed and opened again: only what is on disk survives. */
         fun restart() { engine = LibraryCloudSync(server.transport(), store, now = { clock }, newId = { "$name-r${ids++}" }) }
 
-        suspend fun sync(protected: Set<String> = emptySet(), account: String = uid): LibraryCloudSync.Result {
-            val result = engine.sync(account, server.epoch, baseline, protected, { library })
+        suspend fun sync(protected: Set<String> = emptySet(), account: String = uid, pushed: LibraryPush? = null): LibraryCloudSync.Result {
+            val result = engine.sync(account, server.epoch, baseline, protected, { library }, pushed = pushed)
             val plan = result.plan
             val lists = library.playlists.filter { it.id !in plan.deletePlaylists }.associateBy { it.id }.toMutableMap()
             plan.writePlaylists.forEach { lists[it.id] = it }
@@ -357,11 +358,27 @@ class LibraryCloudSyncTest {
         val change = JSONObject().put("t", "changed").put("from", server.rev).put("rev", server.rev + 1).put("delta", JSONObject()
             .put("items", JSONArray().put(JSONObject().put("k", "f").put("id", "f2").put("rev", server.rev + 1).put("pos", 9).put("v", LibraryJson.track(song("f2"))))))
         server.items["f:f2"] = change.getJSONObject("delta").getJSONArray("items").getJSONObject(0); server.rev += 1
-        assertTrue(pc.engine.accept(uid, change))
-        pc.sync()
+        val pulls = server.pulls
+        pc.sync(pushed = LibraryPush(uid, server.epoch, change))
+        assertEquals(pulls, server.pulls)
         assertEquals(listOf("f1", "f2"), pc.likes())
         assertEquals(scans, server.scans)
         assertFalse(pc.engine.accept(uid, JSONObject(change.toString()).put("from", 99)), "a change with a gap before it is fetched instead")
+    }
+
+    @Test fun `incomplete or unrelated notifications still check the server`() = runTest {
+        val server = Server().apply { import(SyncedLibrary(favorites = listOf(song("f1")))) }
+        val pc = Device(server, "pc")
+        pc.sync()
+        val frame = JSONObject().put("t", "changed").put("from", server.rev).put("rev", server.rev + 1)
+        val complete = JSONObject(frame.toString()).put("delta", JSONObject().put("items", JSONArray()))
+        for (push in listOf(null, LibraryPush(uid, server.epoch, frame),
+            LibraryPush("other", server.epoch, complete), LibraryPush(uid, server.epoch - 1, complete),
+            LibraryPush(uid, server.epoch, JSONObject(complete.toString()).put("from", 99)))) {
+            val before = server.pulls
+            pc.sync(pushed = push)
+            assertEquals(before + 1, server.pulls)
+        }
     }
 
     // ---- found by the independent review -----------------------------------------------------------

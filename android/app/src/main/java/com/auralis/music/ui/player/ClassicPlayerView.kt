@@ -165,6 +165,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -398,6 +400,8 @@ fun ClassicPlayerView(
                 }
 
                 if (queue.isNotEmpty()) {
+                    val reducedMotion = LocalReducedMotion.current
+                    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
                     HorizontalPager(
                         state = pagerState,
                         key = { page -> "${queue.getOrNull(page)?.id.orEmpty()}_$page" },
@@ -405,11 +409,16 @@ fun ClassicPlayerView(
                         beyondViewportPageCount = 1,
                         flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
                             state = pagerState,
-                            snapPositionalThreshold = 0.35f
+                            snapPositionalThreshold = 0.35f,
+                            snapAnimationSpec = if (reducedMotion) snap() else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .clip(artworkShape)
                     ) { pageIndex ->
                         val pageTrack = if (queue.isNotEmpty() && pageIndex in queue.indices) {
                             val qTrack = queue[pageIndex]
@@ -427,33 +436,14 @@ fun ClassicPlayerView(
                                     .crossfade(true)
                                     .build()
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val pageOffset = kotlin.math.abs((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, 1f)
-                                        val scale = 1f - (pageOffset * 0.15f)
-                                        scaleX = scale
-                                        scaleY = scale
-                                    }
-                                    .drawWithContent {
-                                        drawContent()
-                                        val pageOffset = kotlin.math.abs((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, 1f)
-                                        if (pageOffset > 0.001f) {
-                                            drawRoundRect(
-                                                color = Color.Black,
-                                                alpha = (pageOffset * 0.70f).coerceIn(0f, 0.70f),
-                                                cornerRadius = CornerRadius(with(density) { 24.dp.toPx() })
-                                            )
-                                        }
-                                    }
-                                    .hiddenWhileCanvasBackdrop(pageTrack.id) { headerCoverReveal }
-                                    .clip(artworkShape)
-                                    .background(Color.Black.copy(alpha = 0.35f)),
-                                contentAlignment = Alignment.Center
+                            PlayerSwipeArtwork(
+                                pagerState = pagerState,
+                                page = pageIndex,
+                                direction = direction,
+                                animate = !reducedMotion,
+                                modifier = Modifier.hiddenWhileCanvasBackdrop(pageTrack.id) { headerCoverReveal }
                             ) {
+                                Spacer(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
                                 // Small cover first: usually already in memory from the queue / mini
                                 // player, so a song change never shows an empty box while the
                                 // high-res artwork below fades in over it.

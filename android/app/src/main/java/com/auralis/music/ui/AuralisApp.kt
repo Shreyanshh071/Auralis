@@ -77,6 +77,10 @@ import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.screens.*
 import com.auralis.music.ui.theme.AuralisDuration
 import com.auralis.music.ui.theme.DetailPageDurationMillis
+import com.auralis.music.ui.theme.DetailArtworkMotion
+import com.auralis.music.ui.theme.DetailArtworkDurationMillis
+import com.auralis.music.ui.theme.DetailArtworkOverlay
+import com.auralis.music.ui.theme.LocalDetailArtworkMotion
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
 import com.auralis.music.ui.theme.dynamicSurface
@@ -155,6 +159,7 @@ fun AuralisApp(
     // the background, coming back must land where the user left, not on a fresh start.
     var currentDestination by rememberSaveable { mutableStateOf(initialDestination) }
     var detailOriginDestination by remember { mutableStateOf<AppDestination?>(null) }
+    val detailArtworkMotion = remember { DetailArtworkMotion() }
     val visitedDestinations = remember { androidx.compose.runtime.mutableStateListOf(initialDestination) }
     LaunchedEffect(currentDestination) {
         if (!visitedDestinations.contains(currentDestination)) {
@@ -534,6 +539,8 @@ fun AuralisApp(
     }
 
     val handleCloseDetail: () -> Unit = {
+        val current = searchViewModelState?.uiState?.value
+        if (!reducedMotion) detailArtworkMotion.close(current?.detailStack?.lastOrNull()?.key)
         searchViewModelState?.popDetail()
         val remaining = searchViewModelState?.uiState?.value?.detailStack?.size ?: 0
         if (remaining <= 0 && detailOriginDestination != null) {
@@ -810,15 +817,7 @@ fun AuralisApp(
         else if (isProfileOpen) isProfileOpen = false
         else if (isListenTogetherOpen) isListenTogetherOpen = false
         else if (currentDestination == AppDestination.EXPLORE && (searchUiState.detailStack.isNotEmpty() || searchUiState.selectedArtistPage != null || searchUiState.selectedAlbum != null)) {
-            searchViewModelState?.popDetail()
-            val remaining = searchViewModelState?.uiState?.value?.detailStack?.size ?: 0
-            if (remaining <= 0 && detailOriginDestination != null) {
-                val origin = detailOriginDestination
-                detailOriginDestination = null
-                if (origin != null && origin != AppDestination.EXPLORE) {
-                    currentDestination = origin
-                }
-            }
+            handleCloseDetail()
         }
         else if (currentDestination != AppDestination.HOME) {
             val target = detailOriginDestination ?: AppDestination.HOME
@@ -1044,6 +1043,7 @@ fun AuralisApp(
             .background(MaterialTheme.dynamicBackground)
     ) {
     CompositionLocalProvider(
+        LocalDetailArtworkMotion provides detailArtworkMotion,
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.player.LocalPlayerModalVisualState provides remember {
             com.auralis.music.ui.player.PlayerModalVisualState()
@@ -1251,10 +1251,12 @@ fun AuralisApp(
                         var activeDestination by remember { mutableStateOf(currentDestination) }
                         var transitionDirection by remember { mutableIntStateOf(1) } // +1 forward (from right), -1 backward (from left)
                         var openingDetailTab by remember { mutableStateOf(false) }
+                        var artworkTabTransition by remember { mutableStateOf(false) }
                         LaunchedEffect(currentDestination) {
                             if (currentDestination != activeDestination) {
                                 transitionProgress.snapTo(if (reducedMotion) 1f else 0f)
                                 openingDetailTab = currentDestination == AppDestination.EXPLORE && detailOriginDestination != null
+                                artworkTabTransition = detailArtworkMotion.opening != null
                                 val prevIdx = AppDestinations.indexOfFirst { it == activeDestination }
                                 val newIdx = AppDestinations.indexOfFirst { it == currentDestination }
                                 transitionDirection = if (newIdx >= prevIdx) 1 else -1
@@ -1264,7 +1266,11 @@ fun AuralisApp(
                                     transitionProgress.animateTo(
                                         targetValue = 1f,
                                         animationSpec = tween(
-                                            durationMillis = if (openingDetailTab) DetailPageDurationMillis else 200,
+                                            durationMillis = when {
+                                                artworkTabTransition -> DetailArtworkDurationMillis
+                                                openingDetailTab -> DetailPageDurationMillis
+                                                else -> 200
+                                            },
                                             easing = androidx.compose.animation.core.FastOutSlowInEasing
                                         )
                                     )
@@ -1312,6 +1318,8 @@ fun AuralisApp(
                                             val visible = isCurrentlyActive || wasPrevious
                                             alpha = when {
                                                 reducedMotion -> if (isCurrentlyActive) 1f else 0f
+                                                artworkTabTransition && wasPrevious -> 1f
+                                                artworkTabTransition && isCurrentlyActive -> progress
                                                 visible && openingDetailTab -> 1f
                                                 isCurrentlyActive -> progress
                                                 wasPrevious -> 1f - progress
@@ -1319,6 +1327,7 @@ fun AuralisApp(
                                             }
                                             translationX = when {
                                                 reducedMotion || !visible -> 0f
+                                                artworkTabTransition -> 0f
                                                 openingDetailTab -> if (isCurrentlyActive) (1f - progress) * size.width else 0f
                                                 isCurrentlyActive -> (1f - progress) * transitionDirection * slideOffsetPx
                                                 else -> -progress * transitionDirection * slideOffsetPx
@@ -1840,6 +1849,7 @@ fun AuralisApp(
                                 collapsed = isProfileOpen || isHistoryOpen || isListenTogetherOpen || isStatsOpen
                             )
                         }
+                        DetailArtworkOverlay(Modifier.matchParentSize().zIndex(21f))
                     }
                 }
             }

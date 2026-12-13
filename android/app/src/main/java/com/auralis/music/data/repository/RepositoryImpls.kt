@@ -323,7 +323,9 @@ class HistoryRepositoryImpl(
             .flowOn(Dispatchers.Default)
     }
 
-    override suspend fun addToHistory(track: Track): Unit = withContext(Dispatchers.IO) {
+    override suspend fun addToHistory(track: Track) = addToHistoryAt(track, System.currentTimeMillis())
+
+    suspend fun addToHistoryAt(track: Track, playedAt: Long): Unit = withContext(Dispatchers.IO) {
         if (track.id.isBlank()) return@withContext
         trackDao.upsertTrackPreservingFavorite(track.toEntity())
 
@@ -345,7 +347,7 @@ class HistoryRepositoryImpl(
         }
 
         // Upsert current track at the latest timestamp so it appears at index 0 (the very top)
-        historyDao.upsertHistory(HistoryEntity(trackId = track.id, playedAt = System.currentTimeMillis()))
+        historyDao.upsertHistory(HistoryEntity(trackId = track.id, playedAt = playedAt))
         historyDao.pruneHistoryToCap()
     }
 

@@ -50,6 +50,11 @@ import com.auralis.music.ui.theme.auralisDetailBackwardExit
 import com.auralis.music.ui.theme.auralisDetailForwardEnter
 import com.auralis.music.ui.theme.auralisDetailForwardExit
 import com.auralis.music.ui.theme.detailPageTransition
+import com.auralis.music.ui.theme.LocalDetailArtworkMotion
+import com.auralis.music.ui.theme.artistArtworkKey
+import com.auralis.music.ui.theme.detailArtworkArrival
+import com.auralis.music.ui.theme.playlistArtworkKey
+import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import com.auralis.music.ui.theme.auralisNavigationEnter
 import com.auralis.music.ui.theme.auralisNavigationExit
 import com.auralis.music.ui.theme.dynamicOnBackground
@@ -63,6 +68,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
@@ -431,6 +437,12 @@ fun LibraryScreen(
         )
     }
 
+    val artworkMotion = LocalDetailArtworkMotion.current
+    val reducedArtworkMotion = LocalReducedMotion.current
+    val closePlaylist: () -> Unit = {
+        if (!reducedArtworkMotion) artworkMotion?.close(uiState.selectedPlaylist?.id?.let(::playlistArtworkKey))
+        onPlaylistSelect(null)
+    }
     androidx.activity.compose.BackHandler(
         enabled = uiState.selectedPlaylist != null || uiState.selectedSmartCollection == SmartCollectionType.DOWNLOADED || isSearchActive || showSortMenu || showCreateDialog || selectedPlaylistForMenu != null
     ) {
@@ -441,7 +453,7 @@ fun LibraryScreen(
             isSearchActive = false
             searchQuery = ""
         } else if (uiState.selectedPlaylist != null) {
-            onPlaylistSelect(null)
+            closePlaylist()
         } else if (uiState.selectedSmartCollection == SmartCollectionType.DOWNLOADED) {
             onCloseSmartCollection()
         }
@@ -452,6 +464,7 @@ fun LibraryScreen(
     val detailBackwardEnter = auralisDetailBackwardEnter()
     val detailBackwardExit = auralisDetailBackwardExit()
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
+    val artworkOpening = artworkMotion?.opening
 
     // ── STATE PRESERVATION: SaveableStateHolder keeps playlist detail scroll
     // state alive when navigating back to the library list. ──
@@ -475,7 +488,11 @@ fun LibraryScreen(
             if (targetState?.startsWith("playlist_") == true || initialState?.startsWith("playlist_") == true) {
                 detailPageTransition(
                     isBack = depth(targetState) < depth(initialState),
-                    reducedMotion = reducedDetailMotion
+                    reducedMotion = reducedDetailMotion,
+                    hasArtworkOpening = artworkOpening?.let { artwork ->
+                        val route = if (artwork.reversing) initialState else targetState
+                        route?.removePrefix("playlist_")?.let(::playlistArtworkKey) == artwork.key
+                    } == true
                 )
             } else if (depth(targetState) < depth(initialState)) {
                 (detailBackwardEnter togetherWith detailBackwardExit).using(null)
@@ -499,7 +516,7 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                     isPlaying = isPlaying,
                     userName = userName,
                     userAvatarUrl = userAvatarUrl,
-                    onBack = { onPlaylistSelect(null) },
+                    onBack = closePlaylist,
                     onPlayTrack = { track, list -> onTrackClick(track, list) },
                     onRemoveTrack = { trackId -> onRemoveFromPlaylist(selectedPl.id, trackId) },
                     onDeletePlaylist = {
@@ -1248,7 +1265,8 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
 internal fun PlaylistCoverArt(
     playlist: Playlist,
     savedAlbums: List<SavedAlbum>,
-    cornerRadius: Dp
+    cornerRadius: Dp,
+    crossfade: Boolean = true
 ) {
     val detailValidTracks = remember(playlist.tracks) {
         playlist.tracks.filter { !it.thumbnail.isNullOrBlank() || it.id.isNotBlank() }
@@ -1270,6 +1288,7 @@ internal fun PlaylistCoverArt(
             fallbackTrack = detailValidTracks.firstOrNull() ?: playlist.tracks.firstOrNull(),
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
+            crossfade = crossfade,
             contentDescription = playlist.title
         )
     } else if (!playlist.coverUrl.isNullOrBlank() && !usesTrackCollage(playlist, detailDistinctTracks.size)) {
@@ -1278,6 +1297,8 @@ internal fun PlaylistCoverArt(
             fallbackTrack = detailValidTracks.firstOrNull(),
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
+            crossfade = crossfade,
+            retainArtworkOnReload = true,
             contentDescription = playlist.title
         )
     } else if (detailDistinctTracks.size >= 4) {
@@ -1288,6 +1309,7 @@ internal fun PlaylistCoverArt(
                     fallbackTrack = detailDistinctTracks[0],
                     modifier = Modifier.weight(1f).fillMaxSize(),
                     cornerRadius = 0.dp,
+                    crossfade = crossfade,
                     contentDescription = null
                 )
                 ArtworkCard(
@@ -1295,6 +1317,7 @@ internal fun PlaylistCoverArt(
                     fallbackTrack = detailDistinctTracks[1],
                     modifier = Modifier.weight(1f).fillMaxSize(),
                     cornerRadius = 0.dp,
+                    crossfade = crossfade,
                     contentDescription = null
                 )
             }
@@ -1304,6 +1327,7 @@ internal fun PlaylistCoverArt(
                     fallbackTrack = detailDistinctTracks[2],
                     modifier = Modifier.weight(1f).fillMaxSize(),
                     cornerRadius = 0.dp,
+                    crossfade = crossfade,
                     contentDescription = null
                 )
                 ArtworkCard(
@@ -1311,6 +1335,7 @@ internal fun PlaylistCoverArt(
                     fallbackTrack = detailDistinctTracks[3],
                     modifier = Modifier.weight(1f).fillMaxSize(),
                     cornerRadius = 0.dp,
+                    crossfade = crossfade,
                     contentDescription = null
                 )
             }
@@ -1321,6 +1346,7 @@ internal fun PlaylistCoverArt(
             fallbackTrack = detailValidTracks.first(),
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
+            crossfade = crossfade,
             contentDescription = playlist.title
         )
     } else {
@@ -1537,14 +1563,22 @@ private fun LibraryCollectionShelf(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(pinned, key = { "pinned_${it.id}" }, contentType = { "shelf_card" }) { playlist ->
+            val art = rememberArtworkOpeningSource("pinned:${playlist.id}")
             LibraryShelfCard(
+                modifier = art.modifier,
                 title = playlist.title,
                 subtitle = libraryPlaylistSubtitle(playlist, savedAlbums),
                 icon = Icons.Default.PushPin,
-                onClick = { onOpenPinned(playlist) },
+                onClick = {
+                    art.start(playlistArtworkKey(playlist.id), 26.dp) { PlaylistCoverArt(playlist, savedAlbums, 0.dp, crossfade = false) }
+                    onOpenPinned(playlist)
+                },
                 onLongClick = { onOptions(playlist) }
             ) {
-                Box(Modifier.matchParentSize()) { PlaylistCoverArt(playlist, savedAlbums, 0.dp) }
+                // Match the overlay's centre crop, including four-image collages.
+                Box(Modifier.align(Alignment.Center).requiredSize(204.dp)) {
+                    PlaylistCoverArt(playlist, savedAlbums, 0.dp)
+                }
             }
         }
     }
@@ -1553,6 +1587,7 @@ private fun LibraryCollectionShelf(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryShelfCard(
+    modifier: Modifier,
     title: String,
     subtitle: String,
     icon: ImageVector,
@@ -1561,7 +1596,7 @@ private fun LibraryShelfCard(
     cover: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(width = 164.dp, height = 204.dp)
             .contextMenuAnchor(onClick)
             .clip(RoundedCornerShape(26.dp))
@@ -1651,13 +1686,18 @@ private fun UserPlaylistGridCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val art = rememberArtworkOpeningSource("grid:${playlist.id}")
+    val open = {
+        art.start(playlistArtworkKey(playlist.id), 24.dp) { PlaylistCoverArt(playlist, savedAlbums, 0.dp, crossfade = false) }
+        onClick()
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .contextMenuAnchor(onClick)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .contextMenuAnchor(open)
+            .combinedClickable(onClick = open, onLongClick = onLongClick)
     ) {
-        LibraryPlaylistCover(playlist, savedAlbums, 24.dp, Modifier.fillMaxWidth().aspectRatio(1f))
+        LibraryPlaylistCover(playlist, savedAlbums, 24.dp, Modifier.fillMaxWidth().aspectRatio(1f).then(art.modifier))
         Spacer(modifier = Modifier.height(9.dp))
         // Inset, because the hold preview rounds this whole card and would clip the corner text.
         Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
@@ -1690,17 +1730,22 @@ private fun UserPlaylistListRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val art = rememberArtworkOpeningSource("list:${playlist.id}")
+    val open = {
+        art.start(playlistArtworkKey(playlist.id), 15.dp) { PlaylistCoverArt(playlist, savedAlbums, 0.dp, crossfade = false) }
+        onClick()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .contextMenuAnchor(onClick)
+            .contextMenuAnchor(open)
             .clip(RoundedCornerShape(22.dp))
             .background(libraryRowFill())
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = open, onLongClick = onLongClick)
             .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LibraryPlaylistCover(playlist, savedAlbums, 15.dp, Modifier.size(68.dp))
+        LibraryPlaylistCover(playlist, savedAlbums, 15.dp, Modifier.size(68.dp).then(art.modifier))
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -2437,8 +2482,13 @@ private fun PlaylistDetailView(
                                     1f to pageBackground
                                 )
                             } else null
-                            Box(Modifier.matchParentSize()) {
-                                PlaylistCoverArt(playlist, savedAlbums, cornerRadius = artworkCorner)
+                            Box(Modifier.matchParentSize().then(detailArtworkArrival(
+                                playlistArtworkKey(playlist.id),
+                                corner = artworkCorner,
+                                active = openingArtworkActive,
+                                scrim = artworkScrim
+                            ))) {
+                                PlaylistCoverArt(playlist, savedAlbums, cornerRadius = artworkCorner, crossfade = false)
                                 if (artworkScrim != null) Box(Modifier.matchParentSize().background(artworkScrim))
                             }
 
@@ -4546,13 +4596,22 @@ private fun LibraryArtistsHeading(count: Int) {
 /** A saved artist in the grid: round photo over the name. */
 @Composable
 private fun LibraryArtistGridCard(artist: com.auralis.music.domain.model.SavedArtist, onClick: () -> Unit) {
+    val art = rememberArtworkOpeningSource("artist:grid:${artist.id}")
+    val open = {
+        if (!artist.thumbnail.isNullOrBlank()) {
+            art.start(artistArtworkKey(artist.id, artist.name), 400.dp) {
+                ArtworkCard(artist.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+            }
+        }
+        onClick()
+    }
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = open).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         com.auralis.music.ui.components.ArtworkCard(
             url = artist.thumbnail,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).then(art.modifier),
             cornerRadius = 400.dp,
             contentDescription = artist.name
         )
@@ -4565,14 +4624,23 @@ private fun LibraryArtistGridCard(artist: com.auralis.music.domain.model.SavedAr
 /** A saved artist in the list. */
 @Composable
 private fun LibraryArtistRow(artist: com.auralis.music.domain.model.SavedArtist, onClick: () -> Unit) {
+    val art = rememberArtworkOpeningSource("artist:list:${artist.id}")
+    val open = {
+        if (!artist.thumbnail.isNullOrBlank()) {
+            art.start(artistArtworkKey(artist.id, artist.name), 28.dp) {
+                ArtworkCard(artist.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+            }
+        }
+        onClick()
+    }
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(libraryRowFill())
-            .clickable(onClick = onClick).padding(10.dp),
+            .clickable(onClick = open).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         com.auralis.music.ui.components.ArtworkCard(
             url = artist.thumbnail,
-            modifier = Modifier.size(56.dp),
+            modifier = Modifier.size(56.dp).then(art.modifier),
             cornerRadius = 28.dp,
             contentDescription = artist.name
         )

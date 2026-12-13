@@ -90,11 +90,9 @@ internal class LaunchLogoView(
     private var contentReady = onDrawingComplete == null
     private var scale = 1f
     private var completedAt = 0L
-    private var spinFinished = false
     private var headerBounds: Rect? = null
     private var headerTint = context.getColor(R.color.launch_foreground)
     private var cancelHandoffFrame: (() -> Unit)? = null
-    private var spin: ValueAnimator? = null
     private var glide: ValueAnimator? = null
 
     fun locateHeader(bounds: Rect, tint: Int) {
@@ -172,23 +170,7 @@ internal class LaunchLogoView(
         icon.setImageResource(R.drawable.launch_mark_complete)
         completedAt = SystemClock.uptimeMillis()
         onDrawingComplete?.invoke()
-        if (scale > 0f) {
-            spin = ValueAnimator.ofFloat(0f, 720f).apply {
-                duration = 460L
-                interpolator = PathInterpolator(.20f, .35f, .40f, 1f)
-                addUpdateListener { icon.rotation = it.animatedValue as Float }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        spinFinished = true
-                        fadeIfReady()
-                    }
-                })
-                start()
-            }
-        } else {
-            spinFinished = true
-            fadeIfReady()
-        }
+        fadeIfReady()
     }
 
     /** Called only after the actual app UI has rendered its first frame. */
@@ -198,7 +180,7 @@ internal class LaunchLogoView(
     }
 
     private fun fadeIfReady() {
-        if (!finished || !contentReady || !spinFinished || fading || detached) return
+        if (!finished || !contentReady || fading || detached) return
         val remaining = if (scale == 0f) completedAt + 100L - SystemClock.uptimeMillis() else 0L
         if (remaining > 0L) {
             removeCallbacks(fadeOverlay)
@@ -210,8 +192,6 @@ internal class LaunchLogoView(
             removeOverlay.run()
             return
         }
-        spin?.cancel()
-        icon.rotation = 0f
         val target = headerBounds
         if (target == null || icon.width == 0) {
             animate().alpha(0f).setDuration(160L).withEndAction(removeOverlay).start()
@@ -261,7 +241,6 @@ internal class LaunchLogoView(
         mark.unregisterAnimationCallback(callback)
         mark.stop()
         animate().cancel()
-        spin?.cancel()
         glide?.cancel()
         onRemoved()
         super.onDetachedFromWindow()

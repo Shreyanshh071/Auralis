@@ -21,6 +21,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import com.auralis.music.ui.theme.artistArtworkKey
+import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import androidx.compose.ui.geometry.Offset
 import com.auralis.music.R
 import com.auralis.music.ui.components.rememberShimmerBrush
@@ -341,9 +343,11 @@ fun HomeScreen(
                                                         .aspectRatio(1f)
                                                 ) {
                                                     if (item != null && item.type != SpeedDialType.PLACEHOLDER) {
+                                                        val art = if (item.type == SpeedDialType.ARTIST)
+                                                            rememberArtworkOpeningSource("dial:${item.id}") else null
                                                         SpeedDialTile(
                                                             item = item,
-                                                            modifier = Modifier.fillMaxSize(),
+                                                            modifier = Modifier.fillMaxSize().then(art?.modifier ?: Modifier),
                                                             onClick = {
                                                                 android.util.Log.d("AuralisPlayback", "[SpeedDial Tap] item='${item.name}' (${item.id}, type=${item.type})")
                                                                 when (item.type) {
@@ -376,13 +380,15 @@ fun HomeScreen(
                                                                     }
                                                                     SpeedDialType.PLAYLIST -> onPlaylistClick(item.id.removePrefix("playlist-"))
                                                                     SpeedDialType.ARTIST -> {
-                                                                        onArtistClick(
-                                                                            Artist(
-                                                                                id = if (item.id.startsWith("UC")) item.id else "",
-                                                                                name = item.name,
-                                                                                thumbnail = item.image
-                                                                            )
+                                                                        val artist = Artist(
+                                                                            id = if (item.id.startsWith("UC")) item.id else "",
+                                                                            name = item.name,
+                                                                            thumbnail = item.image
                                                                         )
+                                                                        art?.start(artistArtworkKey(artist.id, artist.name), 14.dp) {
+                                                                            ArtworkCard(item.image, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                                                                        }
+                                                                        onArtistClick(artist)
                                                                     }
                                                                     SpeedDialType.SURPRISE -> {
                                                                         onSurpriseMe()
@@ -683,6 +689,7 @@ fun HomeScreen(
                 uiState.similarRecommendations.forEachIndexed { idx, simRec ->
                     if (simRec.items.isNotEmpty()) {
                         item(key = "sim_rec_${simRec.seedTitle}_${simRec.artistId ?: ""}_$idx", contentType = "similar_shelf") { Column {
+                            val art = rememberArtworkOpeningSource("home:similar:${simRec.artistId}:$idx")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -695,6 +702,11 @@ fun HomeScreen(
                                             thumbnail = simRec.seedThumbnail,
                                             query = targetArtistName
                                         )
+                                        if (simRec.seedThumbnail != null) {
+                                            art.start(artistArtworkKey(targetArtist.id, targetArtist.name), 14.dp) {
+                                                ArtworkCard(simRec.seedThumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                                            }
+                                        }
                                         onArtistClick(targetArtist)
                                     }
                                     .padding(horizontal = 18.dp, vertical = 6.dp),
@@ -705,7 +717,7 @@ fun HomeScreen(
                                     if (simRec.seedThumbnail != null) {
                                         ArtworkCard(
                                             url = simRec.seedThumbnail,
-                                            modifier = Modifier.size(28.dp).clip(CircleShape),
+                                            modifier = Modifier.size(28.dp).then(art.modifier).clip(CircleShape),
                                             cornerRadius = 14.dp,
                                             contentDescription = null
                                         )

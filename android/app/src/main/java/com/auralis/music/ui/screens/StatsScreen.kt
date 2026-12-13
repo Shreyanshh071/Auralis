@@ -339,8 +339,7 @@ fun StatsScreen(
                         expanded = showOptionDropdown,
                         onDismissRequest = { showOptionDropdown = false },
                         modifier = Modifier.widthIn(min = 152.dp),
-                        offset = DpOffset(0.dp, 6.dp),
-                        useLiquidGlass = false
+                        offset = DpOffset(0.dp, 6.dp)
                     ) {
                         OptionStats.entries.forEach { opt ->
                             val isSelected = opt == selectedOption

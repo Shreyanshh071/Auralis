@@ -51,17 +51,34 @@ object LyricsRomanizer {
 
     fun hasJapaneseKana(text: String): Boolean = LyricsRomanizationContext.hasKana(text)
 
+    data class JapaneseReading(val start: Int, val end: Int, val romaji: String)
+
+    /** Read in sentence context while keeping offsets into the original lyric. */
+    fun japaneseReadings(text: String, japaneseContext: Boolean): List<JapaneseReading> {
+        if ((!japaneseContext && !hasJapaneseKana(text)) || !cjkRun.containsMatchIn(text)) return emptyList()
+        return synchronized(japaneseTokenizer) {
+            japaneseTokenizer.tokenize(text).mapNotNull { token ->
+                if (!cjkRun.containsMatchIn(token.surface)) return@mapNotNull null
+                val reading = katakanaToRomaji(Normalizer.normalize(japaneseTokenReading(token), Normalizer.Form.NFKC))
+                if (reading == token.surface || reading.none { it in 'a'..'z' } ||
+                    cjkRun.containsMatchIn(reading)) return@mapNotNull null
+                JapaneseReading(token.position, token.position + token.surface.length, reading)
+            }
+        }
+    }
+
+    private fun japaneseTokenReading(token: com.atilika.kuromoji.ipadic.Token): String = when {
+        token.partOfSpeechLevel1 == "助詞" && token.surface == "は" -> "ワ"
+        token.partOfSpeechLevel1 == "助詞" && token.surface == "へ" -> "エ"
+        else -> token.reading.takeUnless { it.isNullOrBlank() || it == "*" } ?: token.surface
+    }
+
     private fun romanizeJapanese(text: String): String {
         val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
         if (normalized.none { it in '\u3400'..'\u9FFF' || it == '々' }) return katakanaToRomaji(normalized)
         return synchronized(japaneseTokenizer) {
             japaneseTokenizer.tokenize(normalized).joinToString(" ") { token ->
-                val reading = when {
-                    token.partOfSpeechLevel1 == "助詞" && token.surface == "は" -> "ワ"
-                    token.partOfSpeechLevel1 == "助詞" && token.surface == "へ" -> "エ"
-                    else -> token.reading.takeUnless { it.isNullOrBlank() || it == "*" } ?: token.surface
-                }
-                katakanaToRomaji(reading)
+                katakanaToRomaji(japaneseTokenReading(token))
             }
         }
     }

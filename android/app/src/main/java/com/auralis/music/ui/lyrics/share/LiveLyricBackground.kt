@@ -18,6 +18,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -25,6 +26,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.effect.GaussianBlur
+import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -43,6 +46,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class LiveLyricBackgrounds(val cover: String? = null, val canvas: String? = null)
+
+internal data class LiveLyricMotionBackground(val url: String, val animatedCover: Boolean) {
+    // Crop before blurring so the radius is in portrait output pixels on every source.
+    @OptIn(UnstableApi::class)
+    fun videoEffects(): List<Effect> = buildList {
+        add(Presentation.createForWidthAndHeight(
+            LiveLyricCard.WIDTH, LiveLyricCard.HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+        ))
+        if (animatedCover) add(GaussianBlur(2.4f))
+    }
+}
 
 @Composable
 internal fun rememberLiveLyricBackgrounds(track: Track, spotifyId: String?): LiveLyricBackgrounds {
@@ -88,7 +102,7 @@ private suspend fun findBackground(lookup: suspend () -> String?): String? =
 @OptIn(UnstableApi::class)
 @Composable
 internal fun LiveLyricBackgroundPreview(
-    url: String,
+    background: LiveLyricMotionBackground,
     modifier: Modifier,
     onReady: () -> Unit,
     onError: () -> Unit
@@ -98,7 +112,7 @@ internal fun LiveLyricBackgroundPreview(
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val ready by rememberUpdatedState(onReady)
     val reportError by rememberUpdatedState(onError)
-    val player = remember(context, url) {
+    val player = remember(context, background) {
         val upstream = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(NetworkClientProvider.okHttpClient))
         val data = CacheDataSource.Factory()
             .setCache(AnimatedCoverVideoCache.get(context))
@@ -108,6 +122,7 @@ internal fun LiveLyricBackgroundPreview(
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).setMaxVideoSize(1280, 1280).build()
             repeatMode = Player.REPEAT_MODE_ONE
+            if (background.animatedCover) setVideoEffects(background.videoEffects())
         }
     }
     DisposableEffect(player) {
@@ -116,7 +131,7 @@ internal fun LiveLyricBackgroundPreview(
             override fun onPlayerError(error: PlaybackException) = reportError()
         }
         player.addListener(listener)
-        player.setMediaItem(MediaItem.fromUri(url))
+        player.setMediaItem(MediaItem.fromUri(background.url))
         player.prepare()
         onDispose {
             player.removeListener(listener)

@@ -32,6 +32,7 @@ object AccountSyncHub {
                 ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("library_device", it).apply() }
             LibraryCloudClient(libraryUrl.ifBlank { accountSyncUrl }, device, FileLibraryCloudStore(java.io.File(app.filesDir, "library-cloud")),
                 okhttp3.OkHttpClient(), scope, log = { android.util.Log.i("CloudSync", it) }, libraryEnabled = libraryUrl.isNotBlank(),
+                online = com.auralis.music.data.network.ConnectivityMonitor.isOnline,
                 token = { uid, refresh ->
                     // Only the signed-in account's token, and only for that account.
                     val user = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }

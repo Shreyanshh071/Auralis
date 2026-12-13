@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonical, checksum, chunks, counts, fromUserDocument, library, operation, pilotAllowed, sameSecret, toUserDocument, CHUNK_TRACKS } from '../src/library-core.js';
+import { canonical, checksum, chunks, editedChunks, counts, fromUserDocument, library, operation, pilotAllowed, sameSecret, toUserDocument, CHUNK_TRACKS } from '../src/library-core.js';
 
 const NOW = 1_800_000_000_000;
 const song = (id, extra = {}) => ({ id, title: `Song ${id}`, artist: 'A', album: null, thumbnail: 'https://i/x.jpg', duration: 180, ...extra });
@@ -104,4 +104,34 @@ test('only accounts on the pilot allowlist can be moved', () => {
   assert.equal(pilotAllowed('staging-e2e-1', { LIBRARY_PILOT_UIDS: 'staging-*' }), false, 'never without the staging secret (production)');
   assert.equal(pilotAllowed('realUid123', { LIBRARY_PILOT_UIDS: 'staging-*', STAGING_SECRET: 's' }), false, 'real uids are not covered');
   assert.equal(pilotAllowed('staging-', { LIBRARY_PILOT_UIDS: 'staging-*', STAGING_SECRET: 's' }), false);
+});
+
+test('large playlist edits keep unaffected rows without storing extra copies', () => {
+  const tracks = Array.from({ length: 1720 }, (_, i) => song(String(i)));
+  const before = chunks(tracks).map((body) => ({ body }));
+  for (const [list, expected] of [
+    [tracks.slice(1), 1],
+    [[song('new'), ...tracks], 1],
+    [[...tracks.slice(1), tracks[0]], 2],
+    [[tracks.at(-1), ...tracks.slice(0, -1)], 2],
+  ]) {
+    const rows = editedChunks(list, before);
+    assert.equal(rows.filter((body, i) => body !== before[i].body).length, expected);
+    assert.deepEqual(rows.flatMap(body => JSON.parse(body)), list);
+    assert.equal(rows.join('').length, chunks(list).join('').length);
+  }
+});
+
+test('repeated edits preserve duplicates, order and metadata with bounded rows', () => {
+  const list = Array.from({ length: 630 }, (_, i) => song(String(i)));
+  let before = chunks(list).map(body => ({ body }));
+  for (let step = 0; step < 120; step++) {
+    list.splice((step * 79) % list.length, 1 + step % 6, song('duplicate', { title: String(step) }));
+    const rows = editedChunks(list, before);
+    assert.equal(rows.length, Math.ceil(list.length / CHUNK_TRACKS));
+    assert.deepEqual(rows.flatMap(body => JSON.parse(body)), list);
+    before = rows.map(body => ({ body }));
+    assert.deepEqual(editedChunks(list, before), rows);
+  }
+  assert.deepEqual(editedChunks([], before), []);
 });

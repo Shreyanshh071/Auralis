@@ -4,6 +4,8 @@
  */
 package com.auralis.music.ui.lyrics.vivi
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -11,10 +13,14 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import com.auralis.music.domain.model.LyricLine
 import com.auralis.music.domain.model.LyricWord
+import com.auralis.music.ui.lyrics.JapaneseLyricReadings
+import com.auralis.music.ui.lyrics.rememberJapaneseLyricReadings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.roundToLong
 
 /** One written word, in seconds, as Vivi's renderers expect. */
 data class WordTimestamp(
@@ -47,6 +53,28 @@ enum class LyricsPosition { LEFT, CENTER, RIGHT;
             else -> CENTER
         }
     }
+}
+
+@Composable
+internal fun ViviJapaneseLyricReadings(
+    entry: LyricsEntry,
+    text: String,
+    positionMs: () -> Long,
+    active: Boolean,
+    style: TextStyle,
+    color: Color
+): Boolean {
+    val readings = rememberJapaneseLyricReadings(text)
+    if (readings.isEmpty()) return false
+    val words = remember(entry.words) {
+        entry.words?.map { word ->
+            val start = (word.startTime * 1000).roundToLong()
+            val end = (word.endTime * 1000).roundToLong()
+            LyricWord(word.text, start, (end - start).coerceAtLeast(0L))
+        }
+    }
+    JapaneseLyricReadings(text, readings, words, positionMs, active, style, color)
+    return true
 }
 
 /**

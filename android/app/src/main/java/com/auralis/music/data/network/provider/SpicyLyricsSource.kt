@@ -195,8 +195,7 @@ class SpicyLyricsSource(
     }
 
     companion object {
-        fun effectiveKey(): String = com.auralis.music.data.network.SpicyLyricsAccess.resolve(
-            ContentSettingsSource.current().spicyLyricsApiKey)
+        fun effectiveKey(): String = SpicyLyricsAccess.resolve()
         fun isNativeKey(key: String): Boolean = Regex("sl_pk_[A-Za-z0-9_-]+").matches(key)
     }
 }

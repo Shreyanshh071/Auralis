@@ -16,17 +16,16 @@ import com.auralis.music.ui.glass.liquidGlassDialog
 
 private val MenuShape = RoundedCornerShape(22.dp)
 
-/** The app's dropdown: real glass on liquid glass, a raised rounded card otherwise. */
+/** Use the active Glass, Frost or Light backdrop, and a raised card in Solid mode. */
 @Composable
 internal fun AuralisDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
-    useLiquidGlass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val glass = if (useLiquidGlass) LocalLiquidGlass.current else null
+    val glass = LocalLiquidGlass.current
     val menuModifier = if (glass != null) {
         modifier.liquidGlassDialog(glass, MenuShape, LocalView.current)
     } else {

@@ -8,6 +8,9 @@ import com.auralis.music.domain.lyrics.LyricsRomanizer
 import com.auralis.music.domain.model.RomanizationScript
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -70,7 +73,10 @@ object AiLyricsTranslator {
 
             var translatedText: String? = null
 
-            if (settings.apiKey.isNotBlank()) {
+            if (settings.provider == "Google Translate") {
+                if (!transcription) translatedText =
+                    translateWithGoogle(originalLines, settings.targetLanguage)?.joinToString("\n")
+            } else if (settings.apiKey.isNotBlank()) {
                 translatedText = try { when (settings.provider) {
                     "OpenRouter" -> callOpenAiCompatible(
                         baseUrl = if (settings.customBaseUrl.isNotBlank()) settings.customBaseUrl.trimEnd('/') else "https://openrouter.ai/api/v1",
@@ -184,22 +190,65 @@ object AiLyricsTranslator {
         mode.equals("Transcription", ignoreCase = true) || mode.contains("romaniz", ignoreCase = true) ||
             mode.contains("romanis", ignoreCase = true) || mode.contains("transliter", ignoreCase = true)
 
+    private suspend fun translateWithGoogle(lines: List<LyricLine>, language: String): List<String>? {
+        val separator = " |*| "
+        val result = mutableListOf<String>()
+        var anyTranslated = false
+        for (batch in lines.chunked(8)) {
+            val originals = batch.map { if (it.isInstrumental) "" else it.text }
+            val indexes = originals.indices.filter { originals[it].isNotBlank() }
+            val requestLines = indexes.map(originals::get)
+            val joined = requestLines.joinToString(separator)
+            val grouped = if (requestLines.isNotEmpty() && joined.length <= 700 && requestLines.none { "|*|" in it }) {
+                callFreeGoogleTranslate(joined, language)?.split("|*|")?.map { it.trim() }
+                    ?.takeIf { it.size == requestLines.size && it.none { line -> line.isBlank() } }
+            } else null
+            val translated = grouped ?: coroutineScope {
+                requestLines.chunked(3).flatMap { group ->
+                    group.map { line -> async { callFreeGoogleTranslate(line, language) } }.awaitAll()
+                }
+            }
+            val output = batch.map { it.text }.toMutableList()
+            indexes.forEachIndexed { index, lineIndex ->
+                val line = translated[index]?.replace(Regex("[\\r\\n]+"), " ")?.trim()
+                if (!line.isNullOrBlank() && line != output[lineIndex]) {
+                    output[lineIndex] = line
+                    anyTranslated = true
+                }
+            }
+            result += output
+            if (!anyTranslated && translated.isNotEmpty() && translated.all { it == null }) break
+        }
+        return result.takeIf { anyTranslated && it.size == lines.size }
+    }
+
     private fun callFreeGoogleTranslate(linesText: String, targetLanguage: String): String? {
         try {
             val langCode = when (targetLanguage.lowercase().trim()) {
-                "english", "en" -> "en"
+                "english", "english (us)", "english (uk)", "en" -> "en"
                 "hindi", "hi" -> "hi"
                 "spanish", "es" -> "es"
                 "french", "fr" -> "fr"
                 "german", "de" -> "de"
                 "japanese", "ja" -> "ja"
                 "korean", "ko" -> "ko"
-                "chinese", "zh" -> "zh-CN"
+                "chinese", "chinese (simplified)", "zh" -> "zh-CN"
+                "chinese (traditional)" -> "zh-TW"
                 "bhojpuri", "bho" -> "bho"
                 "punjabi", "pa" -> "pa"
                 "tamil", "ta" -> "ta"
                 "telugu", "te" -> "te"
-                else -> "en"
+                "russian" -> "ru"
+                "italian" -> "it"
+                "portuguese" -> "pt"
+                "arabic" -> "ar"
+                "bengali" -> "bn"
+                "marathi" -> "mr"
+                "urdu" -> "ur"
+                "indonesian" -> "id"
+                "turkish" -> "tr"
+                "vietnamese" -> "vi"
+                else -> return null
             }
             val encoded = java.net.URLEncoder.encode(linesText, "UTF-8")
             val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$langCode&dt=t&q=$encoded"
@@ -207,7 +256,9 @@ object AiLyricsTranslator {
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0")
                 .build()
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            call.timeout().timeout(8, TimeUnit.SECONDS)
+            call.execute().use { response ->
                 if (!response.isSuccessful) return null
                 val body = response.body?.string() ?: return null
                 val rootArray = JSONArray(body)

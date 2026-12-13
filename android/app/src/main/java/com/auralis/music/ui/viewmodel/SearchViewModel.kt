@@ -529,7 +529,11 @@ class SearchViewModel(
         val cachedPage = artistPages[artist.name.lowercase()].fits(artist)?.withKnownPhoto()
         val initialPage = cachedPage ?: ArtistPage(
             artist = artist.copy(thumbnail = verifiedBanner ?: artist.thumbnail), bannerUrl = verifiedBanner)
-        val newEntry = ExploreDetail.Artist(artistPage = initialPage, isLoading = cachedPage == null)
+        val newEntry = ExploreDetail.Artist(
+            artistPage = initialPage,
+            isLoading = cachedPage == null,
+            stableKey = "artist:${artist.id.ifBlank { artist.name }}"
+        )
 
         _uiState.update { current ->
             val updatedStack = if (resetStack) listOf(newEntry) else current.detailStack + newEntry

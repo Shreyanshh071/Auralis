@@ -335,7 +335,7 @@ fun main(args: Array<String>) {
         }
         val together = com.auralis.music.windows.together.DesktopTogether(pb, com.auralis.music.windows.together.FirestoreRest.fromResource(), recorderScope)
         together.searchSongs = sRepo::searchSongs
-        val listenRecorder = pb?.let { com.auralis.music.windows.history.DesktopListenRecorder(it, stats, privacyState, recorderScope) }
+        val listenRecorder = pb?.let { com.auralis.music.windows.history.DesktopListenRecorder(it, stats, privacyState, recorderScope, hist) }
         if (pb != null) {
             val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
             appScope.launch {
@@ -356,16 +356,6 @@ fun main(args: Array<String>) {
                 }.distinctUntilChanged().collect { (on, order) ->
                     if (desktopPrefs.bool("shuffleMode") != on) desktopPrefs.set("shuffleMode", on)
                     if (desktopPrefs.text("shuffleSourceOrder") != order) desktopPrefs.set("shuffleSourceOrder", order)
-                }
-            }
-            appScope.launch {
-                com.auralis.music.windows.history.establishedHistoryPlays(
-                    pb.queue, pb.state, pb.session, pb.establishedTrackId
-                ).collect { (_, track) ->
-                    if (!stores.privacy.settingsFlow.first().pauseListenHistory) {
-                        hist.addToHistory(track)
-                        hist.recordPlay(track)
-                    }
                 }
             }
         }

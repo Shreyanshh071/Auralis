@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -108,6 +109,8 @@ internal fun SettingsPage(
     val section = LocalSettingsSection.current
     val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
     val listState = rememberLazyListState()
+    val progressiveBlurControlsHeader = progressiveBlur &&
+        supportsProgressiveHeaderBlur(com.auralis.music.ui.theme.LocalAppearanceSettings.current)
     val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = bottomChromePadding().calculateBottomPadding()
@@ -129,8 +132,8 @@ internal fun SettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .then(if (glassStyle != null) Modifier.layerBackdrop(listBackdrop) else Modifier)
-                    .scrollHeaderSource(headerBlur),
+                    .scrollHeaderSource(headerBlur)
+                    .then(if (glassStyle != null) Modifier.layerBackdrop(listBackdrop) else Modifier),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
@@ -168,7 +171,7 @@ internal fun SettingsPage(
             }
             if (headerBlur != null) {
                 ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
-            } else key(background) {
+            } else if (!progressiveBlurControlsHeader) key(background) {
                 PageGlowTopFade(
                     height = statusBar + HeaderHeight,
                     background = background,
