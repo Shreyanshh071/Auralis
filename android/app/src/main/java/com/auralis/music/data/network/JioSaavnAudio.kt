@@ -1,6 +1,7 @@
 package com.auralis.music.data.network
 
 import android.util.Log
+import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,11 @@ object JioSaavnAudio {
     private const val MIN_MATCH_SCORE = 40.0
 
     private val client: OkHttpClient get() = NetworkClientProvider.okHttpClient
+
+    internal fun canVerify320(track: Track, quality: AudioQuality): Boolean =
+        (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO) &&
+            !track.id.startsWith("unavailable:") && track.duration > 0L &&
+            track.title.isNotBlank() && track.artist.isNotBlank()
 
     internal data class Candidate(
         val id: String,

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -133,6 +134,30 @@ class SearchViewModel(
      */
     private fun ArtistPage?.fits(artist: Artist): ArtistPage? =
         this?.takeIf { !artist.id.startsWith("UC") || it.artist.id == artist.id }
+
+    suspend fun artistRadioTracks(name: String, seed: Track?, recent: List<Track>): List<Track> {
+        val channel = seed?.artists?.firstOrNull {
+            SearchQueryMatcher.normalize(it.name) == SearchQueryMatcher.normalize(name)
+        }?.channelId.orEmpty()
+        val artist = com.auralis.music.data.network.ArtistChannels.resolve(Artist(id = channel, name = name))
+        val key = name.lowercase()
+        val local = matchingArtistTracks(artist, listOfNotNull(seed) + recent)
+        val cached = artistPages[key].fits(artist) ?: browseCache?.artist(key).fits(artist)
+        val page = cached?.takeIf { it.topSongs.isNotEmpty() } ?: withTimeoutOrNull(5_000L) {
+            artistPageRequest(artist).await()
+        }
+        val fromPage = matchingArtistTracks(artist, page?.topSongs.orEmpty() + local)
+        if (fromPage.size >= 3) return fromPage
+
+        val fromSearch = try {
+            withTimeoutOrNull(2_000L) { searchRepository.searchSongs("$name songs") }.orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return matchingArtistTracks(artist, fromPage + fromSearch)
+    }
 
     private fun artistPageRequest(input: Artist): kotlinx.coroutines.Deferred<ArtistPage?> {
         // Songs link each artist's real channel; use it instead of searching the name.

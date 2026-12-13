@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.glass.SettingsHeaderBackdrop
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,10 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,15 +81,22 @@ private val LargeBadgeShape = RoundedCornerShape(18.dp)
 private val CardShape = RoundedCornerShape(26.dp)
 private val HeaderHeight = 72.dp
 
-// Short pages can reach the bottom before the usual 52.dp title transition finishes.
-// Include bottom content padding when measuring how much scrolling remains.
-private fun LazyListState.settingsHeaderScrollRange(defaultRange: Float): Float {
+private fun LazyListState.settingsHeaderCollapseProgress(): Float {
+    if (firstVisibleItemIndex > 0) return 1f
     val layout = layoutInfo
-    val last = layout.visibleItemsInfo.lastOrNull() ?: return defaultRange
-    if (firstVisibleItemIndex > 0 || last.index != layout.totalItemsCount - 1) return defaultRange
-    val remaining = (last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset)
-        .coerceAtLeast(0)
-    return minOf(defaultRange, (firstVisibleItemScrollOffset + remaining).toFloat().coerceAtLeast(1f))
+    val header = layout.visibleItemsInfo.firstOrNull { it.index == 0 } ?: return 0f
+    val scrolled = firstVisibleItemScrollOffset.toFloat()
+    val last = layout.visibleItemsInfo.last()
+    // A short page may reach the bottom before the heading can scroll out completely.
+    val range = if (last.index == layout.totalItemsCount - 1) {
+        val remaining = (last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset)
+            .coerceAtLeast(0)
+        minOf(header.size.toFloat(), scrolled + remaining)
+    } else header.size.toFloat()
+    // Let the heading travel with the list before fading into the pinned title.
+    val fadeStart = range * .52f
+    val fadeEnd = range * .94f
+    return EaseInOut.transform(((scrolled - fadeStart) / (fadeEnd - fadeStart).coerceAtLeast(1f)).coerceIn(0f, 1f))
 }
 
 /**
@@ -108,6 +116,7 @@ internal fun SettingsPage(
     val section = LocalSettingsSection.current
     val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
     val listState = rememberLazyListState()
+    val headerCollapse = remember(listState) { derivedStateOf { listState.settingsHeaderCollapseProgress() } }
     val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
     val progressiveBlurControlsHeader = progressiveBlur && supportsProgressiveHeaderBlur(appearance)
     val showHeaderBlur = progressiveBlurControlsHeader && appearance.progressiveHeaderBlur
@@ -140,11 +149,7 @@ internal fun SettingsPage(
                         Column(
                             Modifier
                                 .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
-                                .graphicsLayer {
-                                    val fadeOutDistance = listState.settingsHeaderScrollRange(52.dp.toPx()) * (28f / 52f)
-                                    alpha = if (listState.firstVisibleItemIndex > 0) 0f
-                                        else (1f - listState.firstVisibleItemScrollOffset / fadeOutDistance).coerceIn(0f, 1f)
-                                }
+                                .graphicsLayer { alpha = 1f - headerCollapse.value }
                         ) {
                             section.icon?.let { icon ->
                                 SettingsBadge(icon, size = 58.dp, iconSize = 30.dp)
@@ -168,10 +173,12 @@ internal fun SettingsPage(
                 content()
             }
             if (showHeaderBlur) {
-                val blurRamp = with(LocalDensity.current) { 52.dp.toPx() }
-                SettingsHeaderBackdrop(listBackdrop, background, headerHeight = statusBar + HeaderHeight) {
-                    if (listState.firstVisibleItemIndex > 0) 1f
-                    else (listState.firstVisibleItemScrollOffset / blurRamp).coerceIn(0f, 1f)
+                val pageBackdrop = pageBackgroundGlass()?.backdrop
+                val headerBackdrop = if (pageBackdrop != null) {
+                    com.kyant.backdrop.backdrops.rememberCombinedBackdrop(pageBackdrop, listBackdrop)
+                } else listBackdrop
+                SettingsHeaderBackdrop(headerBackdrop, headerHeight = statusBar + HeaderHeight) {
+                    headerCollapse.value
                 }
             } else if (!progressiveBlurControlsHeader) key(background) {
                 PageGlowTopFade(
@@ -203,11 +210,7 @@ internal fun SettingsPage(
                     .statusBarsPadding()
                     .padding(start = 74.dp, end = 20.dp, top = 23.dp)
                     .graphicsLayer {
-                        val range = listState.settingsHeaderScrollRange(52.dp.toPx())
-                        val fadeInStart = range * (28f / 52f)
-                        val scrolled = if (listState.firstVisibleItemIndex > 0) 1f
-                            else ((listState.firstVisibleItemScrollOffset - fadeInStart) / (range - fadeInStart))
-                                .coerceIn(0f, 1f)
+                        val scrolled = headerCollapse.value
                         alpha = scrolled
                         translationY = (1f - scrolled) * 8.dp.toPx()
                     }

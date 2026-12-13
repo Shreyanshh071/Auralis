@@ -74,6 +74,10 @@ object SongCache {
     /** Stable key for one song's audio file: the video, plus which format and exact file. */
     fun keyFor(videoId: String, url: String): String {
         val uri = runCatching { Uri.parse(url) }.getOrNull()
+        // Muzo can correct the file behind the same URL. Never reuse pre-validation bytes.
+        if (uri != null && (uri.host == "data.kouzu.in" || uri.path?.startsWith("/muzo/cdn/") == true)) {
+            return "$videoId|muzo-v2|${uri.host}${uri.path}"
+        }
         val itag = uri?.getQueryParameter("itag")
         val clen = uri?.getQueryParameter("clen")
         return if (itag != null) "$videoId|itag=$itag|clen=${clen.orEmpty()}"

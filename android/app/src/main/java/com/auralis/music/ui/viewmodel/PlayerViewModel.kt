@@ -517,7 +517,7 @@ class PlayerViewModel(
                         if (dur > 0 && dur != _uiState.value.durationMs) {
                             _uiState.update { it.copy(durationMs = dur) }
                         }
-                        if (dur > 0 && player.isPlaying.value) refreshLyricsForResolvedPlayback()
+                        if (dur > 0) refreshLyricsForResolvedPlayback()
                     }
             }
 
@@ -753,7 +753,8 @@ class PlayerViewModel(
         sourcePlaylistId: String? = null,
         // A swipe walks the cards in order. Moving the skipped songs ahead of the rest, as a queue
         // tap does, would change which song sits under every card, so it must leave them in place.
-        keepQueueOrder: Boolean = false
+        keepQueueOrder: Boolean = false,
+        allowAutoplay: Boolean = !preserveQueueSource || (audioPlayer?.queueManager ?: queueManager).state.allowAutoplay
     ) {
         // A Listen Together guest's pick goes to the room; this phone changes song only when the
         // host's does. Updating the screen first showed a new cover and lyrics over the old audio.
@@ -762,11 +763,15 @@ class PlayerViewModel(
             return
         }
         // Auralis Connect: another device of the account is playing, so the pick plays there.
+        val connectContext = sourcePlaylistTitle?.let {
+            com.auralis.music.data.connect.ConnectContext(
+                if (allowAutoplay) "playlist" else "artist_radio", sourcePlaylistId.orEmpty(), it
+            )
+        } ?: audioPlayer?.connectContext?.takeIf { preserveQueueSource }
         if (audioPlayer?.connectIntercept(com.auralis.music.data.connect.ConnectIntent.Load(
                 newQueue.ifEmpty { listOf(track) }, if (newQueue.isEmpty()) 0 else startIndex,
-                sourcePlaylistTitle?.let { com.auralis.music.data.connect.ConnectContext("playlist", sourcePlaylistId.orEmpty(), it) })) == true) return
-        audioPlayer?.connectContext = sourcePlaylistTitle?.let { com.auralis.music.data.connect.ConnectContext("playlist", sourcePlaylistId.orEmpty(), it) }
-            ?: audioPlayer?.connectContext?.takeIf { preserveQueueSource }
+                connectContext)) == true) return
+        audioPlayer?.connectContext = connectContext
         this.sourcePlaylistId = if (preserveQueueSource) this.sourcePlaylistId else sourcePlaylistId
         if (!preserveQueueSource) sourcePlaylistTrackIds = if (sourcePlaylistId != null) {
             (newQueue.ifEmpty { listOf(track) }).mapTo(mutableSetOf()) { it.id }
@@ -781,7 +786,7 @@ class PlayerViewModel(
         }
         // One song from a single, or from a one-song playlist, is not a list the user chose to end
         // on: treating it as one stopped the queue from ever filling.
-        val effectiveIsUserQueue = (isUserQueue || sourcePlaylistTitle != null) && newQueue.size != 1
+        val effectiveIsUserQueue = !allowAutoplay || (isUserQueue || sourcePlaylistTitle != null) && newQueue.size != 1
         val reqId = currentPlaybackRequestId.incrementAndGet()
         val isAutoQueue = !effectiveIsUserQueue
         isAutoRadioMode = isAutoQueue
@@ -854,13 +859,16 @@ class PlayerViewModel(
                 isUserQueue = effectiveIsUserQueue,
                 initialPositionMs = initialPositionMs,
                 preserveQueueSource = preserveQueueSource,
-                keepQueueOrder = keepQueueOrder
+                keepQueueOrder = keepQueueOrder,
+                allowAutoplay = allowAutoplay
             )
         } else {
             val isSameQueue = queueManager.state.queue.isNotEmpty() &&
                               targetQueue.map { it.id } == queueManager.state.queue.map { it.id }
-            val qState = if (isSameQueue && preserveQueueSource) queueManager.selectIndex(targetIndex)
-                else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = isSameQueue && preserveQueueSource, isUserQueue = effectiveIsUserQueue)
+            val preserveOrder = isSameQueue && preserveQueueSource
+            val qState = if (preserveOrder && queueManager.state.allowAutoplay == allowAutoplay) queueManager.selectIndex(targetIndex)
+                else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = preserveOrder,
+                    isUserQueue = effectiveIsUserQueue, allowAutoplay = allowAutoplay)
             _uiState.update {
                 it.copy(
                     currentTrack = qState.currentTrack,
@@ -891,7 +899,7 @@ class PlayerViewModel(
             audioPlayer.requestAutoQueueExtension()
             return
         }
-        if (!_playerSettings.value.autoLoadMore) return
+        if (!_playerSettings.value.autoLoadMore || !queueManager.state.allowAutoplay) return
         if (radioJob?.isActive == true) return
         val requestId = currentPlaybackRequestId.get()
         radioJob = viewModelScope.launch {
@@ -1048,7 +1056,7 @@ class PlayerViewModel(
             audioPlayer.requestAutoQueueExtension(advanceWhenLoaded = true)
             return
         }
-        if (!_playerSettings.value.autoLoadMore) {
+        if (!_playerSettings.value.autoLoadMore || !queueManager.state.allowAutoplay) {
             _uiState.update { it.copy(isPlaying = false) }
             return
         }
@@ -1396,8 +1404,10 @@ class PlayerViewModel(
 
     private fun refreshLyricsForResolvedPlayback() {
         val track = _uiState.value.currentTrack ?: return
+        val player = audioPlayer ?: return
+        if (player.currentTrack.value?.id != track.id) return
         val resolvedId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
-        val playbackDuration = audioPlayer?.durationMs?.value?.takeIf { it > 0L } ?: return
+        val playbackDuration = player.durationMs.value.takeIf { it > 0L } ?: return
         if (needsResolvedLyricsRefresh(lyricsLookupTrackId, track.id, lyricsLookupVideoId, resolvedId, lyricsLookupDurationMs, playbackDuration)) {
             Log.d("AuralisLyrics", "Refreshing lyrics for resolved playback: ${track.title}, videoId=$resolvedId, duration=$playbackDuration")
             loadLyrics(track, currentPlaybackRequestId.get(), forceSourceRefresh = true)
@@ -1468,10 +1478,14 @@ class PlayerViewModel(
                 com.auralis.music.data.local.LyricsProviderChoices.read(track.id, effectiveVideoId, track.title, track.artist, exactDurationMs)
             }
             if (manualProvider != null && isActive()) {
+                val cachedPick = cached?.takeIf { it.provider == manualProvider }
+                val needsBetterLyricsUpgrade = manualProvider == LyricsProvider.BETTER_LYRICS &&
+                    lyricsTier(cachedPick) < 2 && exactDurationMs > 0L
                 val selected = try { withContext(Dispatchers.IO) {
-                    if (cached?.provider == manualProvider) cached else lyricsRepository.fetchFromProvider(
+                    if (cachedPick != null && !needsBetterLyricsUpgrade) cachedPick
+                    else lyricsRepository.fetchFromProvider(
                         manualProvider, track.title, track.artist, effectiveDurationSec, effectiveVideoId,
-                        track.album, track.channelTitle, exactDurationMs, currentSilence)
+                        track.album, track.channelTitle, exactDurationMs, currentSilence) ?: cachedPick
                 } } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                   catch (_: Exception) { null }
                 if (selected != null && isActive()) {
@@ -1607,7 +1621,7 @@ class PlayerViewModel(
                         val resolvedDurationMs = audioPlayer?.durationMs?.value?.takeIf { it > 0L }
                             ?: _uiState.value.durationMs.takeIf { it > 0L }
                             ?: (resolvedDurationSec * 1000L)
-                        val lookupDurationSec = if (forceSourceRefresh && resolvedDurationMs > 0L) {
+                        val lookupDurationSec = if (resolvedDurationMs > 0L) {
                             (resolvedDurationMs + 500L) / 1000L
                         } else resolvedDurationSec
                         withContext(Dispatchers.IO) {
@@ -1769,22 +1783,33 @@ class PlayerViewModel(
      */
     fun pickLyricsProvider(provider: LyricsProvider) {
         val track = _uiState.value.currentTrack ?: return
+        val requestId = currentPlaybackRequestId.get()
         val picks = providerPicksFor(track.id)
         providerPickResults[provider]?.let { found ->
-            applyPickedLyrics(track, found)
-            return
+            if (provider != LyricsProvider.BETTER_LYRICS || lyricsTier(found) >= 2) {
+                applyPickedLyrics(track, found)
+                return
+            }
         }
         if (picks.status[provider] == LyricsProviderStatus.FETCHING) return
         setProviderStatus(track.id, provider, LyricsProviderStatus.FETCHING)
         viewModelScope.launch {
             val effectiveVideoId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
             val effectiveDurationSec = com.auralis.music.data.network.AudioStreamResolver.getEffectiveDurationSec(track.id, track.duration)
-            val exactDurationMs = audioPlayer?.durationMs?.value?.takeIf { it > 0L }
+            val player = audioPlayer?.takeIf { it.currentTrack.value?.id == track.id }
+            val loadedDuration = player?.durationMs?.value?.takeIf { it > 0L }
+            val playbackDuration = loadedDuration ?: if (provider == LyricsProvider.BETTER_LYRICS && player != null) {
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    player.durationMs.first { it > 0L }
+                }
+            } else null
+            if (requestId != currentPlaybackRequestId.get()) return@launch
+            val exactDurationMs = playbackDuration
                 ?: _uiState.value.durationMs.takeIf { it > 0L }
                 ?: (effectiveDurationSec * 1000L)
             val data = try {
                 withContext(Dispatchers.IO) {
-                    lyricsRepository.fetchFromProvider(
+                    suspend fun fetch(duration: Long) = lyricsRepository.fetchFromProvider(
                         provider = provider,
                         title = track.title,
                         artist = track.artist,
@@ -1792,9 +1817,15 @@ class PlayerViewModel(
                         videoId = effectiveVideoId,
                         album = track.album,
                         channelTitle = track.channelTitle,
-                        durationMs = exactDurationMs,
+                        durationMs = duration,
                         audioLeadingSilenceMs = audioPlayer?.audioLeadingSilenceMs?.value
                     )
+                    val first = fetch(exactDurationMs)
+                    val measured = player?.durationMs?.value ?: 0L
+                    if (provider == LyricsProvider.BETTER_LYRICS && lyricsTier(first) < 2 &&
+                        requestId == currentPlaybackRequestId.get() && measured > 0L &&
+                        (measured + 500L) / 1000L != (exactDurationMs + 500L) / 1000L
+                    ) fetch(measured) ?: first else first
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1806,7 +1837,7 @@ class PlayerViewModel(
                 return@launch
                 null
             }
-            if (_uiState.value.currentTrack?.id != track.id) return@launch
+            if (requestId != currentPlaybackRequestId.get() || _uiState.value.currentTrack?.id != track.id) return@launch
             if (data == null || data.lines.isEmpty()) {
                 setProviderStatus(track.id, provider, LyricsProviderStatus.NOT_FOUND)
             } else {

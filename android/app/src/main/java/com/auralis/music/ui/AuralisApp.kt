@@ -325,6 +325,7 @@ fun AuralisApp(
         }
     }
     val coroutineScope = rememberCoroutineScope()
+    var artistRadioJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var hasAppliedDefaultTab by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(appearanceSettings.defaultOpenTab) {
@@ -1680,6 +1681,28 @@ fun AuralisApp(
                                                 },
                                                 onStartRadio = { track ->
                                                     playOrRequest(track) { obtainPlayerViewModel().playTrack(track, listOf(track), 0) }
+                                                },
+                                                onStartArtistRadio = { affinity ->
+                                                    if (guestNow()) {
+                                                        queueNotice(str(R.string.artist_radio_host_only))
+                                                    } else {
+                                                        artistRadioJob?.cancel()
+                                                        val player = obtainPlayerViewModel()
+                                                        val previousTrackId = player.uiState.value.currentTrack?.id
+                                                        artistRadioJob = coroutineScope.launch {
+                                                            val songs = searchVM.artistRadioTracks(
+                                                                affinity.artistName, affinity.sampleTrack,
+                                                                homeUiState.recentTracks.map { it.track }
+                                                            )
+                                                            if (player.uiState.value.currentTrack?.id != previousTrackId || guestNow()) return@launch
+                                                            if (songs.isEmpty()) {
+                                                                queueNotice(str(R.string.no_songs_found_for_this_artist))
+                                                            } else {
+                                                                player.playTrack(songs.first(), songs, sourcePlaylistTitle = affinity.artistName,
+                                                                    isUserQueue = true, allowAutoplay = false)
+                                                            }
+                                                        }
+                                                    }
                                                 },
                                                 onRemoveRecentQuery = { searchVM.removeRecentQuery(it) },
                                                 onClearRecentQueries = { searchVM.clearSearchHistory() },

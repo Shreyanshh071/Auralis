@@ -609,6 +609,7 @@
     <string name="top_songs_2">Top songs</string>
     <string name="view_all_top_songs">View all top songs</string>
     <string name="no_songs_found_for_this_artist">No songs found for this artist.</string>
+    <string name="artist_radio_host_only">Only the host can start Artist radio.</string>
     <string name="albums">Albums</string>
     <string name="singles_eps">Singles &amp; EPs</string>
     <string name="fans_might_also_like">Fans might also like</string>

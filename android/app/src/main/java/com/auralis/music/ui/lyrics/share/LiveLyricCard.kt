@@ -17,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import android.text.TextUtils
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import com.auralis.music.domain.model.LyricsAnimationMode
@@ -48,6 +49,17 @@ internal class LiveLyricCard(
     private val lyricShade = LinearGradient(0f, 0f, 0f, HEIGHT.toFloat(),
         intArrayOf(0x55000000, 0x89000000.toInt(), 0x90000000.toInt(), 0x63000000),
         floatArrayOf(0f, .31f, .68f, 1f), Shader.TileMode.CLAMP)
+    private val cardBounds = RectF(67f, 233f, 413f, 616f)
+    private val trackColor = track.dominantColor?.takeIf { it != 0 }?.let { ColorUtils.setAlphaComponent(it, 255) }
+        ?: Color.rgb(86, 57, 68)
+    private val animatedCardSurface by lazy {
+        LinearGradient(
+            cardBounds.left, cardBounds.top, cardBounds.right, cardBounds.bottom,
+            ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.rgb(25, 22, 28), trackColor, .20f), 125),
+            ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.rgb(18, 16, 21), trackColor, .10f), 155),
+            Shader.TileMode.CLAMP
+        )
+    }
     private val imageBounds = RectF()
     private val footerArt = RectF(88f, 538f, 144f, 594f)
     private val artClip = Path().apply { addRoundRect(footerArt, 8f, 8f, Path.Direction.CW) }
@@ -86,10 +98,10 @@ internal class LiveLyricCard(
         } else {
             paint.shader = shade
             canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
-            paint.shader = null
-            paint.color = Color.argb(53, 16, 13, 19)
-            canvas.drawRoundRect(67f, 233f, 413f, 616f, 24f, 24f, paint)
         }
+        paint.shader = if (background?.animatedCover == true) animatedCardSurface else null
+        paint.color = if (background?.animatedCover == true) Color.WHITE else Color.argb(53, 16, 13, 19)
+        canvas.drawRoundRect(cardBounds, 24f, 24f, paint)
         paint.shader = null
         drawLyricsAndFooter(canvas, elapsedMs)
         canvas.restore()

@@ -96,11 +96,10 @@ internal fun ScrollHeaderBlur(
     )
 }
 
-/** Sample the settings list's existing backdrop and feather it into the scrolling content. */
+/** Blur the page glow and its scrolling content together behind the settings controls. */
 @Composable
 internal fun SettingsHeaderBackdrop(
     backdrop: Backdrop,
-    background: Color,
     headerHeight: Dp,
     strength: () -> Float
 ) {
@@ -121,8 +120,7 @@ internal fun SettingsHeaderBackdrop(
                 effects = { blur(24.dp.toPx() * scale) },
                 highlight = null,
                 shadow = null,
-                backdropScale = scale,
-                onDrawBehind = { drawRect(background) }
+                backdropScale = scale
             )
     )
 }

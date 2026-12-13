@@ -109,7 +109,7 @@ internal class SearchExploreActions(
     val onChip: (HomeChip?) -> Unit,
     val onPlay: (Track, List<Track>) -> Unit,
     val onTrackMenu: (Track) -> Unit,
-    val onStartRadio: (Track) -> Unit,
+    val onStartArtistRadio: (ArtistAffinity) -> Unit,
     val onOpenArtist: (Artist) -> Unit,
     val onOpenAlbum: (PlaylistResult) -> Unit
 )
@@ -362,8 +362,8 @@ private fun ArtistSpotlightCard(artist: ArtistAffinity, actions: SearchExploreAc
             }
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                artist.sampleTrack?.let { song ->
-                    SpotlightButton(glass, primary = true, onClick = { actions.onStartRadio(song) }) { tint ->
+                artist.sampleTrack?.let {
+                    SpotlightButton(glass, primary = true, onClick = { actions.onStartArtistRadio(artist) }) { tint ->
                         Icon(Icons.Rounded.Radio, null, tint = tint, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(str(R.string.search_artist_radio), color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp)

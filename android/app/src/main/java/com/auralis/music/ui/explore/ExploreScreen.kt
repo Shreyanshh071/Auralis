@@ -150,6 +150,7 @@ fun ExploreScreen(
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     onStartRadio: (Track) -> Unit = {},
+    onStartArtistRadio: (com.auralis.music.domain.recommendations.ArtistAffinity) -> Unit = {},
     onRemoveRecentQuery: (String) -> Unit = {},
     onClearRecentQueries: () -> Unit = {},
     /** Newest first; shown on the empty search screen. */
@@ -827,7 +828,7 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                                             onChip = { exploreChipTitle = it?.title },
                                             onPlay = handleTrackClick,
                                             onTrackMenu = { selectedTrackForMenu = it },
-                                            onStartRadio = onStartRadio,
+                                            onStartArtistRadio = onStartArtistRadio,
                                             onOpenArtist = handleOpenArtist,
                                             onOpenAlbum = handleOpenAlbum
                                         ),

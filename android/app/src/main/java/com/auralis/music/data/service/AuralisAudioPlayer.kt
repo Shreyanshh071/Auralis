@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.mapper.toEntity
 import com.auralis.music.data.network.AudioStreamResolver
+import com.auralis.music.data.network.JioSaavnAudio
+import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
 import com.auralis.music.service.AuralisMediaService
 import com.auralis.music.ui.components.getHighResArtworkUrl
@@ -245,8 +247,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                                 tracks = persisted.tracks,
                                 startIndex = persisted.currentIndex,
                                 preserveOrderIfSame = false,
-                                isUserQueue = persisted.isUserQueue && persisted.tracks.size > 1,
-                                keepShuffle = false
+                                isUserQueue = persisted.isUserQueue && (persisted.tracks.size > 1 || !persisted.allowAutoplay),
+                                keepShuffle = false,
+                                allowAutoplay = persisted.allowAutoplay
                             )
                             queueManager.setRepeatMode(repeatMode)
                             // Shuffle was saved but never restored, so it silently turned off
@@ -1076,22 +1079,38 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 Log.d("AuralisPlayback", "[Offline Engine] Playing '${track.title}' from local storage: $directUrl")
             } else {
                 try {
-                    val cachedLossless = if (currentAudioQuality != com.auralis.music.domain.model.AudioQuality.LOW) {
+                    val quality = currentAudioQuality
+                    val preferJioSaavn = quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
+                    val preferredRecordingId = if (preferJioSaavn) AudioStreamResolver.resolvePlaybackVideoId(track) else null
+                    // Finish the bounded JioSaavn lookup before letting YouTube start.
+                    if (preferredRecordingId != null && !recovering) {
+                        directUrl = AudioStreamResolver.resolveJioSaavn320(track)
+                        if (directUrl != null) {
+                            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                        }
+                    }
+                    val cachedLossless = if (!preferJioSaavn && quality != AudioQuality.LOW) {
                         withContext(Dispatchers.IO) { AudioStreamResolver.completeLosslessStream(appContext, track.id) }
                     } else null
                     if (cachedLossless != null) {
                         directUrl = cachedLossless.url
                         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, cachedLossless)
                     }
-                    val recordingId = if (directUrl == null) AudioStreamResolver.resolvePlaybackVideoId(track) else null
+                    val recordingId = if (directUrl == null) {
+                        if (preferJioSaavn) preferredRecordingId else AudioStreamResolver.resolvePlaybackVideoId(track)
+                    } else null
                     if (recordingId != null) {
-                        val quality = currentAudioQuality
                         // Give authenticated audio time to resolve before starting the web player.
                         // The normal extraction can still win while the web page loads.
                         val preparation = scope.async(Dispatchers.IO) {
                             // Nothing that fails here may end the app: the web engine still plays the song.
                             try {
-                                resolvePlaybackStream(track, recordingId, quality, retryFailedExtraction = recovering)
+                                resolvePlaybackStream(
+                                    track, recordingId, quality,
+                                    allowLossless = !preferJioSaavn,
+                                    retryFailedExtraction = recovering,
+                                    allowJioSaavn = !preferJioSaavn
+                                )
                             } catch (e: Throwable) {
                                 if (e is CancellationException) throw e
                                 Log.w("AuralisPlayback", "[Resolver] Native stream failed: ${e.javaClass.simpleName} - ${e.message}")
@@ -1100,7 +1119,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         }
                         nativeStreamPreparation = preparation
                         val losslessActive = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
-                            it.enabled && it.sources.any { s -> s.enabled }
+                            !preferJioSaavn && it.enabled && it.sources.any { s -> s.enabled }
                         }
                         val startupWait = when {
                             losslessActive -> 4_500L
@@ -1240,7 +1259,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         recordingId: String,
         quality: com.auralis.music.domain.model.AudioQuality,
         allowLossless: Boolean = true,
-        retryFailedExtraction: Boolean = false
+        retryFailedExtraction: Boolean = false,
+        allowJioSaavn: Boolean = true
     ): String? = AudioStreamResolver.resolveAudioStream(
             videoId = track.id,
             title = track.title,
@@ -1250,7 +1270,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             duration = track.duration,
             retryFailedExtraction = retryFailedExtraction,
             allowLossless = allowLossless,
-            premiumRecordingId = recordingId
+            premiumRecordingId = recordingId,
+            allowJioSaavn = allowJioSaavn
         )
 
     fun prefetchTrack(track: Track?) {
@@ -1269,7 +1290,14 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     // Spotify-catalog songs carry a Spotify id; match the YouTube recording first, as play() does,
                     // or the next song never preloads and crossfade/AutoMix/gapless have nothing to mix into.
                     val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
-                    resolvePlaybackStream(track, recordingId, currentAudioQuality, allowLossless = false)
+                    val quality = currentAudioQuality
+                    val preferJioSaavn = quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
+                    val saavn = if (preferJioSaavn) {
+                        AudioStreamResolver.resolveJioSaavn320(track)
+                    } else null
+                    saavn ?: resolvePlaybackStream(
+                        track, recordingId, quality, allowLossless = false, allowJioSaavn = !preferJioSaavn
+                    )
                 }
 
                 // 🚀 TRUE GAPLESS PLAYBACK PRE-BUFFERING
@@ -1359,7 +1387,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     /** A playlist or album that has played to its end carries on with songs related to its last one. */
     private fun continueAfterListEnded() {
         val state = queueManager.state
-        if (!state.isUserQueue || !runtimeSettings.autoLoadMore || isGuestListenTogether.value || state.queue.isEmpty()) return
+        if (!state.allowAutoplay || !state.isUserQueue || !runtimeSettings.autoLoadMore ||
+            isGuestListenTogether.value || state.queue.isEmpty()
+        ) return
         _queueState.value = queueManager.setQueue(state.queue, state.currentIndex, preserveOrderIfSame = true, isUserQueue = false)
     }
 
@@ -1438,7 +1468,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             isShuffled = qState.isShuffled,
                             repeatMode = qState.repeatMode.name,
                             listenedIndices = qState.listenedIndices,
-                            originalOrderIds = if (qState.isShuffled) queueManager.originalOrder.map { it.id } else emptyList()
+                            originalOrderIds = if (qState.isShuffled) queueManager.originalOrder.map { it.id } else emptyList(),
+                            allowAutoplay = qState.allowAutoplay
                         )
                     } else {
                         queueDataStore.clearPersistedQueue()
@@ -1526,12 +1557,13 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
      * Puts [tracks] in the queue at [index] and [positionMs] without making sound, like the queue
      * restored at launch: pressing play starts it from there.
      */
-    fun loadSilently(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: com.auralis.music.domain.model.RepeatMode) {
+    fun loadSilently(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeat: com.auralis.music.domain.model.RepeatMode, allowAutoplay: Boolean = true) {
         if (tracks.isEmpty() || index !in tracks.indices) return
         stop()
         queueGenerationId.incrementAndGet()
         // The session's order already reflects its shuffle: load it as is, then take its mode.
-        queueManager.setQueue(tracks, index, preserveOrderIfSame = false, isUserQueue = true, keepShuffle = false)
+        queueManager.setQueue(tracks, index, preserveOrderIfSame = false, isUserQueue = true, keepShuffle = false,
+            allowAutoplay = allowAutoplay)
         queueManager.setRepeatMode(repeat)
         queueManager.restoreShuffleFlag(shuffle)
         rememberShuffleMode(shuffle)
@@ -1788,7 +1820,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         isUserQueue: Boolean = false,
         initialPositionMs: Long = 0L,
         preserveQueueSource: Boolean = false,
-        keepQueueOrder: Boolean = false
+        keepQueueOrder: Boolean = false,
+        allowAutoplay: Boolean = !preserveQueueSource || queueManager.state.allowAutoplay
     ) {
         if (isGuestListenTogether.value) {
             Log.d("AuralisPlayback", "[AuralisAudioPlayer] playTrack blocked - user is listener in Listen Together room")
@@ -1806,7 +1839,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         val isSingleSongSelection = !preserveQueueSource && !isUserQueue && (newQueue.isEmpty() || newQueue.size == 1)
         // Another song from the list already playing shuffled is not a new queue (see setQueue).
         val withinShuffle = !isSingleSongSelection && queueManager.isPlayingShuffled(newQueue)
-        if (!preserveQueueSource && !withinShuffle && (isSingleSongSelection || newQueue.map { it.id } != queueManager.state.queue.map { it.id })) {
+        if (allowAutoplay != queueManager.state.allowAutoplay ||
+            !preserveQueueSource && !withinShuffle && (isSingleSongSelection || newQueue.map { it.id } != queueManager.state.queue.map { it.id })
+        ) {
             lastAutoQueueAttemptMs = 0L
             queueGenerationId.incrementAndGet()
             autoQueueJob?.cancel()
@@ -1831,9 +1866,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
         val isSameQueue = queueManager.state.queue.isNotEmpty() &&
                           targetQueue.map { it.id } == queueManager.state.queue.map { it.id }
-        val qState = if (isSameQueue && preserveQueueSource) {
+        val preserveOrder = isSameQueue && preserveQueueSource
+        val qState = if (preserveOrder && queueManager.state.allowAutoplay == allowAutoplay) {
             queueManager.selectIndex(targetIndex)
-        } else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = isSameQueue && preserveQueueSource, isUserQueue = isUserQueue)
+        } else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = preserveOrder,
+            isUserQueue = isUserQueue, allowAutoplay = allowAutoplay)
         _queueState.value = qState
 
         play(track, initialSeekMs = initialPositionMs)
@@ -2330,11 +2367,10 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     }
 
     /** Stats for nerds. Reads the player, so call it on the main thread. */
-    fun playbackSignal(): PlaybackSignal {
-        // A song restored after a restart stays paused and unloaded until play is pressed. The web
-        // engine plays YouTube too, but reports none of these figures.
+    suspend fun playbackSignal(): PlaybackSignal {
         if (!isUsingExoPlayer) {
-            return PlaybackSignal(source = if (_isPlaying.value) SignalSource.YOUTUBE else SignalSource.NOT_STARTED)
+            val signal = youTubeEngine.playbackSignal()
+            if (!isUsingExoPlayer) return signal
         }
         val item = exoPlayer.currentMediaItem
         val uri = item?.localConfiguration?.uri
@@ -2354,7 +2390,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             decoder = signalDecoder,
             outputBits = signalOutputBits,
             outputDevice = activeOutputName(),
-            bufferedMs = exoPlayer.totalBufferedDuration,
+            bufferedMs = item?.let { exoPlayer.totalBufferedDuration.takeIf { duration -> duration >= 0L } },
             networkKbps = if (source == SignalSource.DOWNLOAD) null else signalNetworkKbps,
             underruns = signalUnderruns,
             speed = exoPlayer.playbackParameters.speed

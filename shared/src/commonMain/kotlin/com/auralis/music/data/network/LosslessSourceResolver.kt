@@ -599,12 +599,28 @@ class LosslessSourceResolver(
             val parsedStream = streamUrl.toHttpUrlOrNull() ?: return null
             if (parsedStream.scheme !in setOf("http", "https")) return null
 
+            // Muzo can return a different song for a valid video ID. Verify the file itself
+            // before publishing its URL to playback, preloading, downloads or the offline cache.
+            val probe = Request.Builder().url(parsedStream)
+                .header("Authorization", "Bearer ${source.apiKey}")
+                .header("Range", "bytes=0-65535")
+                .header("Accept-Encoding", "identity")
+                .build()
+            val duration = try {
+                timedClient(RESOLVE_TIMEOUT_MS).newCall(probe).execute().use { audio ->
+                    if (!audio.isSuccessful) return null
+                    val input = audio.body?.source() ?: return null
+                    MuzoRecording.verifiedDuration(input, track) ?: return null
+                }
+            } catch (_: java.io.IOException) {
+                return null
+            }
             return ResolvedLosslessStream(
                 url = streamUrl,
                 sourceId = source.id,
                 sourceName = source.name.ifBlank { "Muzo Data FLAC" },
                 format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
-                durationSec = track.duration.takeIf { it > 0L },
+                durationSec = duration,
                 headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
             )
         }

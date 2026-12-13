@@ -6,7 +6,8 @@ data class QueueState(
     val isShuffled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val isUserQueue: Boolean = false,
-    val listenedIndices: Set<Int> = emptySet()
+    val listenedIndices: Set<Int> = emptySet(),
+    val allowAutoplay: Boolean = true
 ) {
     val currentTrack: Track?
         get() = if (currentIndex in queue.indices) queue[currentIndex] else null
@@ -92,11 +93,12 @@ class AudioQueueManager(initialState: QueueState = QueueState()) {
         preserveOrderIfSame: Boolean = false,
         isUserQueue: Boolean = false,
         /** False keeps [tracks] in the order given (a synced or restored queue); the mode stays as is. */
-        keepShuffle: Boolean = true
+        keepShuffle: Boolean = true,
+        allowAutoplay: Boolean = true
     ): QueueState {
         // Picking another song from the list that's already playing shuffled keeps the shuffled
         // order: only switching shuffle on or off reshuffles.
-        if (keepShuffle && !preserveOrderIfSame && isPlayingShuffled(tracks)) {
+        if (keepShuffle && !preserveOrderIfSame && state.allowAutoplay == allowAutoplay && isPlayingShuffled(tracks)) {
             return playWithinShuffle(tracks[startIndex.coerceIn(0, tracks.size - 1)])
         }
         if (!preserveOrderIfSame || originalQueue.isEmpty() || originalQueue.map { it.id } != tracks.map { it.id }) {
@@ -118,7 +120,8 @@ class AudioQueueManager(initialState: QueueState = QueueState()) {
                 currentIndex = 0,
                 isShuffled = true,
                 repeatMode = state.repeatMode,
-                isUserQueue = isUserQueue
+                isUserQueue = isUserQueue,
+                allowAutoplay = allowAutoplay
             )
             syncUserQueuesWithUpcoming()
             return state
@@ -129,7 +132,8 @@ class AudioQueueManager(initialState: QueueState = QueueState()) {
             currentIndex = if (tracks.isNotEmpty()) index else -1,
             isShuffled = state.isShuffled,
             repeatMode = state.repeatMode,
-            isUserQueue = isUserQueue
+            isUserQueue = isUserQueue,
+            allowAutoplay = allowAutoplay
         )
         syncUserQueuesWithUpcoming()
         return state

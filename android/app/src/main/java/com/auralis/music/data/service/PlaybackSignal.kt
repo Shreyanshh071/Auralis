@@ -21,7 +21,7 @@ data class PlaybackSignal(
     val decoder: String? = null,
     val outputBits: String? = null,
     val outputDevice: String? = null,
-    val bufferedMs: Long = 0L,
+    val bufferedMs: Long? = null,
     val networkKbps: Int? = null,
     val underruns: Int = 0,
     val speed: Float = 1f

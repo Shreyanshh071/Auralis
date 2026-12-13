@@ -37,7 +37,8 @@ data class PersistedQueue(
     val repeatMode: String = "OFF",
     val listenedIndices: Set<Int> = emptySet(),
     /** Ids in the order the list was started, so shuffle off can restore it after a restart. */
-    val originalOrderIds: List<String> = emptyList()
+    val originalOrderIds: List<String> = emptyList(),
+    val allowAutoplay: Boolean = true
 )
 
 class QueueDataStore(private val context: Context) {
@@ -66,7 +67,8 @@ class QueueDataStore(private val context: Context) {
                 isShuffled = shuffled,
                 repeatMode = repeat,
                 listenedIndices = prefs[LISTENED_INDICES].orEmpty().split(',').mapNotNull { it.toIntOrNull() }.toSet(),
-                originalOrderIds = prefs[ORIGINAL_ORDER].orEmpty().split('\n').filter { it.isNotBlank() }
+                originalOrderIds = prefs[ORIGINAL_ORDER].orEmpty().split('\n').filter { it.isNotBlank() },
+                allowAutoplay = prefs[ALLOW_AUTOPLAY] ?: true
             )
         }
 
@@ -78,7 +80,8 @@ class QueueDataStore(private val context: Context) {
         isShuffled: Boolean = false,
         repeatMode: String = "OFF",
         listenedIndices: Set<Int> = emptySet(),
-        originalOrderIds: List<String> = emptyList()
+        originalOrderIds: List<String> = emptyList(),
+        allowAutoplay: Boolean = true
     ) {
         val json = serializeTracks(tracks)
         dataStore.edit { prefs ->
@@ -86,6 +89,7 @@ class QueueDataStore(private val context: Context) {
             prefs[CURRENT_INDEX] = currentIndex
             prefs[LAST_POSITION_MS] = positionMs
             prefs[IS_USER_QUEUE] = isUserQueue
+            prefs[ALLOW_AUTOPLAY] = allowAutoplay
             prefs[IS_SHUFFLED] = isShuffled
             prefs[REPEAT_MODE] = repeatMode
             prefs[LISTENED_INDICES] = listenedIndices.sorted().joinToString(",")
@@ -99,6 +103,7 @@ class QueueDataStore(private val context: Context) {
             prefs.remove(CURRENT_INDEX)
             prefs.remove(LAST_POSITION_MS)
             prefs.remove(IS_USER_QUEUE)
+            prefs.remove(ALLOW_AUTOPLAY)
             prefs.remove(IS_SHUFFLED)
             prefs.remove(REPEAT_MODE)
             prefs.remove(LISTENED_INDICES)
@@ -112,6 +117,7 @@ class QueueDataStore(private val context: Context) {
         private val LISTENED_INDICES = stringPreferencesKey("persisted_listened_indices")
         private val LAST_POSITION_MS = longPreferencesKey("persisted_position_ms")
         private val IS_USER_QUEUE = booleanPreferencesKey("persisted_is_user_queue")
+        private val ALLOW_AUTOPLAY = booleanPreferencesKey("persisted_allow_autoplay")
         private val IS_SHUFFLED = booleanPreferencesKey("persisted_is_shuffled")
         private val REPEAT_MODE = stringPreferencesKey("persisted_repeat_mode")
         private val ORIGINAL_ORDER = stringPreferencesKey("persisted_original_order")

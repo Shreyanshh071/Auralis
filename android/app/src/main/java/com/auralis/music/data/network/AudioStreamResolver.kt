@@ -2,9 +2,14 @@ package com.auralis.music.data.network
 
 import android.util.Log
 import com.auralis.music.domain.model.AudioQuality
+import com.auralis.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -328,7 +333,8 @@ object AudioStreamResolver {
         // Playback skips a recent failure because its web engine can take over; downloads have no such fallback.
         retryFailedExtraction: Boolean = false,
         allowLossless: Boolean = true,
-        premiumRecordingId: String? = null
+        premiumRecordingId: String? = null,
+        allowJioSaavn: Boolean = true
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
         val effectiveTargetId = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
@@ -396,7 +402,7 @@ object AudioStreamResolver {
                 if (!shouldAttemptPremium) {
                     return memCached ?: resolveStandardAudioStream(
                         videoId, effectiveTargetId, actualTargetId, title, artist, quality,
-                        context, duration, retryFailedExtraction, cacheKey, t0Resolve
+                        context, duration, retryFailedExtraction, cacheKey, t0Resolve, allowJioSaavn
                     )
                 }
                 return coroutineScope {
@@ -404,7 +410,7 @@ object AudioStreamResolver {
                     val standardJob = async {
                         memCached ?: resolveStandardAudioStream(
                             videoId, effectiveTargetId, actualTargetId, title, artist, quality,
-                            context, duration, retryFailedExtraction, cacheKey, t0Resolve
+                            context, duration, retryFailedExtraction, cacheKey, t0Resolve, allowJioSaavn
                         )
                     }
                     awaitWithHeadStart(PREMIUM_HEAD_START_MS, premiumJob, standardJob).second
@@ -471,6 +477,28 @@ object AudioStreamResolver {
         }
     }
 
+    internal suspend fun resolveJioSaavn320(track: Track): String? {
+        val key = "${track.id}_saavn320|${track.title}|${track.artist}|${track.album.orEmpty()}|${track.duration}"
+        getCachedStream(key)?.takeUnless(::isHostBlacklisted)?.let { return it }
+        return try {
+            // Search and song details may each take up to 2.5 s.
+            withTimeoutOrNull(5_000L) { JioSaavnAudio.find320(track) }
+                ?.takeUnless(::isHostBlacklisted)
+                ?.also {
+                    cacheStream(key, it)
+                    diagLog("[Diag-Resolver] Matched JioSaavn 320kbps for '${track.title}'")
+                }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "[Resolver] JioSaavn notice: ${e.message}")
+            null
+        }
+    }
+
     private suspend fun resolveStandardAudioStream(
         videoId: String,
         effectiveTargetId: String,
@@ -482,26 +510,15 @@ object AudioStreamResolver {
         duration: Long,
         retryFailedExtraction: Boolean,
         cacheKey: String,
-        t0Resolve: Long
+        t0Resolve: Long,
+        allowJioSaavn: Boolean
     ): String? {
         val isSpotifyId = actualTargetId.startsWith("sp_") || actualTargetId.startsWith("spotify:")
 
         // 0. High quality means JioSaavn's 320kbps copy of the same recording; any miss carries on to YouTube.
-        if (title.isNotBlank() &&
-            (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)) {
-            val saavn = try {
-                JioSaavnAudio.find320(com.auralis.music.domain.model.Track(id = videoId, title = title, artist = artist, duration = duration))
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w(TAG, "[Resolver] JioSaavn notice: ${e.message}")
-                null
-            }
-            if (!saavn.isNullOrBlank()) {
-                diagLog("[Diag-Resolver] WINNER: JioSaavn 320kbps for '$title' in ${System.currentTimeMillis() - t0Resolve}ms")
-                // Under this quality only: a lower setting must not pick up the 320kbps copy.
-                cacheStream(cacheKey, saavn)
-                return saavn
-            }
+        val target = Track(id = videoId, title = title, artist = artist, duration = duration)
+        if (allowJioSaavn && JioSaavnAudio.canVerify320(target, quality)) {
+            resolveJioSaavn320(target)?.let { return it }
         }
 
         // 1. Tier 1: Native Stream Extractor for exact YouTube ID
@@ -809,6 +826,7 @@ object AudioStreamResolver {
                 put("url", stream.url)
                 put("sourceId", stream.sourceId)
                 put("sourceName", stream.sourceName)
+                put("cacheVersion", 2)
                 put("format", stream.format)
                 stream.bitDepth?.let { put("bitDepth", it) }
                 stream.sampleRate?.let { put("sampleRate", it) }
@@ -835,6 +853,14 @@ object AudioStreamResolver {
                 val obj = org.json.JSONObject(raw)
                 val url = obj.optString("url").trim()
                 if (url.isBlank()) return@runCatching null
+                // Older Muzo entries could point to an entirely different recording.
+                if (obj.optInt("cacheVersion") < 2) {
+                    val source = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources
+                        .firstOrNull { it.id == obj.optString("sourceId") }
+                    if (source?.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT ||
+                        obj.optString("sourceName").startsWith("Muzo", ignoreCase = true)
+                    ) return@runCatching null
+                }
                 com.auralis.music.domain.model.ResolvedLosslessStream(
                     url = url,
                     sourceId = obj.optString("sourceId"),

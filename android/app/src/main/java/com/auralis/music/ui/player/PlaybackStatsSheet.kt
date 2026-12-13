@@ -106,17 +106,20 @@ internal fun PlaybackStatsSheet(onDismiss: () -> Unit) {
                         SignalHeadline(current.kbps.toString(), "kbps", foreground)
                     } else if (current.codec?.equals("FLAC", ignoreCase = true) == true || current.source == SignalSource.LOSSLESS) {
                         SignalHeadline("Lossless", "FLAC", foreground)
-                    } else {
-                        SignalHeadline("--", "kbps", foreground)
                     }
-                    Text(
-                        listOfNotNull(sourceName(current.source), current.codec).joinToString(" · "),
-                        color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    BufferMeter(current.bufferedMs, foreground, accent)
-                    Spacer(Modifier.height(18.dp))
-                    ReadoutGrid(readouts(current), foreground)
+                    val sourceAndCodec = listOfNotNull(sourceName(current.source), current.codec)
+                    if (sourceAndCodec.isNotEmpty()) {
+                        Text(sourceAndCodec.joinToString(" · "), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    current.bufferedMs?.let {
+                        Spacer(Modifier.height(18.dp))
+                        BufferMeter(it, foreground, accent)
+                    }
+                    val rows = readouts(current)
+                    if (rows.isNotEmpty()) {
+                        Spacer(Modifier.height(18.dp))
+                        ReadoutGrid(rows, foreground)
+                    }
                 }
                 Spacer(Modifier.height(20.dp))
             }

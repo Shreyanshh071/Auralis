@@ -15,7 +15,11 @@ import android.webkit.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 /**
  * Production-Grade YouTube HTML5 Web Audio Engine.
@@ -43,6 +47,52 @@ class YouTubeAudioEngine(private val context: Context) {
     // Monotonically increasing playback request/session ID
     private val currentRequestId = AtomicLong(0L)
     private var lastEmittedState: Int = -1
+
+    /** Read the active HTML5 media element on demand while the stats sheet is open. */
+    internal suspend fun playbackSignal(): PlaybackSignal {
+        val videoId = currentVideoId ?: return PlaybackSignal(SignalSource.NOT_STARTED)
+        val requestId = currentRequestId.get()
+        val web = webView
+        val readings = if (web == null) null else withTimeoutOrNull(400L) {
+            suspendCancellableCoroutine<JSONObject?> { continuation ->
+                web.evaluateJavascript(
+                    """
+                    (function() {
+                        if (window._auralisRequestId !== $requestId ||
+                            document.querySelector('.ad-showing, .ad-interrupting')) return null;
+                        const video = document.querySelector('.html5-main-video') || document.querySelector('video');
+                        if (!video || video.readyState < 1) return null;
+                        let bufferedMs = null;
+                        if (!video.seeking && Number.isFinite(video.currentTime)) {
+                            bufferedMs = 0;
+                            for (let i = 0; i < video.buffered.length; i++) {
+                                const end = video.buffered.end(i);
+                                if (video.buffered.start(i) <= video.currentTime && video.currentTime <= end) {
+                                    bufferedMs = Math.round((end - video.currentTime) * 1000);
+                                    break;
+                                }
+                            }
+                        }
+                        return { bufferedMs: bufferedMs, speed: video.playbackRate };
+                    })();
+                    """.trimIndent()
+                ) { result ->
+                    if (continuation.isActive) {
+                        continuation.resume(runCatching { JSONObject(result) }.getOrNull())
+                    }
+                }
+            }
+        }
+        if (!acceptsWebPlaybackCallback(currentVideoId, currentRequestId.get(), requestId) ||
+            currentVideoId != videoId || webView !== web
+        ) return PlaybackSignal(SignalSource.NOT_STARTED)
+        return PlaybackSignal(
+            source = SignalSource.YOUTUBE,
+            mediaId = videoId,
+            bufferedMs = readings?.optLong("bufferedMs", -1L)?.takeIf { it >= 0L },
+            speed = readings?.optDouble("speed")?.toFloat()?.takeIf { it.isFinite() && it > 0f } ?: 1f
+        )
+    }
 
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
@@ -138,7 +188,7 @@ class YouTubeAudioEngine(private val context: Context) {
                 if (currentSec >= 0) {
                     _playbackPositionMs.value = (currentSec * 1000).toLong()
                 }
-                if (durationSec > 0 && !durationSec.isNaN()) {
+                if (durationSec > 0 && durationSec.isFinite()) {
                     _durationMs.value = (durationSec * 1000).toLong()
                 }
             }
@@ -644,6 +694,7 @@ class YouTubeAudioEngine(private val context: Context) {
         lastEmittedState = -1
         // Startup arbitration must see this request's state, not the previous song.
         _isPlaying.value = false
+        _durationMs.value = 0L
         _playbackPositionMs.value = initialSeekMs
 
         mainHandler.post {

@@ -54,7 +54,8 @@ internal data class LiveLyricMotionBackground(val url: String, val animatedCover
         add(Presentation.createForWidthAndHeight(
             LiveLyricCard.WIDTH, LiveLyricCard.HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
         ))
-        if (animatedCover) add(GaussianBlur(2.4f))
+        // Blur the moving cover before the separate lyric overlay is drawn.
+        if (animatedCover) add(GaussianBlur(5.5f))
     }
 }
 
