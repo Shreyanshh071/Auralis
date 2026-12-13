@@ -212,16 +212,18 @@ fun ProfileSheet(
                     androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_discord),
                     str(R.string.account_ui_discord_presence),
                     str(if (discord.isLoggedIn && discord.enableRichPresence)
-                        R.string.account_ui_discord_sharing else R.string.connect_rich_presence_display_song_activ)
+                        R.string.account_ui_discord_sharing else R.string.connect_rich_presence_display_song_activ),
+                    destination = subPagePush
                 ) { isDiscordIntegrationOpen = true }
                 SettingsNavRow(
                     Icons.Default.PlayArrow,
                     str(R.string.youtube_account),
                     if (youTubeSignedIn) youtubeLabel.ifBlank { str(R.string.signed_in) } +
                         " · " + str(R.string.age_restricted_songs_unlocked)
-                    else str(R.string.sign_in_to_download_age_restricted_songs)
+                    else str(R.string.sign_in_to_download_age_restricted_songs),
+                    destination = subPagePush
                 ) { isYouTubeAccountOpen = true }
-                SettingsNavRow(Icons.Default.SwapHoriz, str(R.string.import_playlists), str(R.string.from_youtube_music_or_spotify)) {
+                SettingsNavRow(Icons.Default.SwapHoriz, str(R.string.import_playlists), str(R.string.from_youtube_music_or_spotify), destination = subPagePush) {
                     isImportPlaylistsOpen = true
                 }
             }

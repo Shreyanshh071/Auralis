@@ -107,12 +107,22 @@ fun ImportedLyricsDialog(track: Track? = null, onDismiss: () -> Unit) {
         onDismissRequest = { if (!busy) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = if (glass != null) Color.Transparent else MaterialTheme.dynamicSurface,
-        contentColor = foreground, shape = shape, dragHandle = null
+        contentColor = foreground,
+        shape = shape,
+        dragHandle = null,
+        // Let the sheet surface draw behind system bars. Inset its controls below.
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
         Box(Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(shape).testTag("custom-lyrics-sheet")) {
             if (glass != null) Box(Modifier.matchParentSize().graphicsLayer()
                 .liquidGlassDialog(glass, shape, pageView))
-            Column(Modifier.fillMaxWidth().graphicsLayer().navigationBarsPadding().padding(horizontal = 24.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .graphicsLayer()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+            ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 20.dp)
                     .size(36.dp, 4.dp).clip(RoundedCornerShape(50)).background(foreground.copy(alpha = .25f)))
                 Row(verticalAlignment = Alignment.CenterVertically) {

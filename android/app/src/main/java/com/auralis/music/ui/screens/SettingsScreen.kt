@@ -83,34 +83,35 @@ fun SettingsScreen(
                 SettingsFeatureCard(
                     icon = Icons.Default.Palette,
                     title = str(R.string.appearance),
-                    hint = str(R.string.settings_hint_appearance)
+                    hint = str(R.string.settings_hint_appearance),
+                    destination = sectionPush
                 ) { activeDialog = SettingsDialogType.APPEARANCE }
             }
             item(key = "tiles_player", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsTile(Icons.Default.PlayArrow, str(R.string.player_and_audio), str(R.string.settings_hint_player), Modifier.weight(1f)) { activeDialog = SettingsDialogType.PLAYER_AUDIO }
-                    SettingsTile(Icons.Default.LibraryMusic, str(R.string.content), str(R.string.settings_hint_content), Modifier.weight(1f)) { activeDialog = SettingsDialogType.CONTENT }
+                    SettingsTile(Icons.Default.PlayArrow, str(R.string.player_and_audio), str(R.string.settings_hint_player), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.PLAYER_AUDIO }
+                    SettingsTile(Icons.Default.LibraryMusic, str(R.string.content), str(R.string.settings_hint_content), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.CONTENT }
                 }
             }
             item(key = "tiles_lyrics", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsTile(Icons.Default.Lyrics, "Imported lyrics", str(R.string.settings_hint_imported_lyrics), Modifier.weight(1f)) { showImportedLyrics = true }
-                    SettingsTile(Icons.Default.Translate, str(R.string.ai_lyrics_translation), str(R.string.settings_hint_ai_lyrics), Modifier.weight(1f)) { activeDialog = SettingsDialogType.LYRICS_TRANSLATION }
+                    SettingsTile(Icons.Default.Translate, str(R.string.ai_lyrics_translation), str(R.string.settings_hint_ai_lyrics), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.LYRICS_TRANSLATION }
                 }
             }
             item(key = "tiles_privacy", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsTile(Icons.Default.Security, str(R.string.privacy), str(R.string.settings_hint_privacy), Modifier.weight(1f)) { activeDialog = SettingsDialogType.PRIVACY }
-                    SettingsTile(Icons.Default.Storage, str(R.string.storage), str(R.string.settings_hint_storage), Modifier.weight(1f)) { activeDialog = SettingsDialogType.STORAGE }
+                    SettingsTile(Icons.Default.Security, str(R.string.privacy), str(R.string.settings_hint_privacy), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.PRIVACY }
+                    SettingsTile(Icons.Default.Storage, str(R.string.storage), str(R.string.settings_hint_storage), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.STORAGE }
                 }
             }
             item(key = "tile_downloads", contentType = "tiles") {
-                SettingsTile(Icons.Default.Download, str(R.string.downloads), str(R.string.settings_hint_downloads), Modifier.fillMaxWidth()) { activeDialog = SettingsDialogType.DOWNLOADS }
+                SettingsTile(Icons.Default.Download, str(R.string.downloads), str(R.string.settings_hint_downloads), Modifier.fillMaxWidth(), destination = sectionPush) { activeDialog = SettingsDialogType.DOWNLOADS }
             }
             item(key = "group_system", contentType = "group") {
                 SettingsGroup(str(R.string.system_about)) {
-                    SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings") { activeDialog = SettingsDialogType.BACKUP_RESTORE }
-                    SettingsNavRow(Icons.Default.SystemUpdate, str(R.string.updater), str(R.string.settings_hint_updater)) { activeDialog = SettingsDialogType.UPDATER }
+                    SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings", destination = sectionPush) { activeDialog = SettingsDialogType.BACKUP_RESTORE }
+                    SettingsNavRow(Icons.Default.SystemUpdate, str(R.string.updater), str(R.string.settings_hint_updater), destination = sectionPush) { activeDialog = SettingsDialogType.UPDATER }
                     SettingsNavRow(Icons.Default.AppSettingsAlt, str(R.string.system_app_settings), str(R.string.settings_hint_system)) {
                         try {
                             val intent = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -122,7 +123,7 @@ fun SettingsScreen(
                             Toast.makeText(context, str(R.string.unable_to_open_system_settings), Toast.LENGTH_SHORT).show()
                         }
                     }
-                    SettingsNavRow(Icons.Default.Info, str(R.string.about), str(R.string.settings_hint_about)) { activeDialog = SettingsDialogType.ABOUT }
+                    SettingsNavRow(Icons.Default.Info, str(R.string.about), str(R.string.settings_hint_about), destination = sectionPush) { activeDialog = SettingsDialogType.ABOUT }
                 }
             }
         }
@@ -149,7 +150,7 @@ fun SettingsScreen(
                             ) {
                             item(key = "group_player") {
                                 SettingsGroup(str(R.string.player)) {
-                                    SettingsNavRow(Icons.Default.GraphicEq, "Sound Studio", "Audio effects, playback speed, and song transitions") {
+                                    SettingsNavRow(Icons.Default.GraphicEq, "Sound Studio", "Audio effects, playback speed, and song transitions", destination = losslessPush) {
                                         showStudio = true
                                     }
                                     SettingsRow(
@@ -201,6 +202,7 @@ fun SettingsScreen(
                                         } else {
                                             "Connect your own source or server • Setup Guide"
                                         },
+                                        destination = losslessPush,
                                         onClick = { showLosslessSources = true }
                                     ) {
                                         Surface(
@@ -267,7 +269,7 @@ fun SettingsScreen(
                                     SoundStudioScreen { showStudio = false }
                                 }
                             }
-                            AuralisPushedPage(page = if (showLosslessSources) Unit else null) {
+                            AuralisPushedPage(page = if (showLosslessSources) Unit else null, parent = losslessPush) {
                                 LosslessSourcesScreen(onDismiss = { showLosslessSources = false })
                             }
                         }
@@ -288,7 +290,10 @@ fun SettingsScreen(
                     )
 
                     SettingsDialogType.ABOUT -> AboutScreen(
-                        onNavigateToUpdater = { activeDialog = SettingsDialogType.UPDATER },
+                        onNavigateToUpdater = {
+                            sectionPush.tile = null
+                            activeDialog = SettingsDialogType.UPDATER
+                        },
                         hasActiveTrack = hasActiveTrack,
                         onDismiss = { activeDialog = null }
                     )

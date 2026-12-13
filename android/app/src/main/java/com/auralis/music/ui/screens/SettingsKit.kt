@@ -49,10 +49,19 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.auralis.music.ui.theme.PushProgress
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import com.auralis.music.ui.theme.TileHandoff
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -267,6 +276,50 @@ internal fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -
     }
 }
 
+private class TilePosition {
+    var coordinates: LayoutCoordinates? = null
+    var source: Rect? = null
+}
+
+@Composable
+private fun Modifier.settingsClick(
+    destination: PushProgress?,
+    onClick: () -> Unit,
+    card: TilePosition? = null
+): Modifier {
+    if (destination == null) return clickable(onClick = onClick)
+    // Sample only on activation so scrolling never updates animation state.
+    val position = card ?: remember { TilePosition() }
+    return onGloballyPositioned { position.coordinates = it }.clickable {
+        destination.tile = position.coordinates?.takeIf { it.isAttached }
+            ?.let { if (card == null) it.boundsInRoot() else Rect(it.positionInRoot(), it.size.toSize()) }
+            ?.takeUnless { it.isEmpty }
+        position.source = destination.tile
+        onClick()
+    }
+}
+
+// The card stays in its original draw tree. Only move it while it is visible
+// through the page, then let the opaque page cover it for the rest of the trip.
+private fun Modifier.movingCard(destination: PushProgress?, card: TilePosition): Modifier =
+    if (destination == null) this else graphicsLayer {
+        val source = destination.tile
+        val viewport = destination.viewport
+        if (source != null && source === card.source && !viewport.isEmpty) {
+            val p = destination.value.coerceIn(0f, TileHandoff)
+            transformOrigin = TransformOrigin(0f, 0f)
+            translationX = (viewport.left - source.left) * p
+            translationY = (viewport.top - source.top) * p
+            scaleX = 1f + (viewport.width / source.width - 1f) * p
+            scaleY = scaleX
+        } else {
+            translationX = 0f
+            translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
+        }
+    }
+
 /** A large square for the main page: the section's icon, name and what's inside. */
 @Composable
 internal fun SettingsTile(
@@ -274,15 +327,17 @@ internal fun SettingsTile(
     title: String,
     hint: String,
     modifier: Modifier = Modifier,
+    destination: PushProgress? = null,
     onClick: () -> Unit
 ) {
+    val card = remember { TilePosition() }
     OptionalGlassCard(
         shape = CardShape,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
         border = null,
-        modifier = modifier
+        modifier = modifier.movingCard(destination, card)
     ) {
-        Column(Modifier.fillMaxWidth().height(136.dp).clickable(onClick = onClick).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().height(136.dp).settingsClick(destination, onClick, card).padding(16.dp)) {
             SettingsBadge(icon, size = 42.dp, iconSize = 23.dp)
             Spacer(Modifier.weight(1f))
             Text(
@@ -307,15 +362,16 @@ internal fun SettingsTile(
 
 /** The wide card leading the main page. */
 @Composable
-internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String, onClick: () -> Unit) {
+internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String, destination: PushProgress? = null, onClick: () -> Unit) {
+    val card = remember { TilePosition() }
     OptionalGlassCard(
         shape = CardShape,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
         border = null,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().movingCard(destination, card)
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(18.dp),
+            Modifier.fillMaxWidth().settingsClick(destination, onClick, card).padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SettingsBadge(icon, size = 54.dp, iconSize = 28.dp)
@@ -375,13 +431,14 @@ internal fun SettingsRow(
     title: String,
     subtitle: String? = null,
     busy: Boolean = false,
+    destination: PushProgress? = null,
     onClick: () -> Unit,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .settingsClick(destination, onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -398,9 +455,10 @@ internal fun SettingsNavRow(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
+    destination: PushProgress? = null,
     onClick: () -> Unit
 ) {
-    SettingsRow(icon, title, subtitle, onClick = onClick) {
+    SettingsRow(icon, title, subtitle, destination = destination, onClick = onClick) {
         Icon(
             Icons.Default.ChevronRight,
             null,

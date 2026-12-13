@@ -1,6 +1,17 @@
 package com.auralis.music.ui.theme
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,31 +43,43 @@ import androidx.compose.ui.input.pointer.pointerInput
 // PUSH / POP FOR PAGES OPENED INSIDE A SCREEN
 // ============================================================================
 //
-// Profile -> Settings, Settings -> a section, Appearance -> Theme & colours.
-// These pages are drawn over their parent rather than routed through a NavHost,
-// so they used to swap in and out on a single frame. This applies NavHost-style
-// push/pop to them with the same tokens the Explore/Library detail stack uses:
-// the page slides in from +1/8 width while the parent drifts to -1/8, both
-// fading together. Back reverses the movement.
-// ============================================================================
+// Settings cards expand in place. Pages without a source card use the detail slide.
 
-internal class PushProgress(private val push: State<Float>) : State<Float> {
+internal class PushProgress(
+    private val push: State<Float>,
+    tileState: MutableState<Rect?>
+) : State<Float> {
+    var tile by tileState
+    var viewport by mutableStateOf(Rect.Zero)
     val backGesture = Animatable(0f)
-    override val value: Float get() = push.value * (1f - backGesture.value * .65f)
+    override val value: Float get() = push.value.coerceIn(0f, 1f) * (1f - backGesture.value * .65f)
 }
 
 private val LocalPushProgress = compositionLocalOf<PushProgress?> { null }
 
 @Composable
 internal fun rememberPushProgress(pushed: Boolean): PushProgress {
+    val tile = remember { mutableStateOf<Rect?>(null) }
+    val reduced = LocalReducedMotion.current
+    val motion = LocalInterfaceMotion.current
+    val animation = when {
+        reduced -> snap()
+        tile.value != null -> if (pushed) motion.tileExpansion else motion.tileCollapse
+        else -> motion.progress
+    }
     val progress = animateFloatAsState(
         targetValue = if (pushed) 1f else 0f,
-        animationSpec = if (LocalReducedMotion.current) snap() else LocalInterfaceMotion.current.progress,
+        animationSpec = animation,
         label = "pushProgress"
     )
-    val state = remember(progress) { PushProgress(progress) }
+    val state = remember(progress, tile) { PushProgress(progress, tile) }
     LaunchedEffect(pushed) {
-        if (pushed) state.backGesture.snapTo(0f)
+        if (pushed) {
+            state.backGesture.snapTo(0f)
+        } else {
+            snapshotFlow { progress.value }.first { it == 0f }
+            state.tile = null
+        }
     }
     return state
 }
@@ -79,17 +102,24 @@ internal fun PageBackGesture(enabled: Boolean, onBack: () -> Unit) {
 }
 
 /**
- * Parent side of the push: drifts left and fades out while a page covers it.
+ * Keep the grid stationary behind an expanding card. Other pages drift left.
  * Draw-phase only, so it never recomposes the parent. Place it after the parent's
  * background so the backdrop stays opaque and nothing beneath shows through.
  */
 fun Modifier.auralisPushParent(progress: State<Float>): Modifier = composed {
     // This backdrop must stay outside the fading/moving layer. Otherwise two
     // translucent pages briefly expose Home underneath the profile/settings stack.
-    background(MaterialTheme.colorScheme.background).graphicsLayer {
+    background(MaterialTheme.colorScheme.background).onGloballyPositioned {
+        if (progress is PushProgress) {
+            val origin = it.positionInRoot()
+            progress.viewport = Rect(origin.x, origin.y, origin.x + it.size.width, origin.y + it.size.height)
+        }
+    }.graphicsLayer {
         val p = progress.value
-        translationX = -size.width / 8f * p
-        alpha = 1f - p * p
+        val anchored = (progress as? PushProgress)?.tile != null
+        translationX = if (anchored) 0f else -size.width / 8f * p
+        // A fractional alpha here composites the entire glass grid into another texture.
+        alpha = if (anchored) tileGridAlpha(p) else 1f - p * p
     }
 }
 
@@ -104,6 +134,9 @@ internal fun <T : Any> AuralisPushedPage(
     modifier: Modifier = Modifier,
     content: @Composable (T) -> Unit
 ) {
+    val motion = LocalInterfaceMotion.current
+    val reduced = LocalReducedMotion.current
+    var host by remember { mutableStateOf(Offset.Zero) }
     val activePage by rememberUpdatedState(page)
     val forwardEnter = auralisDetailForwardEnter()
     val forwardExit = auralisDetailForwardExit()
@@ -114,9 +147,11 @@ internal fun <T : Any> AuralisPushedPage(
     val currentContent by rememberUpdatedState(content)
     AnimatedContent(
         targetState = page,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().onGloballyPositioned { host = it.positionInRoot() },
         transitionSpec = {
             when {
+                parent?.tile != null && (initialState == null || targetState == null) ->
+                    EnterTransition.None togetherWith ExitTransition.None
                 initialState == null -> forwardEnter togetherWith ExitTransition.None
                 targetState == null -> EnterTransition.None togetherWith backwardExit
                 else -> forwardEnter togetherWith forwardExit
@@ -125,22 +160,41 @@ internal fun <T : Any> AuralisPushedPage(
         label = "pushedPage"
     ) { current ->
         if (current != null) {
+            val tile = remember(current) { parent?.tile }
+            // AnimatedContent retains the outgoing page until its own animation finishes.
+            if (tile != null) transition.animateFloat(
+                transitionSpec = {
+                    when {
+                        reduced -> snap()
+                        targetState == EnterExitState.Visible -> motion.tileExpansion
+                        else -> motion.tileCollapse
+                    }
+                },
+                label = "tileExpansion"
+            ) { if (it == EnterExitState.Visible) 1f else 0f }
             // Being hit-testable stops taps on the page's empty areas from reaching the
             // parent underneath; events are observed, never consumed, so the page's own
             // controls behave exactly as before.
             Box(
                 Modifier
                     .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope { while (true) awaitPointerEvent() }
+                    }
                     .then(
-                        if (parent == null) Modifier else Modifier.graphicsLayer {
+                        if (parent == null) Modifier
+                        else if (tile != null) Modifier.graphicsLayer {
+                            // A sibling page opens with its own slide, so keep the outgoing page full size.
+                            val progress = if (activePage != null && activePage != current) 1f
+                                else parent.value
+                            revealTile(tile.translate(-host), progress)
+                            alpha = tilePageAlpha(progress)
+                        } else Modifier.graphicsLayer {
                             val drag = parent.backGesture.value
                             translationX = size.width * .10f * drag
                             alpha = 1f - .45f * drag
                         }
                     )
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope { while (true) awaitPointerEvent() }
-                    }
             ) {
                 CompositionLocalProvider(LocalPushProgress provides parent?.takeIf { current == activePage }) {
                     currentContent(current)

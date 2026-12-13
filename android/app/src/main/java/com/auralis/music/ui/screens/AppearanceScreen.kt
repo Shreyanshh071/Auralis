@@ -191,10 +191,11 @@ fun AppearanceScreen(
     ) {
         item(key = "hdr_theme") {
             SettingsGroup(str(R.string.theme)) {
-                AppearanceClickableItem(
+                SettingsNavRow(
                     icon = Icons.Default.Palette,
                     title = str(R.string.theme_colors),
                     subtitle = "${com.auralis.music.ui.i18n.UiLabels.of(settings.appTheme)} • ${com.auralis.music.ui.i18n.UiLabels.of(settings.colorPalette)}",
+                    destination = themePush,
                     onClick = { showThemeAndColors = true }
                 )
                 AppearanceClickableItem(
@@ -206,7 +207,8 @@ fun AppearanceScreen(
                 SettingsNavRow(
                     Icons.Default.Animation,
                     "Motion & animations",
-                    if (settings.motion.reduced) "Reduced motion" else "${settings.motion.style.label} · ${speedLabel(settings.motion.speed)}"
+                    if (settings.motion.reduced) "Reduced motion" else "${settings.motion.style.label} · ${speedLabel(settings.motion.speed)}",
+                    destination = themePush
                 ) { showMotion = true }
                 if (com.auralis.music.ui.glass.supportsProgressiveHeaderBlur(settings)) {
                     AppearanceSwitchItem(
@@ -418,10 +420,11 @@ fun AppearanceScreen(
 
         item(key = "hdr_lyrics") {
             SettingsGroup(str(R.string.lyrics)) {
-                AppearanceClickableItem(
+                SettingsNavRow(
                     icon = Icons.Default.GraphicEq,
                     title = str(R.string.lyrics),
                     subtitle = "${com.auralis.music.ui.i18n.UiLabels.of(com.auralis.music.domain.model.LyricsAnimationMode.fromDisplayName(settings.lyricsAnimation).displayName)} • ${str(R.string.x_sp, settings.lyricsTextSize.roundToInt())}",
+                    destination = themePush,
                     onClick = { showLyricsSettings = true }
                 )
             }
@@ -513,7 +516,7 @@ fun AppearanceScreen(
         }
     }
 
-    AuralisPushedPage(page = if (showLyricsSettings) Unit else null) {
+    AuralisPushedPage(page = if (showLyricsSettings) Unit else null, parent = themePush) {
         LyricsSettingsScreen(
             settings = settings,
             onUpdate = { transform -> update(transform) },
@@ -524,7 +527,7 @@ fun AppearanceScreen(
         )
     }
 
-    AuralisPushedPage(page = if (showThemeAndColors) Unit else null) {
+    AuralisPushedPage(page = if (showThemeAndColors) Unit else null, parent = themePush) {
         ThemeAndColorsScreen(
             settings = settings,
             onUpdateSettings = { newS -> update { newS } },

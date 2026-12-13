@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Immutable
@@ -47,6 +49,11 @@ internal class InterfaceMotion(
     // Alpha and constrained positions must settle without crossing the end point.
     val progress: FiniteAnimationSpec<Float> =
         if (reduced) snap() else spring(1f, stiffness, .002f)
+    val tileExpansion: FiniteAnimationSpec<Float> =
+        if (reduced) snap() else spring(.88f, stiffness / 3f, .001f)
+    // Ease into the return so the first frames leave time for the grid to reappear.
+    val tileCollapse: FiniteAnimationSpec<Float> =
+        if (reduced) snap() else tween(duration(560), easing = CubicBezierEasing(.4f, 0f, .1f, 1f))
     val fade: FiniteAnimationSpec<Float> =
         if (reduced) snap() else spring(1f, stiffness * 1.45f, .004f)
     val sheet: FiniteAnimationSpec<Float> =
