@@ -591,7 +591,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                                 restartFailedPlayback(curTrack, savedPos)
                             } else {
                                 Log.d("AuralisPlayback", "[Fallback] Switching to YouTube HTML5 engine after ExoPlayer error (seek=${savedPos}ms)")
-                                startWebPlayback(curTrack, savedPos, currentSessionId.incrementAndGet())
+                                val requestId = currentSessionId.incrementAndGet()
+                                scope.launch {
+                                    val preserveRecording = AudioStreamResolver.preservesRecording(appContext, curTrack.id)
+                                    val recordingId = if (preserveRecording) {
+                                        AudioStreamResolver.resolvePlaybackVideoId(curTrack, preserveRecording = true)
+                                    } else null
+                                    if (currentSessionId.get() == requestId) {
+                                        startWebPlayback(curTrack, savedPos, requestId, recordingId)
+                                    }
+                                }
                             }
                         }
                     }
@@ -958,8 +967,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         startPlayback(track, positionMs, currentSessionId.incrementAndGet(), recovering = true)
     }
 
-    private fun startWebPlayback(track: Track, positionMs: Long, requestId: Long): Boolean {
-        val videoId = webPlaybackVideoId(track.id, AudioStreamResolver.getMatchedVideoId(track.id))
+    private fun startWebPlayback(track: Track, positionMs: Long, requestId: Long, exactRecordingId: String? = null): Boolean {
+        val videoId = exactRecordingId ?: webPlaybackVideoId(track.id, AudioStreamResolver.getMatchedVideoId(track.id))
         if (videoId == null) {
             Log.w("AuralisPlayback", "[Audio Engine] No playable YouTube recording for '${track.title}' (${track.id})")
             _playbackError.value = "No playable match found for '${track.title}' by ${track.artist} on YouTube Music"
@@ -1041,6 +1050,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         streamResolveJob = scope.launch {
             tracker.tResolveStartMs = System.currentTimeMillis()
             var directUrl: String? = null
+            var exactRecordingId: String? = null
 
             // Check for offline downloaded track first for instant playback
             val isExplicitlyDownloaded = com.auralis.music.data.download.AuralisDownloadManager.isDownloaded(track.id)
@@ -1050,14 +1060,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 Log.d("AuralisPlayback", "[Offline Engine] Playing '${track.title}' from local storage: $directUrl")
             } else {
                 try {
-                    val cachedLossless = if (currentAudioQuality != com.auralis.music.domain.model.AudioQuality.LOW) {
+                    val preserveRecording = AudioStreamResolver.preservesRecording(appContext, track.id)
+                    val cachedLossless = if (!preserveRecording && currentAudioQuality != com.auralis.music.domain.model.AudioQuality.LOW) {
                         withContext(Dispatchers.IO) { AudioStreamResolver.completeLosslessStream(appContext, track.id) }
                     } else null
                     if (cachedLossless != null) {
                         directUrl = cachedLossless.url
                         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, cachedLossless)
                     }
-                    val recordingId = if (directUrl == null) AudioStreamResolver.resolvePlaybackVideoId(track) else null
+                    val recordingId = if (directUrl == null) AudioStreamResolver.resolvePlaybackVideoId(track, preserveRecording) else null
+                    if (preserveRecording) exactRecordingId = recordingId
                     if (recordingId != null) {
                         val quality = currentAudioQuality
                         // Give authenticated audio time to resolve before starting the web player.
@@ -1065,7 +1077,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         val preparation = scope.async(Dispatchers.IO) {
                             // Nothing that fails here may end the app: the web engine still plays the song.
                             try {
-                                resolvePlaybackStream(track, recordingId, quality, retryFailedExtraction = recovering)
+                                resolvePlaybackStream(track, recordingId, quality, retryFailedExtraction = recovering,
+                                    preserveRecording = preserveRecording)
                             } catch (e: Throwable) {
                                 if (e is CancellationException) throw e
                                 Log.w("AuralisPlayback", "[Resolver] Native stream failed: ${e.javaClass.simpleName} - ${e.message}")
@@ -1073,7 +1086,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                         }
                         nativeStreamPreparation = preparation
-                        val losslessActive = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
+                        val losslessActive = !preserveRecording && com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
                             it.enabled && it.sources.any { s -> s.enabled }
                         }
                         val startupWait = when {
@@ -1116,7 +1129,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     }
                     val highResThumb = getHighResArtworkUrl(effectiveThumb) ?: effectiveThumb
                     val artworkUri = if (!highResThumb.isNullOrBlank()) Uri.parse(highResThumb) else null
-                    val effectiveMediaId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
+                    val effectiveMediaId = exactRecordingId ?: AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
                     val isRedundantAlbum = com.auralis.music.data.network.AlbumMetadataResolver.isRedundantOrSingle(track.album, track.title)
                     val displayAlbum = if (isRedundantAlbum) null else track.album
 
@@ -1187,7 +1200,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
             val startAtMs = seekWhileLoadingMs ?: initialSeekMs
             seekWhileLoadingMs = null
-            if (startWebPlayback(track, startAtMs, requestId)) {
+            if (startWebPlayback(track, startAtMs, requestId, exactRecordingId)) {
                 nativeStreamPreparation?.let { preparation ->
                     val readyStream = awaitNativeDuringWebStartup(preparation, youTubeEngine.isPlaying)
                     if (!readyStream.isNullOrBlank() && isActive &&
@@ -1196,7 +1209,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         tracker.tStreamResolvedMs = System.currentTimeMillis()
                         Log.d("AuralisPlayback", "[Startup Race] Native stream ready before web audio for '${track.title}' [reqId=$requestId]")
                         if (!startNativePlayback(readyStream, pendingPosition)) {
-                            startWebPlayback(track, pendingPosition, requestId)
+                            startWebPlayback(track, pendingPosition, requestId, exactRecordingId)
                         }
                     }
                 }
@@ -1214,7 +1227,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         recordingId: String,
         quality: com.auralis.music.domain.model.AudioQuality,
         allowLossless: Boolean = true,
-        retryFailedExtraction: Boolean = false
+        retryFailedExtraction: Boolean = false,
+        preserveRecording: Boolean = false
     ): String? = AudioStreamResolver.resolveAudioStream(
             videoId = track.id,
             title = track.title,
@@ -1224,7 +1238,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             duration = track.duration,
             retryFailedExtraction = retryFailedExtraction,
             allowLossless = allowLossless,
-            premiumRecordingId = recordingId
+            premiumRecordingId = recordingId,
+            exactRecordingId = recordingId.takeIf { preserveRecording }
         )
 
     fun prefetchTrack(track: Track?) {
@@ -1237,13 +1252,15 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 delay(1200)
                 Log.d("AuralisPlayback", "[Prefetch] Pre-resolving stream for '${track.title}' (${track.id}) [$currentAudioQuality] in background...")
                 val localFile = com.auralis.music.data.download.AuralisDownloadManager.getDownloadedFile(track.id)
-                val streamUrl = if (localFile != null && localFile.exists()) {
+                val preserveRecording = AudioStreamResolver.preservesRecording(appContext, track.id)
+                val recordingId = if (localFile == null || !localFile.exists()) {
+                    AudioStreamResolver.resolvePlaybackVideoId(track, preserveRecording) ?: return@launch
+                } else null
+                val streamUrl = if (recordingId == null && localFile != null) {
                     Uri.fromFile(localFile).toString()
                 } else {
-                    // Spotify-catalog songs carry a Spotify id; match the YouTube recording first, as play() does,
-                    // or the next song never preloads and crossfade/AutoMix/gapless have nothing to mix into.
-                    val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
-                    resolvePlaybackStream(track, recordingId, currentAudioQuality, allowLossless = false)
+                    resolvePlaybackStream(track, checkNotNull(recordingId), currentAudioQuality,
+                        allowLossless = false, preserveRecording = preserveRecording)
                 }
 
                 // 🚀 TRUE GAPLESS PLAYBACK PRE-BUFFERING
@@ -1259,7 +1276,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                             val highResThumb = getHighResArtworkUrl(effectiveThumb) ?: effectiveThumb
                             val artworkUri = if (!highResThumb.isNullOrBlank()) Uri.parse(highResThumb) else null
-                            val effectiveMediaId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
+                            val effectiveMediaId = recordingId?.takeIf { preserveRecording }
+                                ?: AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
 
                             val isRedundantNext = com.auralis.music.data.network.AlbumMetadataResolver.isRedundantOrSingle(track.album, track.title)
                             val displayNextAlbum = if (isRedundantNext) null else track.album
@@ -1468,8 +1486,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         scope.launch(Dispatchers.IO) {
             for (t in tracks.take(3)) {
                 try {
-                    val isCached = com.auralis.music.data.network.AudioStreamResolver.getCachedStream(t.id) != null
-                    if (!isCached) {
+                    val preserveRecording = AudioStreamResolver.preservesRecording(appContext, t.id)
+                    if (preserveRecording) {
+                        val recordingId = AudioStreamResolver.resolvePlaybackVideoId(t, preserveRecording = true) ?: continue
+                        resolvePlaybackStream(t, recordingId, currentAudioQuality, preserveRecording = true)
+                    } else if (AudioStreamResolver.getCachedStream(t.id) == null) {
                         Log.d("AuralisPlayback", "[Prewarm] Pre-resolving stream for '${t.title}' (${t.id}) in background...")
                         com.auralis.music.data.network.AudioStreamResolver.resolveAudioStream(t.id, t.title, t.artist, duration = t.duration)
                     }

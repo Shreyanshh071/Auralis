@@ -203,16 +203,26 @@ object AudioStreamResolver {
 
     fun getMatchedVideoId(id: String): String? = RecordingMatches.getMatchedVideoId(id)
 
-    fun rememberMatchedVideoId(spotifyId: String, youtubeId: String, durationSec: Long = 0L) {
-        if ((spotifyId.startsWith("sp_") || spotifyId.startsWith("spotify:")) &&
-            youtubeId.isNotBlank() && !youtubeId.startsWith("sp_") && !youtubeId.startsWith("spotify:")) {
-            matchedVideoIdCache[spotifyId] = youtubeId
-            if (durationSec > 0L) matchedDurationCache[spotifyId] = durationSec
-            matchPreferences?.edit()?.putString(spotifyId, youtubeId)?.apply {
-                if (durationSec > 0L) putLong("${spotifyId}:duration", durationSec)
-            }?.apply()
-        }
+    private val youtubeVideoId = Regex("[A-Za-z0-9_-]{11}")
+
+    fun isSpotifyTrack(id: String): Boolean = id.startsWith("sp_") || id.startsWith("spotify:")
+
+    @Synchronized
+    fun rememberMatchedVideoId(spotifyId: String, youtubeId: String, durationSec: Long = 0L): String {
+        if (!isSpotifyTrack(spotifyId) || !youtubeVideoId.matches(youtubeId)) return youtubeId
+        val existing = matchedVideoIdCache[spotifyId]?.takeIf(youtubeVideoId::matches)
+        if (existing != null) return existing
+        matchedVideoIdCache[spotifyId] = youtubeId
+        if (durationSec > 0L) matchedDurationCache[spotifyId] = durationSec
+        matchPreferences?.edit()?.putString(spotifyId, youtubeId)?.apply {
+            if (durationSec > 0L) putLong("${spotifyId}:duration", durationSec)
+        }?.apply()
+        return youtubeId
     }
+
+    suspend fun preservesRecording(context: android.content.Context, trackId: String): Boolean =
+        isSpotifyTrack(trackId) || (youtubeVideoId.matches(trackId) &&
+            com.auralis.music.data.local.AuralisDatabase.getInstance(context).trackDao().isSavedTrack(trackId))
 
     fun getEffectiveDurationSec(videoId: String, originalDurationSec: Long): Long =
         RecordingMatches.getEffectiveDurationSec(videoId, originalDurationSec)
@@ -232,12 +242,12 @@ object AudioStreamResolver {
     ): String? {
         getMatchedVideoId(track.id)?.let { return it }
         val recording = importer.matchToYouTube(track) ?: return null
-        rememberMatchedVideoId(track.id, recording.id, recording.duration)
-        return recording.id
+        return rememberMatchedVideoId(track.id, recording.id, recording.duration)
     }
 
-    suspend fun resolvePlaybackVideoId(track: com.auralis.music.domain.model.Track): String? {
+    suspend fun resolvePlaybackVideoId(track: com.auralis.music.domain.model.Track, preserveRecording: Boolean = false): String? {
         if (track.id.startsWith("unavailable:")) return null
+        if (preserveRecording && !isSpotifyTrack(track.id)) return track.id.takeIf(youtubeVideoId::matches)
         getMatchedVideoId(track.id)?.let { return it }
         // A music video plays its audio-only release when Settings asks for it (see AudioVersionPreference).
         // Playback never waits for that lookup: an undecided song starts now and is looked up behind it.
@@ -245,9 +255,7 @@ object AudioStreamResolver {
         return withContext(Dispatchers.IO) {
             isPlaybackResolving = true
             try {
-                val recording = SpotifyPlaylistImporter().matchToYouTube(track) ?: return@withContext null
-                rememberMatchedVideoId(track.id, recording.id, recording.duration)
-                recording.id
+                matchSpotifyRecording(track)
             } finally { isPlaybackResolving = false }
         }
     }
@@ -273,9 +281,9 @@ object AudioStreamResolver {
             (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)
 
     /** An authenticated upgrade for playback, kept apart from the public stream cache keys. */
-    suspend fun resolvePremiumPlaybackStream(videoId: String, quality: AudioQuality): String? {
+    suspend fun resolvePremiumPlaybackStream(videoId: String, quality: AudioQuality, preserveRecording: Boolean = false): String? {
         if (!prefersPremium(quality)) return null
-        val target = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
+        val target = if (preserveRecording) videoId else KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
         val session = YouTubeSession.revision
         val key = "${target}_premium_$session"
         getCachedStream(key)?.let { return it }
@@ -328,9 +336,25 @@ object AudioStreamResolver {
         // Playback skips a recent failure because its web engine can take over; downloads have no such fallback.
         retryFailedExtraction: Boolean = false,
         allowLossless: Boolean = true,
-        premiumRecordingId: String? = null
+        premiumRecordingId: String? = null,
+        exactRecordingId: String? = null
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
+        if (exactRecordingId != null) {
+            if (!youtubeVideoId.matches(exactRecordingId)) return@withContext null
+            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+            // Previously cached catalog matches must never be reused for a saved recording.
+            val exactKey = "${exactRecordingId}_exact_${quality.name}"
+            suspend fun exactStream(): String? = getCachedStream(exactKey) ?: resolveStandardAudioStream(
+                exactRecordingId, exactRecordingId, exactRecordingId, title, artist, quality, context,
+                duration, retryFailedExtraction, exactKey, System.currentTimeMillis(), preserveRecording = true
+            )
+            return@withContext if (prefersPremium(quality)) coroutineScope {
+                val premium = async { resolvePremiumPlaybackStream(exactRecordingId, quality, preserveRecording = true) }
+                val standard = async { exactStream() }
+                awaitWithHeadStart(PREMIUM_HEAD_START_MS, premium, standard).second
+            } else exactStream()
+        }
         val effectiveTargetId = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
         if (effectiveTargetId != videoId) {
             diagLog("[Diag-Resolver] Redirecting bloated video ID $videoId -> authentic studio audio ID $effectiveTargetId for '$title'")
@@ -482,12 +506,13 @@ object AudioStreamResolver {
         duration: Long,
         retryFailedExtraction: Boolean,
         cacheKey: String,
-        t0Resolve: Long
+        t0Resolve: Long,
+        preserveRecording: Boolean = false
     ): String? {
         val isSpotifyId = actualTargetId.startsWith("sp_") || actualTargetId.startsWith("spotify:")
 
         // 0. High quality means JioSaavn's 320kbps copy of the same recording; any miss carries on to YouTube.
-        if (title.isNotBlank() &&
+        if (!preserveRecording && title.isNotBlank() &&
             (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)) {
             val saavn = try {
                 JioSaavnAudio.find320(com.auralis.music.domain.model.Track(id = videoId, title = title, artist = artist, duration = duration))
@@ -525,9 +550,11 @@ object AudioStreamResolver {
                     val totalMs = System.currentTimeMillis() - t0Resolve
                     diagLog("[Diag-Resolver] WINNER: Native Stream Extractor for $actualTargetId ('$title') in ${totalMs}ms [$quality, extraction took ${npMs}ms]")
                     cacheStream(cacheKey, nativeStream)
-                    cacheStream(actualTargetId, nativeStream)
-                    cacheStream(effectiveTargetId, nativeStream)
-                    cacheStream(videoId, nativeStream)
+                    if (!preserveRecording) {
+                        cacheStream(actualTargetId, nativeStream)
+                        cacheStream(effectiveTargetId, nativeStream)
+                        cacheStream(videoId, nativeStream)
+                    }
                     return nativeStream
                 } else {
                     rememberNativeExtractionFailure(actualTargetId)
@@ -632,13 +659,6 @@ object AudioStreamResolver {
                 return null
             }
 
-            // Register the selected source so the web player can use it if extraction fails.
-            // A YouTube id plays as itself: mapping it to a stand-in would reroute its playback
-            // and lyrics after a single failed download.
-            if (isSpotifyImport) {
-                matchedVideoIdCache[originalVideoId] = bestCandidate.id
-                rememberMatchedVideoId(originalVideoId, bestCandidate.id, bestCandidate.duration)
-            }
             if (nativeExtractionRecentlyFailed(bestCandidate.id)) return null
             ensureNewPipeInitialized()
             val candidatesToTry = (listOf(bestCandidate) + scoredCandidates.filter { it.id != bestCandidate.id }).take(2)
@@ -657,8 +677,7 @@ object AudioStreamResolver {
                         cacheStream(cacheKey, streamUrl)
                         cacheStream(candidate.id, streamUrl)
                         if (isSpotifyImport) {
-                            matchedVideoIdCache[originalVideoId] = candidate.id
-                            rememberMatchedVideoId(originalVideoId, candidate.id, candidate.duration)
+                            if (rememberMatchedVideoId(originalVideoId, candidate.id, candidate.duration) != candidate.id) return null
                             cacheStream(originalVideoId, streamUrl)
                         }
                         return streamUrl

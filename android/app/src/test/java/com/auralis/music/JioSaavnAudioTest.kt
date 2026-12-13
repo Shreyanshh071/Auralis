@@ -1,7 +1,11 @@
 package com.auralis.music
 
+import com.auralis.music.data.network.AudioStreamResolver
 import com.auralis.music.data.network.JioSaavnAudio
+import com.auralis.music.data.network.RecordingMatches
+import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,6 +44,33 @@ class JioSaavnAudioTest {
 
     @Test fun `a remix of the song is refused`() {
         assertNull(JioSaavnAudio.pick(target, listOf(row(title = "Tum Hi Ho (Remix)"))))
+    }
+
+    @Test fun `saved track ignores a cached High Quality catalog match`() = runBlocking {
+        val videoId = "SavedSong01"
+        val original = "https://audio.example/original"
+        AudioStreamResolver.cacheStream("${videoId}_HIGH", "https://aac.saavncdn.com/different-version")
+        AudioStreamResolver.cacheStream("${videoId}_exact_HIGH", original)
+        try {
+            assertEquals(original, AudioStreamResolver.resolveAudioStream(
+                videoId, target.title, target.artist, AudioQuality.HIGH, exactRecordingId = videoId
+            ))
+        } finally {
+            AudioStreamResolver.invalidateStream(videoId)
+        }
+    }
+
+    @Test fun `a later search result cannot replace a Spotify match`() = runBlocking {
+        val spotifyId = "sp_saved_recording_test"
+        try {
+            assertEquals("SavedSong01", AudioStreamResolver.rememberMatchedVideoId(spotifyId, "SavedSong01", 180))
+            assertEquals("SavedSong01", AudioStreamResolver.rememberMatchedVideoId(spotifyId, "OtherSong01", 181))
+            assertEquals("SavedSong01", AudioStreamResolver.resolvePlaybackVideoId(target.copy(id = spotifyId), preserveRecording = true))
+            assertEquals(180L, AudioStreamResolver.getEffectiveDurationSec(spotifyId, 181))
+        } finally {
+            RecordingMatches.matchedVideoIds.remove(spotifyId)
+            RecordingMatches.matchedDurations.remove(spotifyId)
+        }
     }
 
     @Test fun `an unknown length is never guessed at`() {

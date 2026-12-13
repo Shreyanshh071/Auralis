@@ -4,6 +4,7 @@ import com.auralis.music.data.network.NewPipeDownloader
 import com.auralis.music.data.network.RecordingMatches
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
+import com.auralis.music.util.KeyValueStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
@@ -12,12 +13,47 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 /** Imported metadata isn't a YouTube video. Resolve it before handing it to the extractor. */
 object DesktopPlaybackMatch {
-    fun isVideoId(id: String) = !id.startsWith("sp_") && !id.startsWith("spotify:") && Regex("[A-Za-z0-9_-]{11}").matches(id)
+    private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
+    @Volatile private var matchStore: KeyValueStore? = null
 
-    suspend fun videoId(track: Track, search: (suspend (String) -> List<Track>)? = null): String? {
+    fun isSpotifyTrack(id: String) = id.startsWith("sp_") || id.startsWith("spotify:")
+    fun isVideoId(id: String) = !isSpotifyTrack(id) && videoIdPattern.matches(id)
+
+    fun persistSpotifyMatchesTo(store: KeyValueStore) {
+        matchStore = store
+        com.auralis.music.data.network.SpotifyPlatform.matchedVideoId = ::spotifyMatch
+        com.auralis.music.data.network.SpotifyPlatform.rememberMatchedVideoId = ::rememberSpotifyMatch
+    }
+
+    @Synchronized
+    private fun spotifyMatch(id: String): String? {
+        val store = matchStore
+        val key = id.removePrefix("sp_").removePrefix("spotify:track:").removePrefix("spotify:")
+        val saved = store?.getString(key, "")?.takeIf(::isVideoId)
+            ?: return RecordingMatches.matchedVideoIds[id]?.takeIf(::isVideoId)
+        RecordingMatches.matchedVideoIds[id] = saved
+        store?.getString("$key:duration", "")?.toLongOrNull()?.takeIf { it > 0 }
+            ?.let { RecordingMatches.matchedDurations[id] = it }
+        return saved
+    }
+
+    @Synchronized
+    private fun rememberSpotifyMatch(id: String, videoId: String, duration: Long): String {
+        if (!isSpotifyTrack(id) || !isVideoId(videoId)) return videoId
+        spotifyMatch(id)?.let { return it }
+        val key = id.removePrefix("sp_").removePrefix("spotify:track:").removePrefix("spotify:")
+        matchStore?.putStrings(mapOf(key to videoId, "$key:duration" to duration.toString()))
+        RecordingMatches.matchedVideoIds[id] = videoId
+        if (duration > 0) RecordingMatches.matchedDurations[id] = duration
+        return videoId
+    }
+
+    suspend fun videoId(track: Track, preserveRecording: Boolean = false, search: (suspend (String) -> List<Track>)? = null): String? {
+        if (preserveRecording && isVideoId(track.id)) return track.id
         val isCustomSearch = search != null
         val searchFn = search ?: ::searchVideos
-        RecordingMatches.getMatchedVideoId(track.id)?.takeIf(::isVideoId)?.let { cachedId ->
+        if (isSpotifyTrack(track.id)) spotifyMatch(track.id)?.let { return it }
+        RecordingMatches.getMatchedVideoId(track.id)?.takeIf { !isSpotifyTrack(track.id) && isVideoId(it) }?.let { cachedId ->
             if (isCustomSearch) return cachedId
             val check = DesktopStreamResolver.resolveResult(cachedId)
             // A refused network or a spent allowance says nothing about the match: keep it.
@@ -26,16 +62,14 @@ object DesktopPlaybackMatch {
             RecordingMatches.matchedDurations.remove(track.id)
         }
         if (isVideoId(track.id)) return track.id
-        if (!track.id.startsWith("sp_") && !track.id.startsWith("spotify:")) return null
+        if (!isSpotifyTrack(track.id)) return null
         if (!isCustomSearch && stopTrying()) return null
 
         val candidates = searchFn("${track.title} ${track.artist}").filter { isVideoId(it.id) }
 
         if (isCustomSearch) {
             val m = pickCandidate(track, candidates) ?: return null
-            RecordingMatches.matchedVideoIds[track.id] = m.id
-            RecordingMatches.matchedDurations[track.id] = m.duration.toLong()
-            return m.id
+            return rememberSpotifyMatch(track.id, m.id, m.duration)
         }
 
         when (val probe = firstPlayable(track, pickCandidates(track, candidates))) {
@@ -77,12 +111,11 @@ object DesktopPlaybackMatch {
     private suspend fun firstPlayable(track: Track, candidates: List<Track>): Probe {
         for (cand in candidates) {
             if (stopTrying()) return Probe.Stop
-            val result = DesktopStreamResolver.resolveResult(cand.id)
+            val result = DesktopStreamResolver.resolveResult(cand.id, preserveRecording = true)
             if (result.url != null) {
-                RecordingMatches.matchedVideoIds[track.id] = cand.id
-                RecordingMatches.matchedDurations[track.id] = cand.duration.toLong()
+                val pinned = rememberSpotifyMatch(track.id, cand.id, cand.duration)
                 com.auralis.music.util.Log.i("DesktopPlaybackMatch", "Matched '${track.title}' to ${cand.id}")
-                return Probe.Found(cand.id)
+                return Probe.Found(pinned)
             }
             val refused = when (result) {
                 is ResolutionResult.Deferred -> true
@@ -104,7 +137,7 @@ object DesktopPlaybackMatch {
      * recording (title, artist, length, no other version), and remember it for next time.
      */
     suspend fun alternative(track: Track, failedId: String, resolve: suspend (String) -> String?): Pair<String, String>? {
-        if (stopTrying()) return null
+        if (isSpotifyTrack(track.id) || stopTrying()) return null
         val query = "${track.title} ${track.artist}".trim()
         val candidates = (runCatching { searchVideos(query) }.getOrDefault(emptyList()) +
             runCatching { searchVideoCandidates(query) }.getOrDefault(emptyList()))

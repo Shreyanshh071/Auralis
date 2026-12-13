@@ -39,6 +39,7 @@ class ListeningHistoryDeduplicationTest {
         override fun getFavoriteTracksFlow(): Flow<List<TrackEntity>> = kotlinx.coroutines.flow.flowOf(emptyList())
         override suspend fun getFavoriteTracksList(limit: Int): List<TrackEntity> = emptyList()
         override fun isFavoriteFlow(id: String): Flow<Boolean?> = kotlinx.coroutines.flow.flowOf(false)
+        override suspend fun isSavedTrack(id: String): Boolean = false
         override suspend fun setFavorite(id: String, isFavorite: Boolean, addedAt: Long?) {}
         override suspend fun updateThumbnail(id: String, thumbnail: String) {
             storage[id] = storage[id]?.copy(thumbnail = thumbnail) ?: return

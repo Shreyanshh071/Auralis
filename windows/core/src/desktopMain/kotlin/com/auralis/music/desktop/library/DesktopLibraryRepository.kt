@@ -105,6 +105,9 @@ class DesktopLibraryRepository(file: File) : LibraryRepository {
 
     // ── Playlists ──
     override fun getPlaylists(): Flow<List<Playlist>> = playlists.map { list -> list.sortedByDescending { it.createdAt } }
+    fun isSavedTrack(id: String): Boolean =
+        favorites.value.any { it.track.id == id } || playlists.value.any { playlist -> playlist.tracks.any { it.id == id } }
+
     override fun getPlaylist(playlistId: String): Flow<Playlist?> = playlists.map { list -> list.firstOrNull { it.id == playlistId } }
 
     override suspend fun createPlaylist(title: String, description: String?, coverUrl: String?): Playlist {

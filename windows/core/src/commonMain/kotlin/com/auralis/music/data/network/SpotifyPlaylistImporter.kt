@@ -1251,7 +1251,7 @@ class SpotifyPlaylistImporter(
                                   completedCounter.incrementAndGet()
                                   return@withPermit track
                               }
-                              RecordingMatches.getMatchedVideoId(track.id)?.let { preparedId ->
+                              SpotifyPlatform.matchedVideoId(track.id)?.let { preparedId ->
                                   completedCounter.incrementAndGet()
                                   return@withPermit track.copy(id = preparedId,
                                       duration = RecordingMatches.getEffectiveDurationSec(track.id, track.duration))
@@ -1278,14 +1278,14 @@ class SpotifyPlaylistImporter(
 
                             if (topMatch != null) {
                                 Log.i(TAG, "Matched Spotify track '${track.title}' -> '${topMatch.id}' (${topMatch.title})")
-                                SpotifyPlatform.rememberMatchedVideoId(track.id, topMatch.id, topMatch.duration)
+                                val videoId = SpotifyPlatform.rememberMatchedVideoId(track.id, topMatch.id, topMatch.duration)
                                 track.copy(
-                                    id = topMatch.id,
+                                    id = videoId,
                                     // Matching audio must not replace Spotify's release cover
                                     // with a YouTube music-video frame or playlist thumbnail.
                                     // The playback match establishes an audio ID, not release artwork.
                                     thumbnail = track.thumbnail.ifBlank { topMatch.thumbnail },
-                                    duration = if (topMatch.duration > 0) topMatch.duration else track.duration
+                                    duration = RecordingMatches.getEffectiveDurationSec(track.id, track.duration)
                                 )
                             } else {
                                 Log.w(TAG, "No confident match for Spotify track '${track.title}' by '${track.artist}' (${track.duration}s). Preserving Spotify identity.")
@@ -1547,12 +1547,13 @@ object SpotifyPlatform {
     @Volatile var clientSecret: () -> String = { "" }
     /** True while the player is looking up the song being started; matching waits so it starts fast. */
     @Volatile var isPlaybackResolving: () -> Boolean = { false }
-    /** Keeps a Spotify song's matched YouTube recording (the phone also saves it). */
-    @Volatile var rememberMatchedVideoId: (spotifyId: String, youtubeId: String, durationSec: Long) -> Unit = { spotifyId, youtubeId, durationSec ->
+    @Volatile var matchedVideoId: (String) -> String? = RecordingMatches::getMatchedVideoId
+    @Volatile var rememberMatchedVideoId: (spotifyId: String, youtubeId: String, durationSec: Long) -> String = { spotifyId, youtubeId, durationSec ->
         if ((spotifyId.startsWith("sp_") || spotifyId.startsWith("spotify:")) &&
             youtubeId.isNotBlank() && !youtubeId.startsWith("sp_") && !youtubeId.startsWith("spotify:")) {
-            RecordingMatches.matchedVideoIds[spotifyId] = youtubeId
-            if (durationSec > 0L) RecordingMatches.matchedDurations[spotifyId] = durationSec
-        }
+            val existing = RecordingMatches.matchedVideoIds.putIfAbsent(spotifyId, youtubeId)
+            if (existing == null && durationSec > 0L) RecordingMatches.matchedDurations[spotifyId] = durationSec
+            existing ?: youtubeId
+        } else youtubeId
     }
 }

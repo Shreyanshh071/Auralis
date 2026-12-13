@@ -224,6 +224,16 @@ fun main(args: Array<String>) {
             )
         }
 
+        com.auralis.music.desktop.playback.DesktopPlaybackMatch.persistSpotifyMatchesTo(
+            PropertiesFileKeyValueStore(java.io.File(dataDir, "spotify-recording-matches.properties"))
+        )
+        val libraryDeferred = async {
+            com.auralis.music.data.network.YouTubeShortsFilter.classificationStore =
+                PropertiesFileKeyValueStore(java.io.File(dataDir, "youtube-video-classifications.properties"))
+            com.auralis.music.desktop.library.DesktopLibraryRepository(java.io.File(dataDir, "library.json")).also { library ->
+                com.auralis.music.desktop.library.DesktopDownloads.isTrackInLibrary = library::isSavedTrack
+            }
+        }
         val bundledVlc = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") }
         val playbackDeferred = async {
             val player = com.auralis.music.desktop.playback.VlcAudioPlayer.createOrNull(bundledVlc)
@@ -231,7 +241,8 @@ fun main(args: Array<String>) {
                 com.auralis.music.desktop.playback.DesktopPlaybackController(
                     it,
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
-                    volumeStore = PropertiesFileKeyValueStore(java.io.File(dataDir, "playback-volume.properties"))
+                    volumeStore = PropertiesFileKeyValueStore(java.io.File(dataDir, "playback-volume.properties")),
+                    isSavedTrack = libraryDeferred.await()::isSavedTrack
                 )
             }
         }
@@ -239,12 +250,6 @@ fun main(args: Array<String>) {
         com.auralis.music.desktop.playback.DesktopStreamResolver.warmUp()
         com.auralis.music.windows.profile.installSignedInPlayback(java.io.File(dataDir, "cache/zemer-cipher"))
         com.auralis.music.data.network.provider.AmllLyricsSource.indexCacheDir = java.io.File(dataDir, "cache").apply { mkdirs() }
-
-        val libraryDeferred = async {
-            com.auralis.music.data.network.YouTubeShortsFilter.classificationStore =
-                PropertiesFileKeyValueStore(java.io.File(dataDir, "youtube-video-classifications.properties"))
-            com.auralis.music.desktop.library.DesktopLibraryRepository(java.io.File(dataDir, "library.json"))
-        }
 
         val lyricsDeferred = async {
             com.auralis.music.data.local.LyricsProviderChoices.init(java.io.File(dataDir, "lyrics-provider-choices"))

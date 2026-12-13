@@ -10,6 +10,11 @@ class PlaybackMatchTest {
     @Test fun youtubeIdsNeverNeedSearch() = runBlocking {
         assertEquals("HfpR4tAmI7E", DesktopPlaybackMatch.videoId(Track(id = "HfpR4tAmI7E")) { error("Unexpected search") })
     }
+    @Test fun savedVideoKeepsItsIdEvenIfAnotherUploadWasPreviouslyMatched() = runBlocking {
+        val original = RecordingMatches.KNOWN_STUDIO_REPLACEMENTS.keys.first()
+        val track = Track(id = original)
+        assertEquals(original, DesktopPlaybackMatch.videoId(track, preserveRecording = true) { error("Unexpected search") })
+    }
     @Test fun importedTrackMatchesAndCachesRecordingBeforeExtraction() = runBlocking {
         val source = Track(id = "sp_test_match", title = "Love Me Not", artist = "Ravyn Lenae", duration = 213)
         val recording = source.copy(id = "HfpR4tAmI7E")

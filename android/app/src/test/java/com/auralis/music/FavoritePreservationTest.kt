@@ -42,6 +42,8 @@ class FavoritePreservationTest {
         override fun isFavoriteFlow(id: String): Flow<Boolean?> =
             flowOf(storage[id]?.isFavorite)
 
+        override suspend fun isSavedTrack(id: String): Boolean = storage[id]?.isFavorite == true
+
         override suspend fun setFavorite(id: String, isFavorite: Boolean, addedAt: Long?) {
             val existing = storage[id]
             if (existing != null) {

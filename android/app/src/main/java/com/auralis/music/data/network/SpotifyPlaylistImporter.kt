@@ -1277,14 +1277,14 @@ class SpotifyPlaylistImporter(
 
                             if (topMatch != null) {
                                 Log.i(TAG, "Matched Spotify track '${track.title}' -> '${topMatch.id}' (${topMatch.title})")
-                                AudioStreamResolver.rememberMatchedVideoId(track.id, topMatch.id, topMatch.duration)
+                                val videoId = AudioStreamResolver.rememberMatchedVideoId(track.id, topMatch.id, topMatch.duration)
                                 track.copy(
-                                    id = topMatch.id,
+                                    id = videoId,
                                     // Matching audio must not replace Spotify's release cover
                                     // with a YouTube music-video frame or playlist thumbnail.
                                     // The playback match establishes an audio ID, not release artwork.
                                     thumbnail = track.thumbnail.ifBlank { topMatch.thumbnail },
-                                    duration = if (topMatch.duration > 0) topMatch.duration else track.duration
+                                    duration = AudioStreamResolver.getEffectiveDurationSec(track.id, track.duration)
                                 )
                             } else {
                                 Log.w(TAG, "No confident match for Spotify track '${track.title}' by '${track.artist}' (${track.duration}s). Preserving Spotify identity.")

@@ -326,10 +326,11 @@ object AuralisDownloadManager {
             stage = "resolution"
             Log.d(TAG, "Starting download for '${track.title}' (${track.id})")
 
-            val isSpotifyId = track.id.startsWith("sp_") || track.id.startsWith("spotify:")
+            val isSpotifyId = AudioStreamResolver.isSpotifyTrack(track.id)
+            val preserveRecording = AudioStreamResolver.preservesRecording(ctx, track.id)
             var searchFinished = false
             // A music video downloads its audio-only release when Settings asks for it, as playback does.
-            val audioVersionId = if (isSpotifyId) null else
+            val audioVersionId = if (preserveRecording) null else
                 com.auralis.music.data.network.AudioVersionPreference.audioVersionFor(track)
             val mappedId = if (!isSpotifyId) audioVersionId ?: AudioStreamResolver.getMatchedVideoId(track.id) else try {
                 withTimeoutOrNull(15000L) { AudioStreamResolver.matchSpotifyRecording(track).also { searchFinished = true } }
@@ -340,10 +341,11 @@ object AuralisDownloadManager {
                 null
             }
             val youtubeId = if (isSpotifyId) mappedId else audioVersionId ?: track.id
+            val exactRecordingId = youtubeId.takeIf { preserveRecording }
             var ageRestricted = false
             var signedInStreamTried = false
 
-            val cachedLossless = AudioStreamResolver.completeLosslessStream(ctx, track.id, mappedId ?: track.id)
+            val cachedLossless = if (preserveRecording) null else AudioStreamResolver.completeLosslessStream(ctx, track.id, mappedId ?: track.id)
                 ?.takeIf { it.format.equals("FLAC", ignoreCase = true) }
             val cachedKey = cachedLossless?.let {
                 AudioStreamResolver.completeLosslessKey(ctx, it.url, track.id, mappedId ?: track.id)
@@ -351,7 +353,7 @@ object AuralisDownloadManager {
             stage = "transfer"
             var losslessDownloaded = cachedLossless != null && cachedKey != null &&
                 SongCache.copyCompleteTrack(ctx, cachedLossless.url, cachedKey, temporary) && hasFlacSignature(temporary)
-            if (!losslessDownloaded) {
+            if (!preserveRecording && !losslessDownloaded) {
                 val lossless = withTimeoutOrNull(20_000L) {
                     AudioStreamResolver.resolveLosslessSource(
                         ctx, track.id, mappedId, track.title, track.artist, track.duration
@@ -365,6 +367,7 @@ object AuralisDownloadManager {
 
             val sources = listOf(
                 StreamSource("memory cache", 1000L) {
+                    if (preserveRecording) return@StreamSource null
                     // A swapped video's own cached stream is the video's sound: skip it.
                     listOfNotNull(audioVersionId ?: track.id, mappedId).distinct().firstNotNullOfOrNull { id ->
                         AudioStreamResolver.getCachedStream(id)
@@ -373,6 +376,7 @@ object AuralisDownloadManager {
                     }
                 },
                 StreamSource("resolver", 20000L) {
+                    if (preserveRecording && exactRecordingId == null) return@StreamSource null
                     AudioStreamResolver.resolveAudioStream(
                         videoId = track.id,
                         title = track.title,
@@ -381,7 +385,8 @@ object AuralisDownloadManager {
                         context = ctx,
                         duration = track.duration,
                         retryFailedExtraction = true,
-                        allowLossless = false
+                        allowLossless = false,
+                        exactRecordingId = exactRecordingId
                     )
                 },
                 // InnerTube /player API (bypasses NewPipe cipher issues); VISIONOS opens what NewPipe can't
@@ -411,7 +416,7 @@ object AuralisDownloadManager {
                 },
                 // Search-based alternative (finds same song under different video ID)
                 StreamSource("alternative search", 15000L) {
-                    if (track.title.isBlank()) return@StreamSource null
+                    if (preserveRecording || track.title.isBlank()) return@StreamSource null
                     AudioStreamResolver.resolveNonRestrictedAlternative(
                         title = track.title,
                         artist = track.artist,

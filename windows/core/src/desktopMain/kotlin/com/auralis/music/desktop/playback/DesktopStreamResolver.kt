@@ -110,8 +110,8 @@ object DesktopStreamResolver {
     /** The link already known for [videoId], without asking YouTube; null when there's none. */
     fun cachedUrl(videoId: String): String? = cachedResource(videoId)?.url
 
-    fun cachedResource(videoId: String): PlaybackResource? {
-        val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
+    fun cachedResource(videoId: String, preserveRecording: Boolean = false): PlaybackResource? {
+        val target = if (preserveRecording) videoId else RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         val profile = profileKey
         return linkCache(profile).get(target, profile, RouteScope.current())?.takeIf { !hostBlocked(it.url) }
     }
@@ -182,8 +182,8 @@ object DesktopStreamResolver {
         resolveResult(videoId, priority).url
 
     suspend fun resolveResult(videoId: String, priority: RequestPriority = RequestPriority.FOREGROUND,
-        refresh: Boolean = false): ResolutionResult {
-        val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
+        refresh: Boolean = false, preserveRecording: Boolean = false): ResolutionResult {
+        val target = if (preserveRecording) videoId else RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         if (!DesktopPlaybackMatch.isVideoId(target)) return ResolutionResult.Failed(PlaybackFailure(FailureCategory.CONTENT_UNAVAILABLE, "resolve", detail = "not a YouTube video"))
         val profile = profileKey
         val route = RouteScope.current()
@@ -376,11 +376,11 @@ object DesktopStreamResolver {
      * is invalid; refreshing a link leaves that shared session intact.
      */
     fun refreshBlocking(videoId: String, failedUrl: String? = null, failure: PlaybackFailure? = null,
-        budget: RequestBudget? = null): String? {
-        val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
+        budget: RequestBudget? = null, preserveRecording: Boolean = false): String? {
+        val target = if (preserveRecording) videoId else RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         synchronized(refreshLocks.computeIfAbsent(target) { Any() }) {
             // Another caller already refreshed past the failed link.
-            cachedResource(target)?.takeIf { failedUrl != null && it.url != failedUrl }?.let { return it.url }
+            cachedResource(target, preserveRecording = true)?.takeIf { failedUrl != null && it.url != failedUrl }?.let { return it.url }
             for (cache in listOf(links, accountLinks)) {
                 failedUrl?.let { cache.removeIfUrl(target, it) } ?: cache.remove(target)
             }
@@ -388,7 +388,7 @@ object DesktopStreamResolver {
             // Repeated media 403s do not establish that the shared visitor session is bad.
             // Do not disrupt other lookups by resetting it automatically.
             val context: kotlin.coroutines.CoroutineContext = budget?.let { PlaybackIntentContext(it) } ?: kotlin.coroutines.EmptyCoroutineContext
-            return runBlocking(context) { resolveResult(videoId, RequestPriority.FOREGROUND, refresh = true).url }
+            return runBlocking(context) { resolveResult(target, RequestPriority.FOREGROUND, refresh = true, preserveRecording = true).url }
         }
     }
 
