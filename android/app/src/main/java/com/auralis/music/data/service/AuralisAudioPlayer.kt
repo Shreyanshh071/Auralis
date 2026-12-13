@@ -1,5 +1,7 @@
 package com.auralis.music.data.service
 
+import com.auralis.music.studio.SoundStudio
+import com.auralis.music.studio.StudioProcessor
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -42,7 +44,14 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private val appContext = context.applicationContext
     val youTubeEngine = YouTubeAudioEngine(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val spatialAudioController = SpatialAudioController()
+    private val studio = SoundStudio.get(appContext)
+    val playbackSpeed = studio.bank.map { it.current.tempo.speed }
+        .stateIn(scope, SharingStarted.Eagerly, studio.bank.value.current.tempo.speed)
+
+    fun setPlaybackSpeed(speed: Float) {
+        if (speed.isFinite()) studio.update { copy(tempo = tempo.copy(speed = speed.coerceIn(.1f, 8f))) }
+    }
+
     private val settingsDataStore = com.auralis.music.data.datastore.SettingsDataStore(appContext)
     private var settingsLoaded = false
     private var runtimeSettings = com.auralis.music.domain.model.PlayerSettings()
@@ -52,6 +61,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private val connectedAudioDevices = mutableSetOf<Int>()
     private val audioDeviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesAdded(devices: Array<out android.media.AudioDeviceInfo>) {
+            studio.refreshOutput(_isSpeakerForced.value)
             val newBluetoothOutput = devices.any { device ->
                 device.id !in connectedAudioDevices && device.isSink && device.type in setOf(
                     android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
@@ -69,6 +79,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         }
 
         override fun onAudioDevicesRemoved(devices: Array<out android.media.AudioDeviceInfo>) {
+            studio.refreshOutput(_isSpeakerForced.value)
             connectedAudioDevices.removeAll(devices.map { it.id }.toSet())
         }
     }
@@ -150,10 +161,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             com.auralis.music.data.network.NetworkClientProvider.okHttpClient
         ).setUserAgent("Mozilla/5.0").setDefaultRequestProperties(mapOf("Accept" to "*/*"))
         val sources = androidx.media3.datasource.DefaultDataSource.Factory(appContext, SongCache.dataSourceFactory(appContext, http))
+        val effects = StudioProcessor(studio.fx)
         val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
                 androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false).setAudioProcessors(arrayOf(filter)).build()
+                    .setEnableFloatOutput(false).setAudioProcessors(arrayOf(filter, effects)).build()
         }
         return ExoPlayer.Builder(appContext, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(appContext).setDataSourceFactory(sources))
@@ -164,6 +176,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 setHandleAudioBecomingNoisy(false)
                 setPreferredAudioDevice(preferredAudioDevice)
                 setWakeMode(C.WAKE_MODE_NETWORK)
+                addListener(object : Player.Listener {
+                    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = effects.tags.update(tracks)
+                })
                 volume = 0f
             }
     }
@@ -317,6 +332,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     fun routeAudio(toSpeaker: Boolean) {
         transitionController?.cancel()
         _isSpeakerForced.value = toSpeaker
+        studio.refreshOutput(toSpeaker)
         val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
         try {
             val outputs = audioManager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
@@ -381,6 +397,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val effects = StudioProcessor(studio.fx)
         val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,
@@ -388,9 +405,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 enableAudioTrackPlaybackParams: Boolean
             ): androidx.media3.exoplayer.audio.AudioSink? {
                 return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(audioLeadingSilenceProcessor, transitionFilter))
+                    .setAudioProcessors(arrayOf(audioLeadingSilenceProcessor, transitionFilter, effects))
                     .build()
             }
         }
@@ -559,9 +576,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         }
                     }
 
-                    override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                        spatialAudioController.attachAudioSession(audioSessionId)
-                    }
+                    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = effects.tags.update(tracks)
 
                     override fun onPlayerError(error: PlaybackException) {
                         if (!isUsingExoPlayer) return
@@ -728,6 +743,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 }
             }
         }
+        scope.launch {
+            var initial = true
+            studio.bank.map { it.current.tempo }.distinctUntilChanged().collect { tempo ->
+                if (!initial || tempo != com.auralis.music.studio.Tempo()) {
+                    transitionController?.cancel(resetAttempt = true)
+                    exoPlayer.playbackParameters = androidx.media3.common.PlaybackParameters(tempo.speed, tempo.pitch)
+                }
+                initial = false
+            }
+        }
         // Observe preferences for the lifetime of the existing player, including background playback.
         connectedAudioDevices.addAll(audioManager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).map { it.id })
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -740,6 +765,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 val transitionsChanged = runtimeSettings.crossfadeEnabled != settings.crossfadeEnabled ||
                     runtimeSettings.automixEnabled != settings.automixEnabled ||
                     runtimeSettings.crossfadeSeconds != settings.crossfadeSeconds ||
+                    runtimeSettings.automixMaxBeats != settings.automixMaxBeats ||
                     runtimeSettings.skipGaplessAlbums != settings.skipGaplessAlbums || runtimeSettings.skipSilence != settings.skipSilence
                 if (transitionsChanged) transitionController?.cancel(resetAttempt = true)
                 if (runtimeSettings.automixEnabled && !settings.automixEnabled) transitionController?.stopAnalysis()
@@ -1456,13 +1482,6 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             Log.d("AuralisPlayback", "[Settings] Skip silence set to: $enabled")
         }
     }
-
-    fun setSpatialAudioEnabled(enabled: Boolean) {
-        spatialAudioController.setSpatialAudioEnabled(enabled)
-        Log.d("AuralisPlayback", "[Settings] Spatial Audio set to: $enabled")
-    }
-
-    fun isSpatialAudioEnabled(): Boolean = spatialAudioController.isSpatialAudioEnabled()
 
     fun prewarmTracks(tracks: List<Track>) {
         scope.launch(Dispatchers.IO) {

@@ -25,9 +25,12 @@ class PlayerPreferencesPersistenceTest {
             store.setSkipGaplessAlbums(false)
             store.setSkipSilence(true)
             assertTrue(store.settingsFlow.first().crossfadeEnabled)
+            assertEquals(16, store.settingsFlow.first().automixMaxBeats)
+            store.setAutomixMaxBeats(8)
             store.setAutomixEnabled(true)
             val automatic = store.settingsFlow.first()
             assertTrue(automatic.automixEnabled)
+            assertEquals(8, automatic.automixMaxBeats)
             assertFalse(automatic.crossfadeEnabled)
             assertEquals(12f, automatic.crossfadeSeconds, 0f)
             assertFalse(automatic.skipGaplessAlbums)
@@ -58,6 +61,7 @@ class PlayerPreferencesPersistenceTest {
         for (enabled in listOf(false, true)) {
             val writerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val writer = SettingsDataStore(PreferenceDataStoreFactory.create(scope = writerScope) { file })
+            writer.setAutomixMaxBeats(4)
             writer.setPersistentQueue(enabled)
             writer.setAutoLoadMore(enabled)
             writer.setStopMusicOnTaskClear(enabled)
@@ -71,6 +75,7 @@ class PlayerPreferencesPersistenceTest {
             try {
                 val reader = SettingsDataStore(PreferenceDataStoreFactory.create(scope = readerScope) { file })
                 val settings = reader.settingsFlow.first()
+                assertEquals(4, settings.automixMaxBeats)
                 assertEquals(enabled, settings.persistentQueue)
                 assertEquals(enabled, settings.autoLoadMore)
                 assertEquals(enabled, settings.stopMusicOnTaskClear)

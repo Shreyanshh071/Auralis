@@ -1,0 +1,43 @@
+Sound Studio uses audio processing code and presets from Mochy Music and its contributors.
+https://github.com/realidkroo/Mochy-Music/tree/eec41918224f968cede8ac1e8f64cc7b5055fe0b
+Licensed under GNU GPL version 3, as is Auralis. See LICENSE in the source tree.
+Adapted on 2026-12-13 for Auralis Android. Changes include the Media3 integration,
+storage, JNI names, built-in effects only mixer and a new user interface.
+
+3. PROGENITOR 2 REVERB / sndfilter (MIT License)
+=======================================================================
+
+From sndfilter (https://github.com/voidqk/sndfilter) with JamesDSP changes.
+Copyright (c) 2016 Sean Connelly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+=======================================================================
+6. MIT MEDIA LAB KEMAR HRTF DATASET
+=======================================================================
+
+stage_hrtf.bin is derived from the MIT Media Lab KEMAR compact HRTF set
+(Bill Gardner and Keith Martin, 1994, MIT Media Laboratory).
+Copyright (c) 1994 by the MIT Media Laboratory.
+Provided free with no restrictions on research or commercial use, with
+attribution to the authors.
+
+
+=======================================================================

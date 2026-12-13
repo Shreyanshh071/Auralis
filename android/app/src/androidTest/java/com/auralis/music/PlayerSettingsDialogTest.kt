@@ -30,7 +30,7 @@ class PlayerSettingsDialogTest {
             compose.runOnUiThread { compose.activity.setContent {
                 val settings by store.settingsFlow.collectAsState(initial = original)
                 MaterialTheme {
-                    SettingsScreen(settings, {}, {}, {}, {}, {}, {}, {}, {})
+                    SettingsScreen(settings, {}, {}, {}, {}, {}, {}, {})
                 }
             } }
             compose.onNodeWithText("Player and audio").performClick()

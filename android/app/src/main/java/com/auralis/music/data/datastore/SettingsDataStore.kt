@@ -31,6 +31,7 @@ class SettingsDataStore internal constructor(private val dataStore: DataStore<Pr
         val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
         val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         val CROSSFADE_SECONDS = floatPreferencesKey("crossfade_seconds")
+        val AUTOMIX_MAX_BEATS = intPreferencesKey("automix_max_beats")
         val AUTOMIX_ENABLED = booleanPreferencesKey("automix_enabled")
         val SKIP_GAPLESS_ALBUMS = booleanPreferencesKey("skip_gapless_albums")
         val PERSISTENT_QUEUE = booleanPreferencesKey("persistent_queue")
@@ -68,6 +69,7 @@ class SettingsDataStore internal constructor(private val dataStore: DataStore<Pr
                 skipSilence = preferences[SKIP_SILENCE] ?: false,
                 crossfadeEnabled = preferences[CROSSFADE_ENABLED] ?: false,
                 crossfadeSeconds = (preferences[CROSSFADE_SECONDS] ?: 5f).let { if (it.isFinite()) it.coerceIn(1f, 12f) else 5f },
+                automixMaxBeats = (preferences[AUTOMIX_MAX_BEATS] ?: 16).coerceIn(4, 16),
                 automixEnabled = preferences[AUTOMIX_ENABLED] ?: false,
                 skipGaplessAlbums = preferences[SKIP_GAPLESS_ALBUMS] ?: true,
                 persistentQueue = preferences[PERSISTENT_QUEUE] ?: true,
@@ -97,6 +99,7 @@ class SettingsDataStore internal constructor(private val dataStore: DataStore<Pr
             preferences[SKIP_SILENCE] = settings.skipSilence
             preferences[CROSSFADE_ENABLED] = settings.crossfadeEnabled && !settings.automixEnabled
             preferences[CROSSFADE_SECONDS] = settings.crossfadeSeconds.let { if (it.isFinite()) it.coerceIn(1f, 12f) else 5f }
+            preferences[AUTOMIX_MAX_BEATS] = settings.automixMaxBeats.coerceIn(4, 16)
             preferences[AUTOMIX_ENABLED] = settings.automixEnabled
             preferences[SKIP_GAPLESS_ALBUMS] = settings.skipGaplessAlbums
             preferences[PERSISTENT_QUEUE] = settings.persistentQueue
@@ -144,6 +147,10 @@ class SettingsDataStore internal constructor(private val dataStore: DataStore<Pr
             it[AUTOMIX_ENABLED] = enabled
             if (enabled) it[CROSSFADE_ENABLED] = false
         }
+    }
+
+    suspend fun setAutomixMaxBeats(beats: Int) {
+        dataStore.edit { it[AUTOMIX_MAX_BEATS] = beats.coerceIn(4, 16) }
     }
 
     suspend fun setCrossfadeSeconds(seconds: Float) {

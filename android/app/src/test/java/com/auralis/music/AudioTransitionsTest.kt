@@ -18,6 +18,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AudioTransitionsTest {
+    @Test fun studioPreviewUsesBeatLimitAndPlaybackRate() {
+        for (beats in listOf(4, 8, 16)) {
+            val plan = com.auralis.music.ui.screens.exampleMix(beats)
+            assertEquals(AutoMixStyle.DJ_BLEND, plan.style)
+            assertEquals(beats * 500L, plan.fadeMs)
+            assertTrue(plan.bassSwap)
+            assertEquals(120f, 124 * AudioTransitionPolicy.incomingRate(plan.incomingPlaybackRate, 0f), .001f)
+            assertEquals(1f, AudioTransitionPolicy.incomingRate(plan.incomingPlaybackRate, 1f), .001f)
+        }
+    }
+
+
     private class Fixture(val scope: TestScope, analysis: AutoMixAnalyzer? = null) {
         val primary = mockk<ExoPlayer>(relaxed = true)
         val secondary = mockk<ExoPlayer>(relaxed = true)

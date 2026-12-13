@@ -2057,7 +2057,6 @@ fun AuralisApp(
                     onAudioQualityChange = { obtainPlayerViewModel().updateAudioQuality(it) },
                     onToggleGaplessPlayback = { obtainPlayerViewModel().toggleGaplessPlayback(it) },
                     onToggleSkipSilence = { obtainPlayerViewModel().toggleSkipSilence(it) },
-                    onToggleSpatialAudio = { obtainPlayerViewModel().toggleSpatialAudio(it) },
                     onClearCache = {
                         com.auralis.music.data.network.AudioStreamResolver.clearCache()
                         com.auralis.music.ui.theme.ArtworkPaletteCache.clear()

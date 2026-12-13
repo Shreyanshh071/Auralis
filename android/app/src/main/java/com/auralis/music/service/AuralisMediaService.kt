@@ -18,7 +18,6 @@ import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.media3.common.ForwardingPlayer
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -1077,7 +1076,7 @@ class AuralisMediaService : MediaLibraryService() {
                 }
                 CUSTOM_COMMAND_SET_SPEED -> {
                     val speed = args.getFloat(EXTRA_SPEED_VALUE, 1.0f)
-                    session.player.playbackParameters = PlaybackParameters(speed)
+                    audioPlayer.setPlaybackSpeed(speed)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }

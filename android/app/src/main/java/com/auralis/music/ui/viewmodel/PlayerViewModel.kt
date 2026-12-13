@@ -654,7 +654,6 @@ class PlayerViewModel(
                 audioPlayer?.setAudioQuality(settings.audioQuality)
                 audioPlayer?.setGaplessEnabled(settings.gaplessPlayback)
                 audioPlayer?.setSkipSilenceEnabled(settings.skipSilence)
-                audioPlayer?.setSpatialAudioEnabled(settings.spatialAudio)
             }
         }
     }
@@ -674,12 +673,6 @@ class PlayerViewModel(
     fun toggleSkipSilence(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setSkipSilence(enabled)
-        }
-    }
-
-    fun toggleSpatialAudio(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setSpatialAudio(enabled)
         }
     }
 

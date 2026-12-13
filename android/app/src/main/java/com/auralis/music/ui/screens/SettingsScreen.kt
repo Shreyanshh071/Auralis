@@ -47,7 +47,6 @@ fun SettingsScreen(
     onAudioQualityChange: (AudioQuality) -> Unit,
     onToggleGaplessPlayback: (Boolean) -> Unit,
     onToggleSkipSilence: (Boolean) -> Unit,
-    onToggleSpatialAudio: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onNavigateToAccount: () -> Unit,
     onDismiss: () -> Unit,
@@ -143,7 +142,8 @@ fun SettingsScreen(
                     SettingsDialogType.PLAYER_AUDIO -> {
                         var showQualityPicker by remember { mutableStateOf(false) }
                         var showLosslessSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-                        val losslessPush = rememberPushProgress(showLosslessSources)
+                        var showStudio by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                        val losslessPush = rememberPushProgress(showLosslessSources || showStudio)
 
                         Box(Modifier.fillMaxSize()) {
                             SettingsPage(
@@ -154,6 +154,9 @@ fun SettingsScreen(
                             ) {
                             item(key = "group_player") {
                                 SettingsGroup(str(R.string.player)) {
+                                    SettingsNavRow(Icons.Default.GraphicEq, "Sound Studio", "Audio effects, playback speed, and song transitions") {
+                                        showStudio = true
+                                    }
                                     SettingsRow(
                                         icon = Icons.Default.HighQuality,
                                         title = str(R.string.streaming_quality),
@@ -239,37 +242,11 @@ fun SettingsScreen(
                                             checked = false, onCheckedChange = null
                                         )
                                     }
-                                    SettingsSwitchRow(Icons.Default.SurroundSound, str(R.string.t_3d_spatial_soundstage), str(R.string.android_audio_virtualization_when_suppor), settings.spatialAudio, onToggleSpatialAudio)
                                     SettingsSwitchRow(Icons.Default.GraphicEq, str(R.string.gapless_playback), str(R.string.preload_the_next_track_for_smoother_tran), settings.gaplessPlayback, onToggleGaplessPlayback)
                                     SettingsSwitchRow(Icons.Default.FastForward, str(R.string.skip_silence), str(R.string.skip_quiet_passages_during_playback), settings.skipSilence, onToggleSkipSilence)
                                     val preferAudioOnly by com.auralis.music.data.network.AudioVersionPreference.enabled.collectAsState()
                                     SettingsSwitchRow(Icons.Default.MusicNote, str(R.string.prefer_audio_only_versions), str(R.string.prefer_audio_only_versions_description), preferAudioOnly,
                                         com.auralis.music.data.network.AudioVersionPreference::setEnabled)
-                                }
-                            }
-                            item(key = "group_audio_transitions") {
-                                SettingsGroup(str(R.string.audio_transitions)) {
-                                    SettingsSwitchRow(Icons.Default.BlurOn, str(R.string.audio_crossfade), str(R.string.audio_crossfade_description), settings.crossfadeEnabled && !settings.automixEnabled, { enabled ->
-                                        settingsScope.launch { settingsStore.setCrossfadeEnabled(enabled) }
-                                    })
-                                    SettingsSwitchRow(Icons.Default.AutoAwesome, str(R.string.audio_automix), str(R.string.audio_automix_description), settings.automixEnabled, { enabled ->
-                                        settingsScope.launch { settingsStore.setAutomixEnabled(enabled) }
-                                    })
-                                    if (settings.crossfadeEnabled && !settings.automixEnabled) {
-                                        var seconds by remember(settings.crossfadeSeconds) { mutableFloatStateOf(settings.crossfadeSeconds) }
-                                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                            Text(str(R.string.audio_crossfade_duration, seconds.toInt()), fontWeight = FontWeight.SemiBold)
-                                            Slider(value = seconds, onValueChange = { seconds = it }, valueRange = 1f..12f, steps = 10,
-                                                onValueChangeFinished = { settingsScope.launch { settingsStore.setCrossfadeSeconds(seconds) } })
-                                        }
-                                    }
-                                    if (settings.crossfadeEnabled || settings.automixEnabled) {
-                                        SettingsSwitchRow(Icons.Default.Album, str(R.string.skip_gapless_albums), str(R.string.skip_gapless_albums_description), settings.skipGaplessAlbums, { enabled ->
-                                            settingsScope.launch { settingsStore.setSkipGaplessAlbums(enabled) }
-                                        })
-                                        Text(str(R.string.audio_transitions_availability), modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                            color = onSurfaceVariant, fontSize = 12.sp)
-                                    }
                                 }
                             }
                             item(key = "group_queue") {
@@ -300,6 +277,11 @@ fun SettingsScreen(
                             }
                         }
 
+                            AuralisPushedPage(page = if (showStudio) Unit else null) {
+                                CompositionLocalProvider(LocalSettingsSection provides SettingsSection(Icons.Default.GraphicEq, null)) {
+                                    SoundStudioScreen { showStudio = false }
+                                }
+                            }
                             AuralisPushedPage(page = if (showLosslessSources) Unit else null) {
                                 LosslessSourcesScreen(onDismiss = { showLosslessSources = false })
                             }
