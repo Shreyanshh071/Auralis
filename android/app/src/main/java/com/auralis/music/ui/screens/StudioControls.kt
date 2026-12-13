@@ -47,14 +47,18 @@ internal fun StudioTitle(title: String, action: @Composable () -> Unit = {}) {
 @Composable
 internal fun StudioSwitch(title: String, on: Boolean, change: (Boolean) -> Unit) {
     StudioTitle(title) {
-        Switch(checked = on, onCheckedChange = change, modifier = Modifier.semantics { contentDescription = title })
+        com.auralis.music.ui.components.AuralisSwitch(checked = on, onCheckedChange = change, modifier = Modifier.semantics { contentDescription = title })
     }
 }
 
 @Composable
 internal fun StudioAction(label: String, selected: Boolean = false, click: () -> Unit) {
-    val fill by animateColorAsState(if (selected) MaterialTheme.dynamicPrimary else MaterialTheme.colorScheme.onSurface.copy(.07f), label = "Fill")
-    val ink by animateColorAsState(if (selected) (if (fill.luminance() > .42f) Color.Black else Color.White) else MaterialTheme.colorScheme.onSurface, label = "Ink")
+    val motion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val fill by animateColorAsState(
+        if (selected) MaterialTheme.dynamicPrimary else MaterialTheme.colorScheme.onSurface.copy(.07f),
+        motion.control(), label = "Fill"
+    )
+    val ink by animateColorAsState(if (selected) (if (fill.luminance() > .42f) Color.Black else Color.White) else MaterialTheme.colorScheme.onSurface, motion.control(), label = "Ink")
     Surface(onClick = click, color = fill, contentColor = ink, shape = RoundedCornerShape(15.dp)) {
         Text(label, Modifier.padding(horizontal = 14.dp, vertical = 11.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }

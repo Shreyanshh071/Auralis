@@ -1,11 +1,12 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.theme.InterfaceMotion
+import com.auralis.music.ui.theme.LocalInterfaceMotion
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -129,8 +130,8 @@ internal fun LazyListState.playlistHeaderScrollPx(): Float {
 }
 
 /** The hero cover's scroll look: it trails the page (parallax), swells a touch, dims and blurs. */
-internal fun Modifier.playlistHeroDrift(state: LazyListState): Modifier =
-    graphicsLayer {
+internal fun Modifier.playlistHeroDrift(state: LazyListState, motion: InterfaceMotion): Modifier =
+    if (motion.reduced) this else graphicsLayer {
         val height = size.height.coerceAtLeast(1f)
         val scrolled = state.playlistHeaderScrollPx().coerceAtMost(height)
         val f = scrolled / height
@@ -139,7 +140,7 @@ internal fun Modifier.playlistHeroDrift(state: LazyListState): Modifier =
         scaleX = swell
         scaleY = swell
         alpha = 1f - 0.55f * f
-        val blur = 26f * f
+        val blur = if (motion.blurEnabled) (26f * f).roundToInt().toFloat() else 0f
         renderEffect = if (blur > 0.5f) BlurEffect(blur, blur) else null
     }
 
@@ -148,7 +149,7 @@ internal fun Modifier.playlistHeroDrift(state: LazyListState): Modifier =
  * look with [rowLayer], passing their rank on screen (0 = first row shown).
  */
 @Stable
-internal class PlaylistCascade(private val scope: CoroutineScope) {
+internal class PlaylistCascade(private val scope: CoroutineScope, private val motion: InterfaceMotion) {
     private val clock = Animatable(1f)
     /** First list index of the ripple: rows above it are already in place. */
     var baseIndex by mutableStateOf(0)
@@ -157,11 +158,12 @@ internal class PlaylistCascade(private val scope: CoroutineScope) {
         private set
 
     fun play(fromIndex: Int = 0, includeHeader: Boolean = true) {
+        if (motion.reduced) return
         baseIndex = fromIndex
         includesHeader = includeHeader
         scope.launch {
             clock.snapTo(0f)
-            clock.animateTo(1f, tween(TOTAL_MS, easing = LinearEasing))
+            clock.animateTo(1f, tween(motion.duration(TOTAL_MS), easing = LinearEasing))
         }
     }
 
@@ -185,7 +187,8 @@ internal class PlaylistCascade(private val scope: CoroutineScope) {
 @androidx.compose.runtime.Composable
 internal fun rememberPlaylistCascade(): PlaylistCascade {
     val scope = rememberCoroutineScope()
-    return remember(scope) { PlaylistCascade(scope) }
+    val motion = LocalInterfaceMotion.current
+    return remember(scope, motion) { PlaylistCascade(scope, motion) }
 }
 
 /** A row's part in the ripple: it rises a little, fades in and comes up to full size. */
@@ -215,10 +218,10 @@ internal fun CollapsedArtworkTitle(
 ) {
     // 0 = tucked behind the back button, 1 = fully out. It swells out of the button's right side
     // on a soft spring (a touch of overshoot) and shrinks back into it.
+    val motion = LocalInterfaceMotion.current
     val reveal by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (visible) spring(dampingRatio = 0.68f, stiffness = 340f)
-            else tween(230, easing = FastOutSlowInEasing),
+        animationSpec = if (visible) motion.travel(.001f) else motion.control(),
         label = "titleChipReveal"
     )
     if (reveal <= 0.001f && !visible) return

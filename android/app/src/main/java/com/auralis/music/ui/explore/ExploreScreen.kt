@@ -234,6 +234,7 @@ fun ExploreScreen(
         onAlbumClick(album)
     }
 
+    val detailMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
     val artworkOpening = LocalDetailArtworkMotion.current?.opening
 
@@ -289,6 +290,7 @@ fun ExploreScreen(
             detailPageTransition(
                 isBack = isNavigatingBack,
                 reducedMotion = reducedDetailMotion,
+                motion = detailMotion,
                 hasArtworkOpening = artworkOpening?.let {
                     (if (it.reversing) initialState else targetState) == it.key
                 } == true

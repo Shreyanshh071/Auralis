@@ -25,7 +25,7 @@ internal fun SoundStudioScreen(back: () -> Unit) {
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler { if (page != null) page = null else back() }
     Box(Modifier.fillMaxSize()) {
-        SettingsPage("Sound Studio", back, progressiveBlur = true) {
+        SettingsPage("Sound Studio", back, progressiveBlur = true, predictiveBack = page == null) {
             item { StudioPresets(studio) }
             item {
                 StudioPanel {
@@ -71,7 +71,7 @@ private fun ReverbPanel(studio: SoundStudio, s: StudioSettings) {
     StudioPanel {
         StudioSwitch("Reverb", r.enabled) { studio.update { copy(reverb = reverb.copy(enabled = it)) } }
         StudioMotion(Motion.Reflection, s)
-        AnimatedVisibility(r.enabled) {
+        SettingsReveal(r.enabled) {
             Column {
                 val list = ReverbPresets.All
                 StudioChoices(list.map { it.name }, list.indexOfFirst { it.id == r.presetId }) {
@@ -101,7 +101,7 @@ private fun OrbitPanel(studio: SoundStudio, s: StudioSettings) {
     StudioPanel {
         StudioSwitch("8D rotation", o.enabled) { edit { copy(enabled = it) } }
         StudioMotion(Motion.Orbit, s)
-        AnimatedVisibility(o.enabled) {
+        SettingsReveal(o.enabled) {
             Column {
                 StudioTitle("Orbit") { TextButton(onClick = { edit { EightDParams(true) } }) { Text("Reset") } }
                 StudioChoices(listOf("Chill", "Balanced", "Extreme"), modes.indexOf(o)) { edit { modes[it] } }
@@ -128,7 +128,7 @@ private fun DynamicsPanel(studio: SoundStudio, s: StudioSettings) {
     StudioPanel {
         StudioSwitch("Loudness", l.enabled) { edit { copy(enabled = it) } }
         StudioMotion(Motion.Dynamics, s)
-        AnimatedVisibility(l.enabled) {
+        SettingsReveal(l.enabled) {
             Column {
                 StudioChoices(listOf("Gentle", "Punchy", "Night mode", "Max"), modes.indexOf(l)) { edit { modes[it] } }
                 Spacer(Modifier.height(12.dp))
@@ -137,7 +137,7 @@ private fun DynamicsPanel(studio: SoundStudio, s: StudioSettings) {
             }
         }
         StudioSwitch("Audio normalization", s.normalize) { studio.update { copy(normalize = it) } }
-        AnimatedVisibility(s.normalize) {
+        SettingsReveal(s.normalize) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 StudioHint("ReplayGain uses track or album tags. Untagged streams use a running loudness estimate.")
                 StudioChoices(listOf("Track", "Album"), s.replay.mode.ordinal) {
@@ -159,7 +159,7 @@ private fun SpatialPanel(studio: SoundStudio, s: StudioSettings) {
     StudioPanel {
         StudioSwitch("Spatial audio", p.enabled) { edit { copy(enabled = it) } }
         StudioMotion(Motion.Stereo, s)
-        AnimatedVisibility(p.enabled) {
+        SettingsReveal(p.enabled) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (s.room.playsOn(route.speakerFor(s.room))) StudioHint("The 3D room takes priority. Turn it off to hear these settings.")
                 StudioChoices(listOf("Crossfeed", "Speakers"), p.mode.ordinal) { edit { copy(mode = SpatialMode.entries[it]) } }
@@ -236,7 +236,7 @@ private fun TempoPanel(studio: SoundStudio, s: StudioSettings) {
             StudioAction("+") { speed(t.speed + .05f) }
         }
         StudioSwitch("Preserve pitch", t.preserve) { studio.update { copy(tempo = tempo.copy(preserve = it)) } }
-        AnimatedVisibility(t.preserve) {
+        SettingsReveal(t.preserve) {
             StudioSlider("Pitch", t.semitones.toFloat(), -12f..12f, "${t.semitones} semitones") {
                 studio.update { copy(tempo = tempo.copy(semitones = it.roundToInt())) }
             }
@@ -253,7 +253,7 @@ private fun VolumePanel(studio: SoundStudio, s: StudioSettings) {
         StudioSwitch("Exponential volume", curve.enabled) { edit { copy(enabled = it) } }
         StudioMotion(Motion.Volume, s)
         StudioSlider("App volume", s.volume) { studio.update { copy(volume = it) } }
-        AnimatedVisibility(curve.enabled) {
+        SettingsReveal(curve.enabled) {
             Column {
                 val powers = listOf(1.6f, 2.2f, 3.2f)
                 StudioChoices(listOf("Gentle", "Exponential", "Steep"), powers.indexOf(curve.exponent)) { edit { copy(exponent = powers[it]) } }

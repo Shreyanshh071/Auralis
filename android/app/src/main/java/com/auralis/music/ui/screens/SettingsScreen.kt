@@ -7,13 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,6 +75,7 @@ fun SettingsScreen(
         SettingsPage(
             progressiveBlur = true,
             title = str(R.string.settings),
+            predictiveBack = activeDialog == null && !showImportedLyrics,
             onBack = onDismiss,
             modifier = Modifier.auralisPushParent(sectionPush)
         ) {
@@ -134,7 +128,7 @@ fun SettingsScreen(
         }
 
         // ── FULL-PAGE SECTIONS ──
-        AuralisPushedPage(page = pagedSection) { section ->
+        AuralisPushedPage(page = pagedSection, parent = sectionPush) { section ->
             androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSection provides sectionStyle(section)) {
                 when (section) {
                     SettingsDialogType.APPEARANCE -> AppearanceScreen(onDismiss = { activeDialog = null })
@@ -148,6 +142,7 @@ fun SettingsScreen(
                         Box(Modifier.fillMaxSize()) {
                             SettingsPage(
                                 title = str(R.string.player_and_audio),
+                                predictiveBack = !showStudio && !showLosslessSources,
                                 onBack = { activeDialog = null },
                                 modifier = Modifier.auralisPushParent(losslessPush),
                                 progressiveBlur = true
@@ -163,7 +158,7 @@ fun SettingsScreen(
                                         subtitle = com.auralis.music.ui.i18n.UiLabels.of(settings.audioQuality.displayName),
                                         onClick = { showQualityPicker = !showQualityPicker }
                                     ) {
-                                        val rotation by androidx.compose.animation.core.animateFloatAsState(if (showQualityPicker) 180f else 0f, tween(220), label = "qualityChevron")
+                                        val rotation by androidx.compose.animation.core.animateFloatAsState(if (showQualityPicker) 180f else 0f, com.auralis.music.ui.theme.LocalInterfaceMotion.current.control(), label = "qualityChevron")
                                         Icon(
                                             Icons.Default.ExpandMore,
                                             null,
@@ -171,17 +166,7 @@ fun SettingsScreen(
                                             modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = rotation }
                                         )
                                     }
-                                    AnimatedVisibility(
-                                        visible = showQualityPicker,
-                                        enter = fadeIn(animationSpec = tween(220)) + expandVertically(
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                            expandFrom = Alignment.Top
-                                        ),
-                                        exit = fadeOut(animationSpec = tween(160)) + shrinkVertically(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                            shrinkTowards = Alignment.Top
-                                        )
-                                    ) {
+                                    SettingsReveal(showQualityPicker) {
                                         Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                             AudioQuality.values().forEach { q ->
                                                 val isSel = settings.audioQuality == q
@@ -277,7 +262,7 @@ fun SettingsScreen(
                             }
                         }
 
-                            AuralisPushedPage(page = if (showStudio) Unit else null) {
+                            AuralisPushedPage(page = if (showStudio) Unit else null, parent = losslessPush) {
                                 CompositionLocalProvider(LocalSettingsSection provides SettingsSection(Icons.Default.GraphicEq, null)) {
                                     SoundStudioScreen { showStudio = false }
                                 }

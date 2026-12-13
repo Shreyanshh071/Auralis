@@ -13,6 +13,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.preferencesDataStore
 import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.MotionPreferences
+import com.auralis.music.domain.model.MotionStyle
 import com.auralis.music.domain.model.ImmersiveBlendTarget
 import com.auralis.music.domain.model.LyricsAnimationMode
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,13 @@ class AppearanceSettingsDataStore(
             }
 
             return AppearanceSettings(
+                motion = MotionPreferences(
+                    style = MotionStyle.entries.find { it.name == preferences[MOTION_STYLE] } ?: defaults.motion.style,
+                    speed = preferences[MOTION_SPEED]?.takeIf { it.isFinite() }?.coerceIn(.5f, 2f) ?: 1f,
+                    touchFeedback = preferences[MOTION_TOUCH] ?: defaults.motion.touchFeedback,
+                    elementBlur = preferences[MOTION_BLUR] ?: defaults.motion.elementBlur,
+                    reduced = preferences[MOTION_REDUCED] ?: defaults.motion.reduced
+                ),
                 highRefreshRate = preferences[HIGH_REFRESH_RATE] ?: defaults.highRefreshRate,
                 landscapeScaling = preferences[LANDSCAPE_SCALING] ?: defaults.landscapeScaling,
                 dynamicTheme = preferences[DYNAMIC_THEME] ?: defaults.dynamicTheme,
@@ -166,6 +175,12 @@ class AppearanceSettingsDataStore(
             )
         }
 
+        private val MOTION_STYLE = stringPreferencesKey("motion_style")
+        private val MOTION_SPEED = floatPreferencesKey("motion_speed")
+        private val MOTION_TOUCH = booleanPreferencesKey("motion_touch")
+        private val MOTION_BLUR = booleanPreferencesKey("motion_blur")
+        private val MOTION_REDUCED = booleanPreferencesKey("motion_reduced")
+
         // Theme
         val HIGH_REFRESH_RATE = booleanPreferencesKey("high_refresh_rate")
         val LANDSCAPE_SCALING = booleanPreferencesKey("landscape_scaling")
@@ -239,6 +254,22 @@ class AppearanceSettingsDataStore(
         val SHOW_MONTHLY_MOST_PLAYLIST = booleanPreferencesKey("show_monthly_most_playlist")
         val SHOW_CACHED_PLAYLIST = booleanPreferencesKey("show_cached_playlist")
         val SHOW_UPLOADED_PLAYLIST = booleanPreferencesKey("show_uploaded_playlist")
+    }
+
+    // Update only motion keys, so a simultaneous style or speed change cannot overwrite its neighbour.
+    suspend fun editMotion(transform: MotionPreferences.() -> MotionPreferences) {
+        try {
+            dataStore.edit { preferences ->
+                val motion = fromPreferences(preferences).motion.transform()
+                preferences[MOTION_STYLE] = motion.style.name
+                preferences[MOTION_SPEED] = motion.speed
+                preferences[MOTION_TOUCH] = motion.touchFeedback
+                preferences[MOTION_BLUR] = motion.elementBlur
+                preferences[MOTION_REDUCED] = motion.reduced
+            }
+        } catch (error: IOException) {
+            android.util.Log.e("AppearanceSettings", "Failed to save motion preferences", error)
+        }
     }
 
     val settingsFlow: Flow<AppearanceSettings> = dataStore.data

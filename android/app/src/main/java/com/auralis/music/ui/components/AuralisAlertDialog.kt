@@ -4,6 +4,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -30,7 +31,9 @@ internal fun AuralisAlertDialog(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
-        modifier = if (glass != null) modifier.liquidGlassDialog(glass, DialogShape, pageView) else modifier,
+        modifier = modifier.surfaceEntrance().then(
+            if (glass != null) Modifier.liquidGlassDialog(glass, DialogShape, pageView) else Modifier
+        ),
         dismissButton = dismissButton,
         title = title,
         text = text,

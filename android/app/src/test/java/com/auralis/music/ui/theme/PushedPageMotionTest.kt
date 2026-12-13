@@ -66,7 +66,7 @@ class PushedPageMotionTest {
     }
 
     @Test
-    fun pushOpensOver200msAndPopReversesFromTheVisiblePosition() = runTest {
+    fun pushSettlesSmoothlyAndPopReversesFromTheVisiblePosition() = runTest {
         val h = Harness(this, reducedMotion = false)
         try {
             h.frame()
@@ -88,12 +88,14 @@ class PushedPageMotionTest {
             h.pushed.value = false
             h.frame(0)
             assertEquals(before, h.value(), 0.02f)
-            repeat(20) { h.frame() }
+            repeat(30) { h.frame() }
             assertEquals(0f, h.value())
 
-            // A full push lands in ~200ms (the reference page transition), well within 20 frames.
+            // The page is almost in place after 240 ms. Allow the spring tail to settle.
             h.pushed.value = true
             repeat(16) { h.frame() }
+            assertTrue(h.value() in .93f..1f)
+            repeat(14) { h.frame() }
             assertEquals(1f, h.value())
         } finally {
             h.close()

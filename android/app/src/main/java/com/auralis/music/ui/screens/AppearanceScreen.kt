@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -125,6 +126,7 @@ fun AppearanceScreen(
     }
 
     var activeDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<AppearanceDialogType?>(null) }
+    var showMotion by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showThemeAndColors by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showLyricsSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val spotifySignedIn by com.auralis.music.data.network.SpotifySession.signedIn.collectAsState()
@@ -132,7 +134,9 @@ fun AppearanceScreen(
     var showSpotifySignIn by remember { mutableStateOf(false) }
 
     androidx.activity.compose.BackHandler(enabled = true) {
-        if (showSpotifySignIn) {
+        if (showMotion) {
+            showMotion = false
+        } else if (showSpotifySignIn) {
             showSpotifySignIn = false
         } else if (activeDialog != null) {
             activeDialog = null
@@ -176,11 +180,12 @@ fun AppearanceScreen(
     val onPrimary = MaterialTheme.colorScheme.onPrimary
 
     // Theme & colours pushes over this page instead of replacing it on one frame.
-    val themePush = rememberPushProgress(showThemeAndColors || showLyricsSettings || showSpotifySignIn)
+    val themePush = rememberPushProgress(showMotion || showThemeAndColors || showLyricsSettings || showSpotifySignIn)
 
     SettingsPage(
         progressiveBlur = true,
         title = str(R.string.appearance),
+        predictiveBack = !showThemeAndColors && !showLyricsSettings && !showSpotifySignIn && !showMotion && activeDialog == null,
         onBack = onDismiss,
         modifier = modifier.auralisPushParent(themePush)
     ) {
@@ -198,6 +203,11 @@ fun AppearanceScreen(
                     subtitle = str(launcherIcon.label),
                     onClick = { activeDialog = AppearanceDialogType.APP_ICON }
                 )
+                SettingsNavRow(
+                    Icons.Default.Animation,
+                    "Motion & animations",
+                    if (settings.motion.reduced) "Reduced motion" else "${settings.motion.style.label} · ${speedLabel(settings.motion.speed)}"
+                ) { showMotion = true }
                 if (com.auralis.music.ui.glass.supportsProgressiveHeaderBlur(settings)) {
                     AppearanceSwitchItem(
                         icon = Icons.Default.VisibilityOff,
@@ -258,7 +268,7 @@ fun AppearanceScreen(
                     isChecked = settings.pureBlackMiniPlayer,
                     onCheckedChange = { update { copy(pureBlackMiniPlayer = it) } }
                 )
-                if (!expandedMiniPlayer) {
+                SettingsReveal(!expandedMiniPlayer) {
                     AppearanceClickableItem(
                         icon = Icons.Default.GridView,
                         title = str(R.string.mini_player_background_style),
@@ -360,7 +370,7 @@ fun AppearanceScreen(
                     isChecked = settings.animatedCovers,
                     onCheckedChange = { update { copy(animatedCovers = it) } }
                 )
-                if (settings.animatedCovers) {
+                SettingsReveal(settings.animatedCovers) {
                     val source = com.auralis.music.ui.player.CanvasSource.from(settings.animatedCoverSource)
                     AppearanceClickableItem(
                         icon = Icons.Default.Image,
@@ -394,7 +404,7 @@ fun AppearanceScreen(
                         else update { copy(spotifyAccountCanvas = on) }
                     }
                 )
-                if (settings.animatedCovers || settings.spotifyCanvas) {
+                SettingsReveal(settings.animatedCovers || settings.spotifyCanvas) {
                     AppearanceSwitchItem(
                         icon = Icons.Default.Image,
                         title = "Load Canvas and animated covers on Wi-Fi only",
@@ -494,6 +504,12 @@ fun AppearanceScreen(
                     onCheckedChange = { update { copy(showMonthlyMostPlaylist = it) } }
                 )
             }
+        }
+    }
+
+    AuralisPushedPage(page = if (showMotion) Unit else null, parent = themePush) {
+        MotionSettingsScreen(settings.motion, onBack = { showMotion = false }) { transform ->
+            activityScope.launch { dataStore.editMotion(transform) }
         }
     }
 

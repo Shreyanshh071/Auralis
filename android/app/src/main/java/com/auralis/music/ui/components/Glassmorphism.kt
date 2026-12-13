@@ -120,12 +120,13 @@ fun Modifier.tactileBounce(
 ): Modifier {
     if (!enabled) return this
 
-    val reducedMotion = LocalReducedMotion.current
+    val profile = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val reducedMotion = LocalReducedMotion.current || !profile.touchEnabled
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) scaleDown else 1f,
-        animationSpec = if (isPressed) AuralisSpring.TactilePress else AuralisSpring.TactileRelease,
+        animationSpec = if (isPressed) profile.press else profile.release,
         label = "tactileBounceScale"
     )
 

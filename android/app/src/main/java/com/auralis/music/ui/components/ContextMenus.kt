@@ -7,10 +7,6 @@ import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -312,7 +308,8 @@ fun GlassContextMenu(
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
-    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val motion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val blurSupported = motion.blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // Where the dialog's full-screen root sits on screen, and its size. The dialog window's first
     // layout is at the default dialog size, before it stretches to full screen; animating then
@@ -324,7 +321,7 @@ fun GlassContextMenu(
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            progress.animateTo(0f, motion.control())
             after()
             onDismiss()
         }
@@ -344,7 +341,7 @@ fun GlassContextMenu(
             last = now
         }
         if (!closing) {
-            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+            progress.animateTo(1f, motion.travel(.001f))
         }
     }
 
@@ -352,8 +349,9 @@ fun GlassContextMenu(
     if (blurSupported) {
         val maxBlurPx = with(density) { 26.dp.toPx() }
         LaunchedEffect(pageView) {
-            snapshotFlow { progress.value.coerceIn(0f, 1f) }.collect { p ->
-                val radius = maxBlurPx * p
+            // Only recreate the window effect when the visible radius changes.
+            snapshotFlow { (progress.value.coerceIn(0f, 1f) * 16).toInt() }.collect { step ->
+                val radius = maxBlurPx * step / 16f
                 pageView.setRenderEffect(
                     if (radius < 0.5f) null
                     else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)

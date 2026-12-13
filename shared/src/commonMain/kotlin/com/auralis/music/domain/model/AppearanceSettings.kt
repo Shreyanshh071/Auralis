@@ -81,12 +81,23 @@ data class AppearanceSettings(
     val showWeeklyMostPlaylist: Boolean = false,
     val showMonthlyMostPlaylist: Boolean = false,
     val showCachedPlaylist: Boolean = true,
-    val showUploadedPlaylist: Boolean = true
+    val showUploadedPlaylist: Boolean = true,
+    val motion: MotionPreferences = MotionPreferences()
 ) {
     /** Only Spicy Lyrics keeps the experimental view; every other style uses the Vivi Music port. */
     val shouldUseExperimentalLyrics: Boolean
         get() = LyricsAnimationMode.fromDisplayName(lyricsAnimation) == LyricsAnimationMode.SPICY_LYRICS
 }
+
+enum class MotionStyle { SMOOTH, EXPRESSIVE, SNAPPY }
+
+data class MotionPreferences(
+    val style: MotionStyle = MotionStyle.SMOOTH,
+    val speed: Float = 1f,
+    val touchFeedback: Boolean = true,
+    val elementBlur: Boolean = true,
+    val reduced: Boolean = false
+)
 
 enum class ImmersiveBlendTarget {
     PLAY_PAUSE,

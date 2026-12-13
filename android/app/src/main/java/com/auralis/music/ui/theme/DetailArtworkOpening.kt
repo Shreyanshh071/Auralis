@@ -164,6 +164,7 @@ internal fun detailArtworkArrival(key: String, corner: Dp, active: Boolean, scri
 internal fun DetailArtworkOverlay(modifier: Modifier = Modifier) {
     val motion = LocalDetailArtworkMotion.current ?: return
     val opening = motion.opening ?: return
+    val travelMs = LocalInterfaceMotion.current.duration(DetailArtworkDurationMillis)
     val target = opening.target
     val density = LocalDensity.current
     var overlayOrigin by remember(opening) { mutableStateOf<Offset?>(null) }
@@ -173,7 +174,7 @@ internal fun DetailArtworkOverlay(modifier: Modifier = Modifier) {
             // several frames on a busy device and must not cancel an accepted transition.
             if (withTimeoutOrNull(2000L) { snapshotFlow { opening.target }.first { it != null } } != null) {
                 snapshotFlow { opening.overlayDrawn }.first { it }
-                val duration = (DetailArtworkDurationMillis * (1f - opening.progress.value)).toInt()
+                val duration = (travelMs * (1f - opening.progress.value)).toInt()
                 opening.progress.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
             }
         } finally {

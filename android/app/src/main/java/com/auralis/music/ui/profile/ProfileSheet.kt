@@ -262,7 +262,7 @@ fun ProfileSheet(
         error = authUiState.deleteAccountError, onConfirm = onDeleteAccount,
         onDismiss = { if (!authUiState.isDeletingAccount) showDeleteDialog = false })
 
-    AuralisPushedPage(page = subPage) { page ->
+    AuralisPushedPage(page = subPage, parent = subPagePush) { page ->
         when (page) {
             ProfileSubPage.IMPORT_PLAYLISTS -> com.auralis.music.ui.screens.ImportPlaylistsScreen(
                 onDismiss = { isImportPlaylistsOpen = false },

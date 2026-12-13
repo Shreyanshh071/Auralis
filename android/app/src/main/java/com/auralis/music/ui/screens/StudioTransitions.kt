@@ -87,9 +87,10 @@ internal fun exampleMix(maxBeats: Int): AutoMixPlan {
 
 @Composable
 private fun TransitionGraph(duration: Long, enabled: Boolean, plan: AutoMixPlan? = null) {
-    var playing by remember(enabled) { mutableStateOf(enabled) }
+    val autoplay = enabled && !com.auralis.music.ui.theme.LocalReducedMotion.current
+    var playing by remember(autoplay) { mutableStateOf(autoplay) }
     var progress by remember(enabled) { mutableFloatStateOf(if (enabled) 0f else .35f) }
-    LaunchedEffect(playing, duration) {
+    LaunchedEffect(playing, duration, enabled, autoplay) {
         if (!playing) return@LaunchedEffect
         while (true) {
             if (progress >= 1f) progress = 0f
@@ -111,7 +112,13 @@ private fun TransitionGraph(duration: Long, enabled: Boolean, plan: AutoMixPlan?
     val outgoing = MaterialTheme.dynamicPrimary
     val incoming = MaterialTheme.colorScheme.tertiary
     val ink = MaterialTheme.colorScheme.onSurface
-    val (outGain, inGain) = AudioTransitionPolicy.gains(progress)
+    // Keep the playhead at display refresh rate. Text only needs to update as its values change.
+    val readout by remember(enabled, autoplay, duration) {
+        derivedStateOf {
+            if (playing) (progress * duration / 50f).toInt() * 50f / duration else progress
+        }
+    }
+    val (outGain, inGain) = AudioTransitionPolicy.gains(readout)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("Current ${outGain.percent()}", color = outgoing, style = MaterialTheme.typography.labelLarge)
         Text("Next ${inGain.percent()}", color = incoming, style = MaterialTheme.typography.labelLarge)
@@ -123,8 +130,8 @@ private fun TransitionGraph(duration: Long, enabled: Boolean, plan: AutoMixPlan?
             progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
             setProgress { seek(it); true }
         }
-        .pointerInput(enabled) { detectTapGestures { seek(it.x / size.width) } }
-        .pointerInput(enabled) {
+        .pointerInput(enabled, autoplay) { detectTapGestures { seek(it.x / size.width) } }
+        .pointerInput(enabled, autoplay) {
             detectHorizontalDragGestures { change, _ -> seek(change.position.x / size.width) }
         }) {
         val h = size.height - 22.dp.toPx()
@@ -164,10 +171,11 @@ private fun TransitionGraph(duration: Long, enabled: Boolean, plan: AutoMixPlan?
                 close()
             }, ink)
         }
+        val (currentGain, nextGain) = AudioTransitionPolicy.gains(progress)
         drawLine(ink, point(progress, 0f), point(progress, 1f), 1.5.dp.toPx())
-        drawCircle(outgoing, 5.dp.toPx(), point(progress, outGain))
-        drawCircle(incoming, 5.dp.toPx(), point(progress, inGain))
+        drawCircle(outgoing, 5.dp.toPx(), point(progress, currentGain))
+        drawCircle(incoming, 5.dp.toPx(), point(progress, nextGain))
     }
-    val tempo = if (plan == null) "" else " · Next ${(124 * AudioTransitionPolicy.incomingRate(plan.incomingPlaybackRate, progress)).pretty()} BPM"
-    StudioHint("Drag to scrub · ${(progress * duration / 1000f).pretty()} s$tempo")
+    val tempo = if (plan == null) "" else " · Next ${(124 * AudioTransitionPolicy.incomingRate(plan.incomingPlaybackRate, readout)).pretty()} BPM"
+    StudioHint("Drag to scrub · ${(readout * duration / 1000f).pretty()} s$tempo")
 }

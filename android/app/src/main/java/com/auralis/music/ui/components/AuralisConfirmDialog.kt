@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -62,6 +63,7 @@ internal fun AuralisConfirmDialog(
     BasicAlertDialog(onDismissRequest = { if (dismissEnabled) onDismiss() }) {
         Column(
             modifier = Modifier
+                .surfaceEntrance()
                 .fillMaxWidth()
                 .then(
                     if (glass != null) Modifier.liquidGlassDialog(glass, shape, pageView)

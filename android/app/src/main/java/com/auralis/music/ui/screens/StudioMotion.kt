@@ -36,8 +36,9 @@ internal fun StudioMotion(kind: Motion, s: StudioSettings) {
     }
     val strength = animateFloatAsState(if (on) 1f else .28f, tween(400), label = "Depth")
     val exponent = animateFloatAsState(if (s.curve.enabled) s.curve.exponent else 1f, label = "Response")
-    val clock = rememberInfiniteTransition(label = "Preview")
-    val phase = clock.animateFloat(0f, 2f * PI.toFloat(),
+    val phase = if (com.auralis.music.ui.theme.LocalReducedMotion.current || !on || kind == Motion.Volume) {
+        androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(.9f) }
+    } else rememberInfiniteTransition(label = "Preview").animateFloat(0f, 2f * PI.toFloat(),
         infiniteRepeatable(tween(when (kind) {
             Motion.Orbit -> (1000 / s.orbit.rotationSpeedHz).roundToInt()
             Motion.Tempo -> (3600 / s.tempo.speed).roundToInt()

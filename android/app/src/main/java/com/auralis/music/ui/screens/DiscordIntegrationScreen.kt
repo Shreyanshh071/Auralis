@@ -129,7 +129,14 @@ fun DiscordIntegrationScreen(
         }
     }
 
-    SettingsPage(progressiveBlur = true, title = str(R.string.discord_integration), onBack = onDismiss) {
+    SettingsPage(
+        progressiveBlur = true,
+        title = str(R.string.discord_integration),
+        predictiveBack = !showStatusDialog && !showIntervalDialog && !showActivityNameDialog &&
+            !showActivityDetailsDialog && !showActivityStateDialog && !showActivityTypeDialog &&
+            !showLargeImageDialog && !showLargeTextDialog && !showSmallImageDialog,
+        onBack = onDismiss
+    ) {
             item(key = "discord_account", contentType = "account") {
                 SettingsGroup(null) {
                     Row(
@@ -610,7 +617,9 @@ fun DiscordIntegrationScreen(
                         }
                     }
                 },
-                onDismiss = { showIntervalDialog = false }
+                onDismiss = {
+                    if (!showCustomIntervalDialog) showIntervalDialog = false
+                }
             )
         }
     }
@@ -743,70 +752,19 @@ private fun DiscordOptionPickerBottomSheet(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = CARD_BG,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 12.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(PEACH_ACCENT.copy(alpha = 0.5f))
-            )
-        },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = TEXT_PRIMARY,
-                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
-            )
-
+    com.auralis.music.ui.components.AuralisOptionSheet(
+        onDismiss = onDismiss,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+    ) { close ->
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             options.forEach { option ->
-                val isSelected = option.equals(selected, ignoreCase = true)
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = if (isSelected) PEACH_ACCENT else PILL_BG,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clickable {
-                            onSelect(option)
-                            onDismiss()
-                        }
+                com.auralis.music.ui.components.AuralisOptionRow(
+                    label = com.auralis.music.ui.i18n.UiLabels.of(option),
+                    selected = option.equals(selected, ignoreCase = true)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = com.auralis.music.ui.i18n.UiLabels.of(option),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) BUTTON_DARK_TEXT else TEXT_PRIMARY,
-                            fontSize = 16.sp
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = BUTTON_DARK_TEXT,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                    close {
+                        onSelect(option)
+                        onDismiss()
                     }
                 }
             }

@@ -3,6 +3,12 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.glass.SettingsHeaderBackdrop
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import com.auralis.music.ui.theme.LocalInterfaceMotion
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,9 +115,11 @@ internal fun SettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     progressiveBlur: Boolean = false,
+    predictiveBack: Boolean = false,
     actions: @Composable RowScope.(backdrop: Backdrop) -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
+    com.auralis.music.ui.theme.PageBackGesture(predictiveBack, onBack)
     val background = MaterialTheme.dynamicBackground
     val section = LocalSettingsSection.current
     val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
@@ -323,12 +331,16 @@ internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String,
 
 @Composable
 internal fun SettingsRowIcon(icon: ImageVector, busy: Boolean) {
-    if (busy) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.dynamicPrimary, strokeWidth = 2.dp)
+    androidx.compose.animation.Crossfade(
+        targetState = busy, animationSpec = LocalInterfaceMotion.current.fade, label = "Row status"
+    ) { loading ->
+        if (loading) {
+            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.dynamicPrimary, strokeWidth = 2.dp)
+            }
+        } else {
+            SettingsBadge(icon)
         }
-    } else {
-        SettingsBadge(icon)
     }
 }
 
@@ -343,12 +355,16 @@ private fun SettingsRowText(title: String, subtitle: String?, modifier: Modifier
         )
         if (!subtitle.isNullOrBlank()) {
             Spacer(Modifier.height(1.dp))
-            Text(
-                text = subtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp
-            )
+            androidx.compose.animation.Crossfade(
+                targetState = subtitle, animationSpec = LocalInterfaceMotion.current.fade, label = "Setting value"
+            ) { value ->
+                Text(
+                    text = value,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
         }
     }
 }
@@ -428,4 +444,19 @@ internal fun SettingsSwitchRow(
             interactionSource = interactions
         )
     }
+}
+
+
+@Composable
+internal fun SettingsReveal(visible: Boolean, content: @Composable () -> Unit) {
+    val motion = LocalInterfaceMotion.current
+    if (motion.reduced) {
+        if (visible) content()
+        return
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(motion.control(), expandFrom = Alignment.Top) + fadeIn(motion.fade),
+        exit = shrinkVertically(motion.control(), shrinkTowards = Alignment.Top) + fadeOut(motion.fade)
+    ) { content() }
 }

@@ -1,12 +1,19 @@
 package com.auralis.music.ui.theme
 
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
@@ -30,18 +37,46 @@ import androidx.compose.ui.input.pointer.pointerInput
 // so they used to swap in and out on a single frame. This applies NavHost-style
 // push/pop to them with the same tokens the Explore/Library detail stack uses:
 // the page slides in from +1/8 width while the parent drifts to -1/8, both
-// fading over 200ms; back reverses it.
+// fading together. Back reverses the movement.
 // ============================================================================
 
-private const val PushDurationMillis = 200
+internal class PushProgress(private val push: State<Float>) : State<Float> {
+    val backGesture = Animatable(0f)
+    override val value: Float get() = push.value * (1f - backGesture.value * .65f)
+}
 
-/** 0 -> 1 while a page is pushed over its parent. Read it only from [auralisPushParent]. */
+private val LocalPushProgress = compositionLocalOf<PushProgress?> { null }
+
 @Composable
-fun rememberPushProgress(pushed: Boolean): State<Float> = animateFloatAsState(
-    targetValue = if (pushed) 1f else 0f,
-    animationSpec = if (LocalReducedMotion.current) snap() else tween(PushDurationMillis, easing = FastOutSlowInEasing),
-    label = "pushProgress"
-)
+internal fun rememberPushProgress(pushed: Boolean): PushProgress {
+    val progress = animateFloatAsState(
+        targetValue = if (pushed) 1f else 0f,
+        animationSpec = if (LocalReducedMotion.current) snap() else LocalInterfaceMotion.current.progress,
+        label = "pushProgress"
+    )
+    val state = remember(progress) { PushProgress(progress) }
+    LaunchedEffect(pushed) {
+        if (pushed) state.backGesture.snapTo(0f)
+    }
+    return state
+}
+
+/** A cancelled system gesture springs back without changing the destination. */
+@Composable
+internal fun PageBackGesture(enabled: Boolean, onBack: () -> Unit) {
+    val gesture = LocalPushProgress.current?.backGesture ?: return
+    val motion = LocalInterfaceMotion.current
+    val scope = rememberCoroutineScope()
+    PredictiveBackHandler(enabled = enabled && !motion.reduced) { events ->
+        try {
+            events.collect { gesture.snapTo(it.progress.coerceIn(0f, 1f)) }
+            onBack()
+        } catch (cancelled: CancellationException) {
+            scope.launch { gesture.animateTo(0f, motion.progress) }
+            throw cancelled
+        }
+    }
+}
 
 /**
  * Parent side of the push: drifts left and fades out while a page covers it.
@@ -54,7 +89,7 @@ fun Modifier.auralisPushParent(progress: State<Float>): Modifier = composed {
     background(MaterialTheme.colorScheme.background).graphicsLayer {
         val p = progress.value
         translationX = -size.width / 8f * p
-        alpha = 1f - p
+        alpha = 1f - p * p
     }
 }
 
@@ -63,11 +98,13 @@ fun Modifier.auralisPushParent(progress: State<Float>): Modifier = composed {
  * and backward-exit. Page -> page (About -> Updater) is a forward push.
  */
 @Composable
-fun <T : Any> AuralisPushedPage(
+internal fun <T : Any> AuralisPushedPage(
     page: T?,
+    parent: PushProgress? = null,
     modifier: Modifier = Modifier,
     content: @Composable (T) -> Unit
 ) {
+    val activePage by rememberUpdatedState(page)
     val forwardEnter = auralisDetailForwardEnter()
     val forwardExit = auralisDetailForwardExit()
     val backwardExit = auralisDetailBackwardExit()
@@ -94,11 +131,20 @@ fun <T : Any> AuralisPushedPage(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .then(
+                        if (parent == null) Modifier else Modifier.graphicsLayer {
+                            val drag = parent.backGesture.value
+                            translationX = size.width * .10f * drag
+                            alpha = 1f - .45f * drag
+                        }
+                    )
                     .pointerInput(Unit) {
                         awaitPointerEventScope { while (true) awaitPointerEvent() }
                     }
             ) {
-                currentContent(current)
+                CompositionLocalProvider(LocalPushProgress provides parent?.takeIf { current == activePage }) {
+                    currentContent(current)
+                }
             }
         }
     }

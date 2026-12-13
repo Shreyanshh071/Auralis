@@ -463,6 +463,7 @@ fun LibraryScreen(
     val detailForwardExit = auralisDetailForwardExit()
     val detailBackwardEnter = auralisDetailBackwardEnter()
     val detailBackwardExit = auralisDetailBackwardExit()
+    val detailMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
     val artworkOpening = artworkMotion?.opening
 
@@ -489,6 +490,7 @@ fun LibraryScreen(
                 detailPageTransition(
                     isBack = depth(targetState) < depth(initialState),
                     reducedMotion = reducedDetailMotion,
+                    motion = detailMotion,
                     hasArtworkOpening = artworkOpening?.let { artwork ->
                         val route = if (artwork.reversing) initialState else targetState
                         route?.removePrefix("playlist_")?.let(::playlistArtworkKey) == artwork.key
@@ -2282,7 +2284,8 @@ private fun PlaylistDetailView(
     // under it with a gap that grows as the header folds away.
     // Every part of the open / close (field, backing, gap, header fold) shares one duration and
     // curve, so nothing finishes early and drags the rest.
-    val searchMotionMs = 420
+    val playlistMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val searchMotionMs = playlistMotion.duration(420)
     val searchEasing = com.auralis.music.ui.theme.AuralisEasing.Standard
     val searchBarBacking by animateFloatAsState(if (glassHero && isSearchActive) 1f else 0f, tween(searchMotionMs, easing = searchEasing), label = "searchBarBacking")
     val searchBarGap by animateDpAsState(if (glassHero && isSearchActive) 58.dp else 0.dp, tween(searchMotionMs, easing = searchEasing), label = "searchBarGap")
@@ -2334,13 +2337,13 @@ private fun PlaylistDetailView(
             // The search field grows out of the search button.
             AnimatedVisibility(
                 visible = isSearchActive,
-                enter = fadeIn(tween(240, delayMillis = 40, easing = searchEasing)) +
+                enter = fadeIn(tween(playlistMotion.duration(240), delayMillis = playlistMotion.duration(40), easing = searchEasing)) +
                     expandHorizontally(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.End, clip = false) +
                     scaleIn(tween(searchMotionMs, easing = searchEasing), initialScale = 0.9f,
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
-                exit = fadeOut(tween(180, easing = searchEasing)) +
-                    shrinkHorizontally(tween(340, easing = searchEasing), shrinkTowards = Alignment.End, clip = false) +
-                    scaleOut(tween(340, easing = searchEasing), targetScale = 0.9f,
+                exit = fadeOut(tween(playlistMotion.duration(180), easing = searchEasing)) +
+                    shrinkHorizontally(tween(playlistMotion.duration(340), easing = searchEasing), shrinkTowards = Alignment.End, clip = false) +
+                    scaleOut(tween(playlistMotion.duration(340), easing = searchEasing), targetScale = 0.9f,
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             ) {
@@ -2362,7 +2365,7 @@ private fun PlaylistDetailView(
                 modifier = Modifier.size(46.dp).tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
                 // The magnifier turns into the close mark instead of swapping in one frame.
-                Crossfade(isSearchActive, animationSpec = tween(260, easing = searchEasing), label = "searchIcon") { active ->
+                Crossfade(isSearchActive, animationSpec = tween(playlistMotion.duration(260), easing = searchEasing), label = "searchIcon") { active ->
                     Icon(
                         imageVector = if (active) Icons.Default.Close else Icons.Default.Search,
                         contentDescription = str(R.string.search),
@@ -2425,9 +2428,9 @@ private fun PlaylistDetailView(
                         AnimatedVisibility(
                             visible = !isSearchActive,
                             enter = expandVertically(tween(searchMotionMs, easing = searchEasing), expandFrom = Alignment.Top) +
-                                fadeIn(tween(300, delayMillis = 60, easing = searchEasing)),
+                                fadeIn(tween(playlistMotion.duration(300), delayMillis = playlistMotion.duration(60), easing = searchEasing)),
                             exit = shrinkVertically(tween(searchMotionMs, easing = searchEasing), shrinkTowards = Alignment.Top) +
-                                fadeOut(tween(220, easing = searchEasing)) +
+                                fadeOut(tween(playlistMotion.duration(220), easing = searchEasing)) +
                                 scaleOut(tween(searchMotionMs, easing = searchEasing), targetScale = 0.92f,
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
                             // Spans the full screen width: the animation clips to its own bounds, and
@@ -2464,7 +2467,7 @@ private fun PlaylistDetailView(
                                         }
                                     }
                                     // Trails the page as it scrolls, softening as it goes.
-                                    .playlistHeroDrift(playlistListState)
+                                    .playlistHeroDrift(playlistListState, playlistMotion)
                                     .background(CARD_DARK_BG)
                                     .layerBackdrop(heroBackdrop)
                             } else Modifier

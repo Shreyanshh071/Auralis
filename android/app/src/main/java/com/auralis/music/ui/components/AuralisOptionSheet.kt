@@ -30,8 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import com.auralis.music.ui.theme.LocalInterfaceMotion
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -64,7 +70,21 @@ internal fun AuralisOptionSheet(
     val pageView = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val close: (() -> Unit) -> Unit = { after -> scope.launch { sheetState.hide(); after() } }
+    val motion = LocalInterfaceMotion.current
+    var closing by remember { mutableStateOf(false) }
+    val close: (() -> Unit) -> Unit = { after ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                try {
+                    if (!motion.reduced) sheetState.hide()
+                    after()
+                } finally {
+                    closing = false
+                }
+            }
+        }
+    }
     val foreground = glass?.let { glassContentColor(it.isDark) } ?: MaterialTheme.colorScheme.onSurface
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -98,7 +118,7 @@ internal fun AuralisOptionSheet(
             Spacer(Modifier.height(16.dp))
             Box(Modifier.padding(horizontal = 10.dp)) { title() }
             Spacer(Modifier.height(14.dp))
-            content(close)
+            Column(Modifier.surfaceEntrance(fromBottom = true)) { content(close) }
         }
     }
 }
@@ -108,7 +128,13 @@ internal fun AuralisOptionSheet(
 internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.dynamicPrimary
     val foreground = androidx.compose.material3.LocalContentColor.current
-    val fill by animateColorAsState(if (selected) accent.copy(alpha = .2f) else Color.Transparent, label = "optionFill")
+    val motion = LocalInterfaceMotion.current
+    val mark = androidx.compose.animation.core.animateFloatAsState(
+        if (selected) 1f else 0f, motion.control(), label = "Selection"
+    )
+    val fill by animateColorAsState(
+        if (selected) accent.copy(alpha = .2f) else Color.Transparent, motion.control(), label = "optionFill"
+    )
     Row(
         Modifier
             .fillMaxWidth()
@@ -121,6 +147,10 @@ internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> U
         Box(
             Modifier
                 .size(24.dp)
+                .graphicsLayer {
+                    scaleX = .86f + .14f * mark.value
+                    scaleY = scaleX
+                }
                 .clip(CircleShape)
                 .then(
                     if (selected) Modifier.background(accent)

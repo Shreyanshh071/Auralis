@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -41,6 +42,7 @@ internal fun AuralisDropdownMenu(
         tonalElevation = 0.dp,
         shadowElevation = if (glass != null) 0.dp else 8.dp,
         border = if (glass != null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        content = content
-    )
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.surfaceEntrance(fromBottom = true)) { content() }
+    }
 }

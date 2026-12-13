@@ -388,6 +388,8 @@ fun AuralisApp(
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val reducedMotion = LocalReducedMotion.current
 
+    val interfaceMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+
     val expandPlayer: () -> Unit = {
         val velocity = playerSheetProgress.velocity
         isNowPlayingOpen = true
@@ -404,6 +406,7 @@ fun AuralisApp(
                 }
             }
             com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                settleSpec = interfaceMotion.sheet,
                 progress = playerSheetProgress,
                 target = 1f,
                 reducedMotion = reducedMotion,
@@ -418,6 +421,7 @@ fun AuralisApp(
         dismissAnimationJob?.cancel()
         sheetAnimationJob = coroutineScope.launch {
             com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                settleSpec = interfaceMotion.sheet,
                 progress = playerSheetProgress,
                 target = 0f,
                 reducedMotion = reducedMotion,
@@ -887,7 +891,7 @@ fun AuralisApp(
     val hasMiniPlayer = (playerUiState.currentTrack ?: audioPlayerTrack) != null
     val miniPlayerShown = animateFloatAsState(
         targetValue = if (hasMiniPlayer) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else tween(AuralisDuration.Nav, easing = FastOutSlowInEasing),
+        animationSpec = interfaceMotion.progress,
         label = "miniPlayerInset"
     )
     val dockInset = rememberUpdatedState(if (appearanceSettings.slimBottomNavigationBar) 56.dp else 68.dp)
@@ -1082,7 +1086,19 @@ fun AuralisApp(
         // in drawing order (page 0, open sheet 2, player backdrop 3, player 4), so a pill blurs
         // exactly what's under it, including the open player's buttons. Separate from hazeState
         // and playerBackdropHazeState so their own effects keep blurring what they did.
+        val appPill by com.auralis.music.ui.components.AppPillManager.pillState.collectAsState()
+        val appNote by com.auralis.music.ui.components.AppPillManager.noteState.collectAsState()
+        val pillVisibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        val noteVisibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        pillVisibility.targetState = appPill != null
+        noteVisibility.targetState = appNote != null
+        // Glass pills sample the existing glass layer. Solid pills need Haze through the last exit frame.
+        val capturePills = listenTogetherUiState.pillNotification != null ||
+            (glassContext == null && (appPill != null || appNote != null ||
+                pillVisibility.currentState || noteVisibility.currentState || !pillVisibility.isIdle || !noteVisibility.isIdle))
         val pillHazeState = remember { HazeState() }
+        fun Modifier.pillSource(zIndex: Float): Modifier =
+            if (capturePills) hazeSource(pillHazeState, zIndex = zIndex) else this
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -1146,7 +1162,7 @@ fun AuralisApp(
                         if (recordGlassBackdrop) Modifier.layerBackdrop(glassBackdrop, tabBackdropFrame) else Modifier
                     )
                     .hazeSource(state = hazeState)
-                    .hazeSource(state = pillHazeState, zIndex = 0f)
+                    .pillSource(0f)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Active Listen Together Banner (if connected to a room)
@@ -1266,14 +1282,11 @@ fun AuralisApp(
                                 if (!reducedMotion) {
                                     transitionProgress.animateTo(
                                         targetValue = 1f,
-                                        animationSpec = tween(
-                                            durationMillis = when {
-                                                artworkTabTransition -> DetailArtworkDurationMillis
-                                                openingDetailTab -> DetailPageDurationMillis
-                                                else -> 200
-                                            },
-                                            easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                        )
+                                        animationSpec = when {
+                                            artworkTabTransition -> tween(interfaceMotion.duration(DetailArtworkDurationMillis), easing = FastOutSlowInEasing)
+                                            openingDetailTab -> tween(interfaceMotion.duration(DetailPageDurationMillis), easing = FastOutSlowInEasing)
+                                            else -> interfaceMotion.progress
+                                        }
                                     )
                                 }
                             }
@@ -1352,7 +1365,7 @@ fun AuralisApp(
                                         )
                                 ) {
                                     androidx.compose.runtime.CompositionLocalProvider(
-                                        com.auralis.music.ui.theme.LocalPreviewMotionActive provides pageOnScreen.value
+                                        com.auralis.music.ui.theme.LocalPreviewMotionActive provides (pageOnScreen.value && !dockHiddenByOverlay && !isNowPlayingOpen)
                                     ) {
                                     when (destination) {
                                         AppDestination.HOME -> {
@@ -1931,7 +1944,7 @@ fun AuralisApp(
             visible = isListenTogetherOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(togetherGlassBackdrop, glassStyleFrame) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).pillSource(1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(togetherGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
                 ListenTogetherContent { isListenTogetherOpen = false }
@@ -2051,7 +2064,7 @@ fun AuralisApp(
             visible = isProfileOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(profileGlassBackdrop, glassStyleFrame) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).pillSource(1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(profileGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             // The Lyrics settings preview plays the current song's own lyrics, in sync.
             val previewPosition = obtainPlayerViewModel().playbackPositionMs.collectAsState()
@@ -2137,7 +2150,7 @@ fun AuralisApp(
             visible = isHistoryOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(historyGlassBackdrop, glassStyleFrame) else Modifier)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).pillSource(1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(historyGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
                 val listeningHistory by viewModelProvider.historyRepository.getHistory().collectAsState(initial = emptyList())
@@ -2168,7 +2181,7 @@ fun AuralisApp(
             visible = isStatsOpen,
             enter = auralisHeaderPageEnter(),
             exit = auralisHeaderPageExit(),
-            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).hazeSource(state = pillHazeState, zIndex = 1f)
+            modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).pillSource(1f)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
                 val statsVM = obtainStatsViewModel()
@@ -2253,7 +2266,7 @@ fun AuralisApp(
                 Box(
                     modifier = Modifier
                         // Before graphicsLayer so the pills blur it at its current fade.
-                        .hazeSource(state = pillHazeState, zIndex = 3f)
+                        .pillSource(3f)
                         .fillMaxSize()
                         .then(playerBackgroundGlass?.let { Modifier.layerBackdrop(it) } ?: Modifier)
                         .graphicsLayer {
@@ -2299,7 +2312,7 @@ fun AuralisApp(
             }
 
             // Single translating container hosting Full Player and MiniPlayer
-            BoxWithConstraints(modifier = Modifier.hazeSource(state = pillHazeState, zIndex = 4f).fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.pillSource(4f).fillMaxSize()) {
                 val fullHeightPx = constraints.maxHeight.toFloat()
                 val density = LocalDensity.current
                 val isClassicMini = appearanceSettings.miniPlayerDesign == "Classic mini player"
@@ -2366,6 +2379,7 @@ fun AuralisApp(
                                         val target = if (currentProgress < 0.5f) 0f else 1f
                                         sheetAnimationJob = coroutineScope.launch {
                                             com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                                                settleSpec = interfaceMotion.sheet,
                                                 progress = playerSheetProgress,
                                                 target = target,
                                                 reducedMotion = reducedMotion
@@ -2385,6 +2399,7 @@ fun AuralisApp(
                                         }
                                         sheetAnimationJob = coroutineScope.launch {
                                             com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                                                settleSpec = interfaceMotion.sheet,
                                                 progress = playerSheetProgress,
                                                 target = target,
                                                 reducedMotion = reducedMotion,
@@ -2790,6 +2805,7 @@ fun AuralisApp(
                                                 val target = if (currentProgress < 0.5f) 0f else 1f
                                                 sheetAnimationJob = coroutineScope.launch {
                                                     com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                                                        settleSpec = interfaceMotion.sheet,
                                                         progress = playerSheetProgress,
                                                         target = target,
                                                         reducedMotion = reducedMotion
@@ -2812,6 +2828,7 @@ fun AuralisApp(
                                                 }
                                                 sheetAnimationJob = coroutineScope.launch {
                                                     com.auralis.music.ui.player.PlayerTransitionMotion.settleSheet(
+                                                        settleSpec = interfaceMotion.sheet,
                                                         progress = playerSheetProgress,
                                                         target = target,
                                                         reducedMotion = reducedMotion,
@@ -3230,8 +3247,6 @@ fun AuralisApp(
 
         // ── SLEEK COMPACT IN-APP TOAST PILL ──
         // The main pill, and under it an optional note (e.g. why a song stayed in Auralis only).
-        val appPill by com.auralis.music.ui.components.AppPillManager.pillState.collectAsState()
-        val appNote by com.auralis.music.ui.components.AppPillManager.noteState.collectAsState()
         val pillBubble: @Composable (String, (@Composable (Color) -> Unit)?, () -> Unit) -> Unit = { message, icon, onTap ->
             val pillShape = RoundedCornerShape(24.dp)
             val surfaceColor = MaterialTheme.dynamicSurface
@@ -3291,14 +3306,8 @@ fun AuralisApp(
                 }
             }
         }
-        val pillEnter = slideInVertically(
-            initialOffsetY = { it },
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
-        ) + fadeIn(tween(160))
-        val pillExit = slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = tween(180, easing = FastOutLinearInEasing)
-        ) + fadeOut(tween(160))
+        val pillEnter = slideInVertically(interfaceMotion.travel()) { it } + fadeIn(interfaceMotion.fade)
+        val pillExit = slideOutVertically(interfaceMotion.control()) { it } + fadeOut(interfaceMotion.fade)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -3316,7 +3325,7 @@ fun AuralisApp(
                         end = 24.dp
                     )
             ) {
-                AnimatedVisibility(visible = appPill != null, enter = pillEnter, exit = pillExit) {
+                AnimatedVisibility(visibleState = pillVisibility, enter = pillEnter, exit = pillExit) {
                     // Keeps the last message while it slides away.
                     var shown by remember { mutableStateOf(appPill) }
                     if (appPill != null) shown = appPill
@@ -3333,7 +3342,7 @@ fun AuralisApp(
                         pillBubble(pill.message, pillIcon) { com.auralis.music.ui.components.AppPillManager.dismiss() }
                     }
                 }
-                AnimatedVisibility(visible = appNote != null, enter = pillEnter, exit = pillExit) {
+                AnimatedVisibility(visibleState = noteVisibility, enter = pillEnter, exit = pillExit) {
                     var shown by remember { mutableStateOf(appNote) }
                     if (appNote != null) shown = appNote
                     shown?.let { note ->
@@ -3400,7 +3409,7 @@ fun AuralisApp(
         com.auralis.music.ui.player.WinterAppSnowOverlay(
             isDark = appSnowDark,
             flakeCount = 96,
-            modifier = Modifier.fillMaxSize().zIndex(1500f)
+            modifier = Modifier.fillMaxSize().zIndex(1500f).graphicsLayer { }
         )
     }
     }

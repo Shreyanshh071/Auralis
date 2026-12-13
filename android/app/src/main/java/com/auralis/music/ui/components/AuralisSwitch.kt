@@ -2,7 +2,6 @@ package com.auralis.music.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -50,9 +49,10 @@ internal fun AuralisSwitch(
     val reducedMotion = LocalReducedMotion.current
     val interactions = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val motion = if (reducedMotion) snap() else spring<Float>(dampingRatio = .86f, stiffness = 650f)
+    val profile = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val motion = if (reducedMotion) snap() else profile.control<Float>()
     val position by animateFloatAsState(if (checked) 1f else 0f, motion, label = "switch position")
-    val stretch by animateFloatAsState(if (enabled && pressed && !reducedMotion) 1f else 0f, motion, label = "switch press")
+    val stretch by animateFloatAsState(if (enabled && pressed && profile.touchEnabled && !reducedMotion) 1f else 0f, motion, label = "switch press")
     val thumbOn = if (accent.luminance() >= .45f) Color(0xFF16191F) else Color.White
     val thumbOff = if (foreground.luminance() >= .45f) Color(0xFFD9DDE4) else Color(0xFF454A55)
     val offMark = if (thumbOff.luminance() >= .45f) Color(0xFF343945) else Color.White

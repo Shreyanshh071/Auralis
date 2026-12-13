@@ -18,25 +18,29 @@ internal const val DetailArtworkDurationMillis = 340
 internal fun <S> AnimatedContentTransitionScope<S>.detailPageTransition(
     isBack: Boolean,
     reducedMotion: Boolean,
+    motion: InterfaceMotion,
     hasArtworkOpening: Boolean = false
 ): ContentTransform = when {
     reducedMotion -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     isBack -> ContentTransform(
         targetContentEnter = EnterTransition.None,
-        initialContentExit = fadeOut(tween(DetailArtworkDurationMillis, easing = FastOutSlowInEasing)) +
-            if (hasArtworkOpening) ExitTransition.None else scaleOut(tween(DetailArtworkDurationMillis), targetScale = .90f),
+        initialContentExit = if (hasArtworkOpening) {
+            fadeOut(tween(motion.duration(DetailArtworkDurationMillis), easing = FastOutSlowInEasing))
+        } else {
+            fadeOut(motion.fade) + scaleOut(motion.travel(.0005f), targetScale = .955f)
+        },
         targetContentZIndex = -1f,
         sizeTransform = null
     )
     hasArtworkOpening -> ContentTransform(
-        targetContentEnter = fadeIn(tween(DetailArtworkDurationMillis, easing = FastOutSlowInEasing)),
+        targetContentEnter = fadeIn(tween(motion.duration(DetailArtworkDurationMillis), easing = FastOutSlowInEasing)),
         initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
         targetContentZIndex = 1f,
         sizeTransform = null
     )
     else -> ContentTransform(
-        targetContentEnter = fadeIn(tween(DetailArtworkDurationMillis)) +
-            scaleIn(tween(DetailArtworkDurationMillis), initialScale = .90f),
+        targetContentEnter = fadeIn(motion.fade) +
+            scaleIn(motion.travel(.0005f), initialScale = .955f),
         initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
         targetContentZIndex = 1f,
         sizeTransform = null
