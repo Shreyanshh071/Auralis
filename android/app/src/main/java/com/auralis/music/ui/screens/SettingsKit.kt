@@ -1,8 +1,6 @@
 package com.auralis.music.ui.screens
 
-import com.auralis.music.ui.glass.ScrollHeaderBlur
-import com.auralis.music.ui.glass.rememberScrollHeaderBlur
-import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.glass.SettingsHeaderBackdrop
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
 import androidx.compose.foundation.background
@@ -109,9 +107,9 @@ internal fun SettingsPage(
     val section = LocalSettingsSection.current
     val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
     val listState = rememberLazyListState()
-    val progressiveBlurControlsHeader = progressiveBlur &&
-        supportsProgressiveHeaderBlur(com.auralis.music.ui.theme.LocalAppearanceSettings.current)
-    val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
+    val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
+    val progressiveBlurControlsHeader = progressiveBlur && supportsProgressiveHeaderBlur(appearance)
+    val showHeaderBlur = progressiveBlurControlsHeader && appearance.progressiveHeaderBlur
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = bottomChromePadding().calculateBottomPadding()
     // The titles fade on their own graphics layers. A theme switch made while this page sits
@@ -132,8 +130,7 @@ internal fun SettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .scrollHeaderSource(headerBlur)
-                    .then(if (glassStyle != null) Modifier.layerBackdrop(listBackdrop) else Modifier),
+                    .then(if (glassStyle != null || showHeaderBlur) Modifier.layerBackdrop(listBackdrop) else Modifier),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
@@ -169,8 +166,8 @@ internal fun SettingsPage(
                 }
                 content()
             }
-            if (headerBlur != null) {
-                ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
+            if (showHeaderBlur) {
+                SettingsHeaderBackdrop(listBackdrop, background, headerHeight = statusBar + HeaderHeight)
             } else if (!progressiveBlurControlsHeader) key(background) {
                 PageGlowTopFade(
                     height = statusBar + HeaderHeight,
