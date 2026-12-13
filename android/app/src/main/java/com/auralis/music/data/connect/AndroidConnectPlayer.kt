@@ -114,13 +114,11 @@ class AndroidConnectPlayer(private val context: Context, private val player: Aur
         val quality = player.currentAudioQuality
         warming = track.id to scope.launch(Dispatchers.IO) {
             runCatching {
-                val preserveRecording = com.auralis.music.data.network.AudioStreamResolver.preservesRecording(context, track.id)
-                val videoId = com.auralis.music.data.network.AudioStreamResolver.resolvePlaybackVideoId(track, preserveRecording)
+                val videoId = com.auralis.music.data.network.AudioStreamResolver.resolvePlaybackVideoId(track)
                     ?: return@runCatching
                 com.auralis.music.data.network.AudioStreamResolver.resolveAudioStream(
                     videoId = videoId, title = track.title, artist = track.artist,
-                    quality = quality, context = context, duration = track.duration,
-                    exactRecordingId = videoId.takeIf { preserveRecording }
+                    quality = quality, context = context, duration = track.duration
                 )
             }
         }

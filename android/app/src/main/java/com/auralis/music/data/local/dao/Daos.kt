@@ -71,9 +71,6 @@ interface TrackDao {
     @Query("SELECT isFavorite FROM tracks WHERE id = :id LIMIT 1")
     fun isFavoriteFlow(id: String): Flow<Boolean?>
 
-    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id AND isFavorite = 1) OR EXISTS(SELECT 1 FROM playlist_tracks WHERE trackId = :id)")
-    suspend fun isSavedTrack(id: String): Boolean
-
     @Query("UPDATE tracks SET isFavorite = :isFavorite, favoriteAddedAt = :addedAt WHERE id = :id")
     suspend fun setFavorite(id: String, isFavorite: Boolean, addedAt: Long? = if (isFavorite) System.currentTimeMillis() else null)
 

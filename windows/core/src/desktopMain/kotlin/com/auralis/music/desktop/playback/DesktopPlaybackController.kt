@@ -36,7 +36,6 @@ class DesktopPlaybackController(
     resolveJioSaavn: (suspend (Track) -> String?)? = null,
     resolveSoundCloud: (suspend (Track) -> String?)? = null,
     private val filterTracks: suspend (List<Track>) -> List<Track> = com.auralis.music.data.network.YouTubeShortsFilter::filter,
-    private val isSavedTrack: (String) -> Boolean = { false },
     // Last, so callers can pass it as a trailing lambda (RoomPlaybackCheck does).
     private val resolveStream: suspend (String) -> String? = DEFAULT_RESOLVE,
 ) {
@@ -77,11 +76,12 @@ class DesktopPlaybackController(
             } else null
         } else null
     /** Stream lookups with their reasons; tests' plain resolvers are wrapped (null = unknown failure). */
-    private suspend fun resolveDetailed(id: String, priority: RequestPriority, preserveRecording: Boolean = false): ResolutionResult {
-        if (resolveStream === DEFAULT_RESOLVE) return DesktopStreamResolver.resolveResult(id, priority, preserveRecording = preserveRecording)
-        return resolveStream(id)?.let { ResolutionResult.Resolved(PlaybackResource.fromUrl(id, it)) }
-            ?: ResolutionResult.Failed(com.auralis.music.data.network.PlaybackFailure(com.auralis.music.data.network.FailureCategory.UNKNOWN, "resolve"))
-    }
+    private val resolveDetailed: suspend (String, RequestPriority) -> ResolutionResult =
+        if (resolveStream === DEFAULT_RESOLVE) { id, priority -> DesktopStreamResolver.resolveResult(id, priority) }
+        else { id, _ ->
+            resolveStream(id)?.let { ResolutionResult.Resolved(PlaybackResource.fromUrl(id, it)) }
+                ?: ResolutionResult.Failed(com.auralis.music.data.network.PlaybackFailure(com.auralis.music.data.network.FailureCategory.UNKNOWN, "resolve"))
+        }
     enum class RepeatMode { OFF, ALL, ONE }
     data class Queue(val tracks: List<Track> = emptyList(), val index: Int = -1, val listenedIndices: Set<Int> = emptySet()) {
         val history: List<IndexedValue<Track>> get() = tracks.withIndex().take(index.coerceAtLeast(0)).filter { it.index in listenedIndices }
@@ -947,11 +947,6 @@ class DesktopPlaybackController(
         intentBudget: com.auralis.music.data.network.RequestBudget,
         skipLossless: Boolean = false
     ): Choice = kotlinx.coroutines.coroutineScope {
-        if (preservesRecording(track)) {
-            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
-            val youtube = lookUpYouTube(track, intentBudget)
-            return@coroutineScope Choice(AudioSource.YOUTUBE, youtube.url, youtube, setOf(AudioSource.YOUTUBE))
-        }
         if (!skipLossless && resolveLossless != null && DesktopStreamResolver.quality != AudioQuality.LOW) {
             val resolved = try {
                 resolveLossless.invoke(track)
@@ -1055,7 +1050,6 @@ class DesktopPlaybackController(
      * slow catalog is a miss; only canceling the caller propagates.
      */
     private suspend fun lookUpAlternate(track: Track, tried: Set<AudioSource>): AlternateLookup {
-        if (preservesRecording(track)) return AlternateLookup(null, emptySet())
         val attempted = mutableSetOf<AudioSource>()
         for ((source, resolver) in listOf(AudioSource.JIOSAAVN to resolveJioSaavn, AudioSource.SOUNDCLOUD to resolveSoundCloud)) {
             if (source in tried || resolver == null) continue
@@ -1076,24 +1070,20 @@ class DesktopPlaybackController(
 
     /** The song's stream: its matched upload, or another upload of the recording when that one can't play. */
     private suspend fun lookUp(track: Track, intentBudget: com.auralis.music.data.network.RequestBudget): ResolutionResult {
-        val preserveRecording = preservesRecording(track)
-        val videoId = DesktopPlaybackMatch.videoId(track, preserveRecording)
+        val videoId = DesktopPlaybackMatch.videoId(track)
             ?: return YouTubeBackoff.retryInMs().takeIf { it > 0L }?.let {
                 ResolutionResult.Deferred(it, com.auralis.music.data.network.PlaybackFailure(
                     YouTubeBackoff.cooldown.snapshot()?.cause.toCategory(), "match", detail = "cooldown"))
             } ?: ResolutionResult.Failed(com.auralis.music.data.network.PlaybackFailure(
                 com.auralis.music.data.network.FailureCategory.CONTENT_UNAVAILABLE, "match", detail = "no matching upload"))
-        val primary = resolveDetailed(videoId, RequestPriority.FOREGROUND, preserveRecording)
+        val primary = resolveDetailed(videoId, RequestPriority.FOREGROUND)
         // Another upload only helps when this one is restricted or missing, not when YouTube
         // is refusing this network (every upload would fail alike), and only within the allowance.
-        if (preserveRecording || primary !is ResolutionResult.Failed || !primary.failure.category.alternateMayHelp ||
+        if (primary !is ResolutionResult.Failed || !primary.failure.category.alternateMayHelp ||
             !intentBudget.tryTransition("alternate upload for ${track.id} after ${primary.failure.category}")) return primary
         val alternate = DesktopPlaybackMatch.alternative(track, videoId) { resolveDetailed(it, RequestPriority.FOREGROUND).url }
         return alternate?.let { ResolutionResult.Resolved(PlaybackResource.fromUrl(it.first, it.second)) } ?: primary
     }
-
-    private fun preservesRecording(track: Track): Boolean =
-        DesktopPlaybackMatch.isSpotifyTrack(track.id) || (DesktopPlaybackMatch.isVideoId(track.id) && isSavedTrack(track.id))
 
     private fun YouTubeCooldown.Cause?.toCategory() = when (this) {
         YouTubeCooldown.Cause.RATE_LIMITED -> com.auralis.music.data.network.FailureCategory.RATE_LIMITED
@@ -1108,12 +1098,7 @@ class DesktopPlaybackController(
     private fun relayRefresh(track: Track, intentBudget: com.auralis.music.data.network.RequestBudget): (LocalStreamRelay.Refresh) -> String? = { refresh ->
         if (_queue.value.current?.id != track.id) null
         else if (!intentBudget.tryTransition("fresh link for ${track.id} after ${refresh.failure.category}")) null
-        else {
-            val videoId = if (preservesRecording(track) && DesktopPlaybackMatch.isVideoId(track.id)) track.id
-                else RecordingMatches.getMatchedVideoId(track.id) ?: track.id
-            DesktopStreamResolver.refreshBlocking(videoId, refresh.failedUrl, refresh.failure, intentBudget,
-                preserveRecording = preservesRecording(track))
-        }
+        else DesktopStreamResolver.refreshBlocking(track.id, refresh.failedUrl, refresh.failure, intentBudget)
     }
 
     /**
@@ -1165,11 +1150,9 @@ class DesktopPlaybackController(
                 deadlineMs = com.auralis.music.data.network.RequestBudget.BACKGROUND_DEADLINE_MS, recoveryTransitions = 0)
             val work = async {
                 kotlinx.coroutines.withContext(com.auralis.music.data.network.PlaybackIntentContext(prefetchBudget)) {
-                    val id = if (preservesRecording(next)) DesktopPlaybackMatch.videoId(next, preserveRecording = true)
-                        else RecordingMatches.getMatchedVideoId(next.id)
-                            ?: (if (DesktopPlaybackMatch.isVideoId(next.id)) next.id else DesktopPlaybackMatch.videoId(next))
-                    if (id == null || !DesktopPlaybackMatch.isVideoId(id)) null
-                    else resolveDetailed(id, RequestPriority.BACKGROUND, preservesRecording(next)).url
+                    val id = com.auralis.music.data.network.RecordingMatches.getMatchedVideoId(next.id)
+                        ?: (if (DesktopPlaybackMatch.isVideoId(next.id)) next.id else DesktopPlaybackMatch.videoId(next))
+                    if (id == null || !DesktopPlaybackMatch.isVideoId(id)) null else resolveDetailed(id, RequestPriority.BACKGROUND).url
                 }
             }
             val watcher = launch { _queue.first { nextIdOf(it) != next.id }; work.cancel() }
@@ -1303,8 +1286,7 @@ class DesktopPlaybackController(
         pendingResumeMs = positionMs.coerceAtLeast(0L).takeIf { it > 0L }
         resumeAnchor = null
         val fallback = if (category == com.auralis.music.data.network.FailureCategory.VERIFICATION_CHALLENGE) {
-            val videoId = if (preservesRecording(track) && DesktopPlaybackMatch.isVideoId(track.id)) track.id
-                else RecordingMatches.getMatchedVideoId(track.id) ?: track.id
+            val videoId = RecordingMatches.getMatchedVideoId(track.id) ?: track.id
             videoId.takeIf(DesktopPlaybackMatch::isVideoId)?.let {
                 YouTubeFallback(track.id, it, positionMs.coerceAtLeast(0L) / 1000L)
             }

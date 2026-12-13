@@ -36,7 +36,6 @@ class DesktopDownloads(
     private val onRootChanged: (File) -> Unit = {},
     /** Null: JioSaavn and SoundCloud behind the real YouTube resolver, nothing behind a test's. */
     alternates: List<Source>? = null,
-    private val isSavedTrack: (String) -> Boolean = { false },
     private val stream: suspend (Track) -> String = YOUTUBE,
 ) {
     /** A catalog that may hold the song's exact recording: [find] returns a file or HLS playlist URL, or null. */
@@ -169,16 +168,12 @@ class DesktopDownloads(
      * recording and transfers completely. Throws, saying why, when no source could.
      */
     private suspend fun download(e: Entry, track: Track) {
-        val preserveRecording = DesktopPlaybackMatch.isSpotifyTrack(track.id) ||
-            (DesktopPlaybackMatch.isVideoId(track.id) && isSavedTrack(track.id))
         val youtubeError = try {
-            val url = if (preserveRecording && stream === YOUTUBE) youtubeStream(track, preserveRecording = true)
-                else stream(track)
-            save(e, track, url, YOUTUBE_SOURCE)
+            save(e, track, stream(track), YOUTUBE_SOURCE)
             return
         } catch (err: Throwable) {
             if (err is CancellationException) currentCoroutineContext().ensureActive()
-            if (preserveRecording || alternates.isEmpty()) throw err
+            if (alternates.isEmpty()) throw err
             err
         }
         var alternateError: Throwable? = null
@@ -468,17 +463,14 @@ class DesktopDownloads(
         private const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
 
         /** The matched YouTube upload's audio stream; throws saying why when there is none. */
-        private val YOUTUBE: suspend (Track) -> String = { track -> youtubeStream(track, preserveRecording = false) }
-
-        private suspend fun youtubeStream(track: Track, preserveRecording: Boolean): String {
+        private val YOUTUBE: suspend (Track) -> String = { track ->
             // Downloads wait behind playback (background priority) under their own allowance, and
             // fail at once while YouTube requests are paused instead of adding to the refusals.
             val budget = com.auralis.music.data.network.RequestBudget(com.auralis.music.data.network.RequestBudget.newId("d"), "download",
                 deadlineMs = 45_000L)
-            return kotlinx.coroutines.withContext(com.auralis.music.data.network.PlaybackIntentContext(budget)) {
-                val id = DesktopPlaybackMatch.videoId(track, preserveRecording) ?: error("Could not match this song to playable audio")
-                when (val result = DesktopStreamResolver.resolveResult(id,
-                    com.auralis.music.desktop.playback.RequestPriority.BACKGROUND, preserveRecording = preserveRecording)) {
+            kotlinx.coroutines.withContext(com.auralis.music.data.network.PlaybackIntentContext(budget)) {
+                val id = DesktopPlaybackMatch.videoId(track) ?: error("Could not match this song to playable audio")
+                when (val result = DesktopStreamResolver.resolveResult(id, com.auralis.music.desktop.playback.RequestPriority.BACKGROUND)) {
                     is com.auralis.music.desktop.playback.ResolutionResult.Resolved -> result.resource.url
                     is com.auralis.music.desktop.playback.ResolutionResult.Deferred ->
                         error("YouTube requests are paused (${result.failure.category}); try again in ${(result.retryInMs + 59_999) / 60_000} min")
@@ -507,8 +499,6 @@ class DesktopDownloads(
             }
         }
 
-        @Volatile var isTrackInLibrary: (String) -> Boolean = { false }
-
         val instance by lazy {
             val preferences = com.auralis.music.util.PropertiesFileKeyValueStore(File(desktopAppDataDir(), "download-location.properties"))
             val configured = preferences.getString("directory", "")?.takeIf { it.isNotBlank() }?.let(::File)
@@ -516,8 +506,7 @@ class DesktopDownloads(
                 ?: File(System.getProperty("user.home"), "Downloads/Auralis")
             DesktopDownloads(root, CoroutineScope(SupervisorJob() + Dispatchers.IO),
                 metadataFile = File(desktopAppDataDir(), "download-index.json"),
-                onRootChanged = { preferences.putStrings(mapOf("directory" to it.absolutePath)) },
-                isSavedTrack = { id -> isTrackInLibrary(id) })
+                onRootChanged = { preferences.putStrings(mapOf("directory" to it.absolutePath)) })
         }
         fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).take(6).joinToString("") { "%02x".format(it) }
         fun sanitize(value: String, fallback: String = "Playlist"): String {
