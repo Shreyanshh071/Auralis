@@ -67,7 +67,20 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     cornerRadius: Dp = 18.dp, blurDp: Float = 8f, lensHeightDp: Float = 24f, lensAmountDp: Float = 24f,
     lensBand: Float = .45f, chromaticAberration: Float = 1f,
     shadowElevation: Dp = 6.dp, content: @Composable () -> Unit) {
-    val source = LocalPopupGlassSource.current
+    Box(modifier.liquidPopupGlass(tint, frosted, cornerRadius, blurDp, lensHeightDp, lensAmountDp,
+        lensBand, chromaticAberration, shadowElevation)) {
+        content()
+    }
+}
+
+@Composable
+internal fun Modifier.liquidPopupGlass(
+    tint: Color = liquidGlassTint(false), frosted: Boolean = false,
+    cornerRadius: Dp = 18.dp, blurDp: Float = 8f, lensHeightDp: Float = 24f, lensAmountDp: Float = 24f,
+    lensBand: Float = .45f, chromaticAberration: Float = 1f, shadowElevation: Dp = 6.dp,
+    source: PopupGlassSource? = LocalPopupGlassSource.current,
+    observeSourceFrames: Boolean = true
+): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
     val effect = remember { DockGlassEffect() }
@@ -79,7 +92,7 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     }
     DisposableEffect(effect) { onDispose { effect.close() } }
     DisposableEffect(rim) { onDispose { rim.close() } }
-    Box(modifier.shadow(if (frosted) 0.dp else shadowElevation, shape,
+    return this.shadow(if (frosted) 0.dp else shadowElevation, shape,
         ambientColor = Color.Black.copy(alpha = .1f), spotColor = Color.Black.copy(alpha = .1f)).clip(shape)
         .onGloballyPositioned { localOrigin = it.positionInWindow() }
         .drawWithCache {
@@ -92,7 +105,7 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
                     lensBand = lensBand, chromaticAberration = chromaticAberration)
             onDrawWithContent {
                 // Observing the capture frame repaints the popup scene when the page changes.
-                source?.frame?.longValue
+                if (observeSourceFrames) source?.frame?.longValue
                 val captured = source?.ready?.value == true
                 if (captured) {
                     val x = localOrigin.x - source!!.origin.x
@@ -115,7 +128,5 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
                 if (!frosted) rim.draw(drawContext.canvas.nativeCanvas, size.width, size.height, cornerRadius.toPx(), density)
             }
         }
-        .then(if (frosted) Modifier.border(1.dp, Color.White.copy(alpha = .14f), shape) else Modifier)) {
-        content()
-    }
+        .then(if (frosted) Modifier.border(1.dp, Color.White.copy(alpha = .14f), shape) else Modifier)
 }

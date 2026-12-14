@@ -66,14 +66,13 @@ internal fun PlaybackStatsButton(
 }
 
 @Composable
-internal fun PlaybackStatsPopup(
+private fun PlaybackStatsPopup(
     playback: DesktopPlaybackController,
     trackId: String,
     open: Boolean,
-    onDismiss: () -> Unit,
-    aboveAnchor: Boolean = false
+    onDismiss: () -> Unit
 ) {
-    GlassDropdownMenu(expanded = open, onDismissRequest = onDismiss, aboveAnchor = aboveAnchor) {
+    GlassDropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         GlassDropdownMenuHeader(desktopText("Stats for nerds"))
         PlaybackStatsContent(playback, trackId)
     }

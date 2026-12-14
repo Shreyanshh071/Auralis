@@ -2,6 +2,7 @@ package com.auralis.music.windows.library
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -31,15 +32,18 @@ class PlaylistHandleDragTest {
         try {
             var frame = 0L
             fun render() {
+                Snapshot.sendApplyNotifications()
                 scene.render(frame++ * 16_666_667L).close()
             }
             fun click(point: Offset) {
                 scene.sendPointerEvent(PointerEventType.Move, point, type = PointerType.Mouse)
-                render()
+                repeat(3) { render() }
                 scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
                 scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
             }
-            render()
+            repeat(3) { render() }
+            scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 84f), type = PointerType.Mouse)
+            repeat(3) { render() }
             click(Offset(72f, 84f))
             assertEquals(listOf("track-1"), queued)
             assertEquals(0, plays)

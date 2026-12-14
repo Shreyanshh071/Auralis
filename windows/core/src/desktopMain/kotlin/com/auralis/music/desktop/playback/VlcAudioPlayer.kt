@@ -62,17 +62,17 @@ class VlcAudioPlayer private constructor(
         val media = player.media().info()
         val tracks = media.audioTracks()
         val selected = player.audio().track()
-        val audio = tracks.firstOrNull { it.id() == selected } ?: tracks.singleOrNull()
-        val bitrate = audio?.bitRate()?.takeIf { it > 0 }?.let { (it / 1000.0).roundToInt() }
-        val average = if (bitrate == null) {
+        val audio = tracks.firstOrNull { it.id() == selected } ?: tracks.singleOrNull() ?: return null
+        val bitrate = audio.bitRate().takeIf { it > 0 }?.let { (it / 1000.0).roundToInt() }?.takeIf { it > 0 }
+        val average = if (bitrate == null && tracks.size == 1 && media.videoTracks().isEmpty()) {
             val url = media.mrl().orEmpty()
             val duration = _lengthMs.value.takeIf { it > 0 } ?: media.duration()
             val bytes = LocalStreamRelay.contentLengthFor(url) ?: PlaybackResource.clenOf(url)
                 ?: if (url.startsWith("file:")) runCatching { File(URI(url)).length() }.getOrNull() else null
             // File size divided by duration gives an average for variable-bitrate streams.
-            bytes?.takeIf { it > 0 && duration > 0 }?.let { (it * 8.0 / duration).roundToInt() }
+            bytes?.takeIf { it > 0 && duration > 0 }?.let { (it * 8.0 / duration).roundToInt() }?.takeIf { it > 0 }
         } else null
-        val codec = when (val name = audio?.codecName()?.trim()?.takeIf(String::isNotBlank)) {
+        val codec = when (val name = audio.codecName()?.trim()?.takeIf(String::isNotBlank)) {
             "mp4a" -> "AAC"
             "opus" -> "Opus"
             "flac" -> "FLAC"
@@ -81,7 +81,7 @@ class VlcAudioPlayer private constructor(
             else -> name
         }
         return AudioStats(bitrate ?: average, average != null, codec,
-            audio?.rate()?.takeIf { it > 0 }, audio?.channels()?.takeIf { it > 0 })
+            audio.rate().takeIf { it > 0 }, audio.channels().takeIf { it > 0 })
     }
 
     // The last position libVLC reported and when (System.nanoTime), for [clock].

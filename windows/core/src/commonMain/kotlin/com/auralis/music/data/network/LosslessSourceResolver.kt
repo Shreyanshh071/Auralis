@@ -552,13 +552,34 @@ class LosslessSourceResolver(
             val parsedStream = streamUrl.toHttpUrlOrNull() ?: return null
             if (parsedStream.scheme !in setOf("http", "https")) return null
 
+            // Verify the returned file's recording before handing its URL to any desktop caller.
+            val headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
+            val probe = Request.Builder().url(parsedStream)
+                .header("Authorization", headers.getValue("Authorization"))
+                .header("Range", "bytes=0-65535")
+                .header("Accept-Encoding", "identity")
+                .build()
+            val duration = try {
+                timedClient(RESOLVE_TIMEOUT_MS).newCall(probe).execute().use { audio ->
+                    if (!audio.isSuccessful) return null
+                    val input = audio.body?.source() ?: return null
+                    MuzoRecording.verifiedDuration(input, track)
+                }
+            } catch (_: java.io.IOException) {
+                null
+            }
+            if (duration == null) {
+                com.auralis.music.util.Log.d("MuzoRecording", "Could not verify FLAC recording for ${track.id}")
+                return null
+            }
+
             return ResolvedLosslessStream(
                 url = streamUrl,
                 sourceId = source.id,
                 sourceName = source.name.ifBlank { "Muzo Data FLAC" },
-                format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
-                durationSec = track.duration.takeIf { it > 0L },
-                headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
+                format = "FLAC",
+                durationSec = duration,
+                headers = headers
             )
         }
     }

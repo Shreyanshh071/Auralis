@@ -65,6 +65,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -99,6 +100,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -272,6 +274,14 @@ private fun smartCollectionSubtitleFor(playlist: Playlist, isJobDownloading: Boo
 
 /** Below this the playlist page switches from the song table to a plain list. */
 private val PLAYLIST_TABLE_MIN_WIDTH = 480.dp
+private const val PLAYLIST_TOOLBAR_KEY = "playlist_toolbar"
+
+/** Desktop supplies the same artwork-backed glass it uses for its popup surfaces. */
+val LocalPinnedPlaylistToolbarGlass = androidx.compose.runtime.staticCompositionLocalOf<(@Composable (Modifier) -> Modifier)?> { null }
+
+private fun LazyListLayoutInfo.pinnedToolbarBottom(): Int? =
+    visibleItemsInfo.firstOrNull { it.key == PLAYLIST_TOOLBAR_KEY && it.offset <= viewportStartOffset }
+        ?.let { it.offset + it.size }
 
 /**
  * Pure Jetpack Compose Library Screen with top App Bar (Library title, History, Listen Together, Profile),
@@ -1777,6 +1787,7 @@ private data class PlaylistTrackItem(
     val track: Track
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistDetailView(
     playlist: Playlist,
@@ -1863,7 +1874,8 @@ private fun PlaylistDetailView(
 
         val firstVisibleIndex = playlistListState.firstVisibleItemIndex
         val firstVisibleOffset = playlistListState.firstVisibleItemScrollOffset
-        val firstVisibleKey = playlistListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
+        val firstVisibleKey = playlistListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == firstVisibleIndex }?.key
 
         val swapped = applyTargetSwap(
             currentId = currentId,
@@ -2087,6 +2099,145 @@ private fun PlaylistDetailView(
                 displayedItems.getOrNull(index - first)?.track?.let { it.thumbnail to it }
             }
             val autoScroll = rememberMiddleClickAutoScroll(playlistListState)
+            val playlistToolbar: @Composable () -> Unit = {
+                val toolbarPinned by remember(playlistListState, wideTable) {
+                    androidx.compose.runtime.derivedStateOf {
+                        wideTable && playlistListState.layoutInfo.pinnedToolbarBottom() != null
+                    }
+                }
+                val glass = LocalPinnedPlaylistToolbarGlass.current
+                val toolbarSurface = when {
+                    !toolbarPinned -> Modifier
+                    glass != null -> glass(Modifier)
+                    else -> Modifier.background(
+                        androidx.compose.ui.graphics.lerp(pageColor.copy(alpha = 1f), MaterialTheme.colorScheme.onBackground, .14f),
+                        RoundedCornerShape(12.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(toolbarSurface)
+                        .padding(
+                            start = if (toolbarPinned && showBack) 64.dp else if (wideTable) 24.dp else 28.dp,
+                            end = if (wideTable) 24.dp else 28.dp,
+                            top = if (toolbarPinned) 8.dp else if (wideTable) 2.dp else 6.dp,
+                            bottom = if (toolbarPinned) 8.dp else if (wideTable) 2.dp else 6.dp
+                        ),
+                    horizontalArrangement = if (wideTable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Wide: one toolbar over the table — find on the left, order on the right.
+                    if (wideTable) {
+                        Box(Modifier.weight(1f)) {
+                            DesktopPaneSearchField(searchQuery, { searchQuery = it }, "Search in ${playlist.title}",
+                                Modifier.width(260.dp))
+                        }
+                    }
+                    // Sort Order Dropdown
+                    Box {
+                        // Liquid glass: the same glass popup as long-pressing a song or playlist.
+                        val sortGlass = com.auralis.music.ui.glass.LocalLiquidGlass.current
+                        val sortAnchor = remember { com.auralis.music.ui.components.ContextMenuAnchor() }
+                        val sortScope = rememberCoroutineScope()
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(if (sortGlass != null) Modifier.tapMenuAnchor(sortAnchor) else Modifier)
+                                .clickable {
+                                    if (sortGlass != null) sortAnchor.captureForTap(sortScope)
+                                    showSortMenu = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sortOption.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = str(Strings.sort_options),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        if (sortGlass != null) {
+                            if (showSortMenu) {
+                                val tick = MaterialTheme.colorScheme.primary
+                                GlassContextMenu(
+                                    anchor = sortAnchor,
+                                    items = PlaylistSortOption.values().map { option ->
+                                        GlassMenuItem(
+                                            label = com.auralis.music.ui.i18n.UiLabels.of(option.label),
+                                            icon = if (sortOption == option) Icons.Default.Check else null,
+                                            tint = if (sortOption == option) tick else null
+                                        ) { sortOption = option }
+                                    },
+                                    onDismiss = { showSortMenu = false }
+                                )
+                            }
+                        } else DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                        ) {
+                            com.auralis.music.ui.components.DesktopModalEffect()
+                            PlaylistSortOption.values().forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = com.auralis.music.ui.i18n.UiLabels.of(option.label),
+                                            color = if (sortOption == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (sortOption == option) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        sortOption = option
+                                        showSortMenu = false
+                                    },
+                                    trailingIcon = {
+                                        if (sortOption == option) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (isCustomSort) {
+                        val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
+                        IconButton(
+                            onClick = {
+                                orderUnlocked = !orderUnlocked
+                                platformActions.showMessage(if (orderUnlocked) str(Strings.playlist_order_unlocked) else str(Strings.playlist_order_locked))
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                contentDescription = if (orderUnlocked) str(Strings.lock_playlist_order) else str(Strings.unlock_playlist_order),
+                                tint = if (orderUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
             LazyColumn(
                 state = playlistListState,
                 modifier = Modifier
@@ -2378,127 +2529,13 @@ private fun PlaylistDetailView(
                         Spacer(modifier = Modifier.height(20.dp))
                         }
                         }
-
-                        // ========================================================
-                        // Sort Order Dropdown Menu
-                        // ========================================================
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (wideTable) 24.dp else 4.dp, vertical = if (wideTable) 2.dp else 6.dp),
-                            horizontalArrangement = if (wideTable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Wide: one toolbar over the table — find on the left, order on the right.
-                            if (wideTable) {
-                                DesktopPaneSearchField(searchQuery, { searchQuery = it }, "Search in ${playlist.title}",
-                                    Modifier.width(260.dp))
-                                Spacer(Modifier.weight(1f))
-                            }
-                            // Sort Order Dropdown
-                            Box {
-                                // Liquid glass: the same glass popup as long-pressing a song or playlist.
-                                val sortGlass = com.auralis.music.ui.glass.LocalLiquidGlass.current
-                                val sortAnchor = remember { com.auralis.music.ui.components.ContextMenuAnchor() }
-                                val sortScope = rememberCoroutineScope()
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .then(if (sortGlass != null) Modifier.tapMenuAnchor(sortAnchor) else Modifier)
-                                        .clickable {
-                                            if (sortGlass != null) sortAnchor.captureForTap(sortScope)
-                                            showSortMenu = true
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sortOption.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 14.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = str(Strings.sort_options),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                if (sortGlass != null) {
-                                    if (showSortMenu) {
-                                        val tick = MaterialTheme.colorScheme.primary
-                                        GlassContextMenu(
-                                            anchor = sortAnchor,
-                                            items = PlaylistSortOption.values().map { option ->
-                                                GlassMenuItem(
-                                                    label = com.auralis.music.ui.i18n.UiLabels.of(option.label),
-                                                    icon = if (sortOption == option) Icons.Default.Check else null,
-                                                    tint = if (sortOption == option) tick else null
-                                                ) { sortOption = option }
-                                            },
-                                            onDismiss = { showSortMenu = false }
-                                        )
-                                    }
-                                } else DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                    modifier = Modifier
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                                ) {
-                                    com.auralis.music.ui.components.DesktopModalEffect()
-                                    PlaylistSortOption.values().forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = com.auralis.music.ui.i18n.UiLabels.of(option.label),
-                                                    color = if (sortOption == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                    fontWeight = if (sortOption == option) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 14.sp
-                                                )
-                                            },
-                                            onClick = {
-                                                sortOption = option
-                                                showSortMenu = false
-                                            },
-                                            trailingIcon = {
-                                                if (sortOption == option) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (isCustomSort) {
-                                val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
-                                IconButton(
-                                    onClick = {
-                                        orderUnlocked = !orderUnlocked
-                                        platformActions.showMessage(if (orderUnlocked) str(Strings.playlist_order_unlocked) else str(Strings.playlist_order_locked))
-                                    },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                        contentDescription = if (orderUnlocked) str(Strings.lock_playlist_order) else str(Strings.unlock_playlist_order),
-                                        tint = if (orderUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
+                }
+
+                if (wideTable) {
+                    stickyHeader(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
+                } else {
+                    item(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
                 }
 
                 // ================================================================
@@ -2601,10 +2638,9 @@ private fun PlaylistDetailView(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .offset {
-                            IntOffset(
-                                x = 0,
-                                y = (currentPointerY - grabOffsetY).roundToInt()
-                            )
+                            val rowTop = (currentPointerY - grabOffsetY).roundToInt()
+                            val toolbarBottom = if (wideTable) playlistListState.layoutInfo.pinnedToolbarBottom() else null
+                            IntOffset(0, if (toolbarBottom == null) rowTop else maxOf(rowTop, toolbarBottom))
                         }
                         .zIndex(999f)
                 ) {
@@ -2671,9 +2707,28 @@ private fun PlaylistDetailView(
                     }
                 }
             }
-            androidx.compose.foundation.VerticalScrollbar(
+            if (displayedItems.isNotEmpty()) androidx.compose.foundation.VerticalScrollbar(
                 adapter = androidx.compose.foundation.rememberScrollbarAdapter(playlistListState),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, bottom = 6.dp)
+                    .layout { measurable, constraints ->
+                        val info = playlistListState.layoutInfo
+                        val firstSongIndex = info.totalItemsCount - displayedItems.size
+                        val firstSongOffset = info.visibleItemsInfo.firstOrNull { it.index == firstSongIndex }?.offset
+                        val trackHeight = constraints.maxHeight
+                        val songStart = when {
+                            info.visibleItemsInfo.isEmpty() -> trackHeight
+                            firstSongOffset != null -> firstSongOffset
+                            playlistListState.firstVisibleItemIndex >= firstSongIndex -> 0
+                            else -> trackHeight
+                        }
+                        val toolbarEnd = if (wideTable) info.pinnedToolbarBottom() ?: 0 else 0
+                        val start = maxOf(songStart, toolbarEnd).coerceIn(0, trackHeight)
+                        val height = trackHeight - start
+                        val thumb = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                        layout(thumb.width, trackHeight) {
+                            if (height > 0) thumb.placeRelative(0, start)
+                        }
+                    },
                 // The default thumb is dark and disappears on the page's dark backdrop.
                 style = androidx.compose.foundation.ScrollbarStyle(
                     minimalHeight = 48.dp,

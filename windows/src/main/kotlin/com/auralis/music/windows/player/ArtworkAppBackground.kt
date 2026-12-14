@@ -18,6 +18,10 @@ import com.auralis.music.ui.theme.LocalDynamicThemeBackground
 import com.auralis.music.ui.theme.LocalDynamicThemeSurface
 import com.auralis.music.ui.theme.LocalDynamicThemeOnBackground
 import com.auralis.music.ui.theme.LocalDynamicThemeOnSurface
+import com.auralis.music.ui.library.LocalPinnedPlaylistToolbarGlass
+import com.auralis.music.windows.liquidPopupGlass
+import com.auralis.music.windows.recordPopupGlass
+import com.auralis.music.windows.rememberPopupGlassSource
 
 /** Windows browsing surfaces follow the current cover without changing Android's theme. */
 @Composable
@@ -30,16 +34,18 @@ internal fun ArtworkAppBackground(artwork: String?, palette: ArtworkPalette, mod
     // recolour it with a palette accent such as a tiny red signature.
     val tint by animateColorAsState(if (artwork != null) if (light) Color(0xFFF6F6F6) else Color(0xFF101010) else base.background, tween(600))
     val surfaces = if (artwork == null) base else base.withArtworkSurfaces(tint)
-    Box(modifier.fillMaxSize().background(tint)) {
-        if (artwork != null) Box(Modifier.fillMaxSize().then(com.auralis.music.windows.dev.perfSkip("background"))) {
-            // The saved palette is available before cover decoding (and while offline).
-            // First-time users have no artwork, so retain the neutral base above.
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(
-                listOf(palette.primary, palette.secondary, palette.tertiary)
-            )))
-            BlurredArtworkBackground(artwork, blurRadius = 48.dp, brightness = .68f, artworkScale = 1.10f)
+    val artworkGlass = rememberPopupGlassSource()
+    Box(modifier.fillMaxSize()) {
+        // Record the artwork without the scrolling songs or toolbar so they cannot bleed through it.
+        Box(Modifier.matchParentSize().recordPopupGlass(artworkGlass).background(tint)) {
+            if (artwork != null) Box(Modifier.fillMaxSize().then(com.auralis.music.windows.dev.perfSkip("background"))) {
+                Box(Modifier.fillMaxSize().background(Brush.linearGradient(
+                    listOf(palette.primary, palette.secondary, palette.tertiary)
+                )))
+                BlurredArtworkBackground(artwork, blurRadius = 48.dp, brightness = .68f, artworkScale = 1.10f)
+            }
+            Box(Modifier.fillMaxSize().background(base.primary.copy(alpha=preferences.number("backgroundTint",0.0).toFloat().coerceIn(0f,.4f))))
         }
-        Box(Modifier.fillMaxSize().background(base.primary.copy(alpha=preferences.number("backgroundTint",0.0).toFloat().coerceIn(0f,.4f))))
         // Shared settings/profile pages read the dynamic locals, while desktop browsing
         // pages read MaterialTheme. Both must see the same translucent artwork surfaces.
         CompositionLocalProvider(
@@ -48,7 +54,12 @@ internal fun ArtworkAppBackground(artwork: String?, palette: ArtworkPalette, mod
             LocalDynamicThemeOnBackground provides surfaces.onBackground,
             LocalDynamicThemeOnSurface provides surfaces.onSurface,
             androidx.compose.material3.LocalContentColor provides surfaces.onSurface,
-            LocalArtworkBackdrop provides artwork?.let { ArtworkBackdrop(it, palette) }
+            LocalArtworkBackdrop provides artwork?.let { ArtworkBackdrop(it, palette) },
+            LocalPinnedPlaylistToolbarGlass provides { toolbar ->
+                toolbar.liquidPopupGlass(tint = surfaces.onBackground.copy(alpha = .12f),
+                    cornerRadius = 12.dp, blurDp = 14f, lensHeightDp = 16f, lensAmountDp = 14f,
+                    shadowElevation = 0.dp, source = artworkGlass, observeSourceFrames = false)
+            }
         ) {
             MaterialTheme(colorScheme = surfaces) { content() }
         }

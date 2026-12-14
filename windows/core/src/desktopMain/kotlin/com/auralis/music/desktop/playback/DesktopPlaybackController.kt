@@ -1,5 +1,8 @@
 package com.auralis.music.desktop.playback
 
+import com.auralis.music.data.network.FailureCategory
+import com.auralis.music.data.network.PlaybackFailure
+
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +41,7 @@ class DesktopPlaybackController(
     resolveJioSaavn: (suspend (Track) -> String?)? = null,
     resolveSoundCloud: (suspend (Track) -> String?)? = null,
     private val filterTracks: suspend (List<Track>) -> List<Track> = com.auralis.music.data.network.YouTubeShortsFilter::filter,
+    resolvePreferredJioSaavn: (suspend (Track) -> String?)? = null,
     // Last, so callers can pass it as a trailing lambda (RoomPlaybackCheck does).
     private val resolveStream: suspend (String) -> String? = DEFAULT_RESOLVE,
 ) {
@@ -68,6 +72,8 @@ class DesktopPlaybackController(
     }
     private val resolveJioSaavn: (suspend (Track) -> String?)? =
         resolveJioSaavn ?: if (resolveStream === DEFAULT_RESOLVE) DesktopJioSaavnAudio::find320 else null
+    private val resolvePreferredJioSaavn: (suspend (Track) -> String?)? =
+        resolvePreferredJioSaavn ?: if (resolveStream === DEFAULT_RESOLVE) DesktopJioSaavnAudio::findExact320 else null
     private val resolveSoundCloud: (suspend (Track) -> String?)? =
         resolveSoundCloud ?: if (resolveStream === DEFAULT_RESOLVE) DesktopSoundCloudAudio::find else null
     private val resolveLossless: (suspend (Track) -> com.auralis.music.domain.model.ResolvedLosslessStream?)? =
@@ -492,43 +498,74 @@ class DesktopPlaybackController(
                     else if (s == VlcAudioPlayer.State.PLAYING && id != null && id == _queue.value.current?.id) _establishedTrackId.value = id
                 }
         }
-        player.onFinished = { scope.launch {
-            if (_resolving.value && crossfadeSeconds > 0) return@launch
-            // The relay ends a stream it couldn't repair, and libVLC may read that as the song's
-            // end. A song cut short is a failed source, not a finished song.
-            _queue.value.current?.let { track ->
+        player.onFinished = {
+            val finishedSource = activeSource
+            val position = player.positionMs.value
+            val length = player.lengthMs.value
+            scope.launch {
+                val track = _queue.value.current ?: return@launch
+                if (finishedSource == null || finishedSource !== activeSource || finishedSource.trackId != track.id ||
+                    finishedSource.failureHandled.get() || player.state.value != VlcAudioPlayer.State.ENDED
+                ) return@launch
                 val upstream = currentLocalUrl?.let(LocalStreamRelay::failureFor)
-                val position = player.positionMs.value
-                val length = player.lengthMs.value.takeIf { it > 0L } ?: (track.duration * 1000L)
-                if (upstream != null && lengthTrackId.value == track.id && length - position > EARLY_END_MS) {
-                    com.auralis.music.util.Log.w("DesktopPlayback", "${track.id} ended at ${position}ms of ${length}ms after $upstream")
+                if (isTruncatedStream(track.duration, length)) {
+                    skipTruncatedSource(track, finishedSource, position, length)
+                    return@launch
+                }
+                val expectedEnd = length.takeIf { it > 0L } ?: expectedDurationMs(track.duration)
+                if (expectedEnd - position > EARLY_END_MS) {
+                    com.auralis.music.util.Log.w("DesktopPlayback", "${track.id} ended at ${position}ms of ${expectedEnd}ms")
                     recover(track, position, upstream)
                     return@launch
                 }
+                if (roomControl != null) {
+                    if (_queue.value.hasNext) next()
+                } else {
+                    val q = _queue.value
+                    val withCurrentHeard = q.copy(listenedIndices = q.listenedIndices + q.index)
+                    val next = withCurrentHeard.afterFinished(_repeatMode.value)
+                    if (next != null) load(next) else autoRadio.request(advanceWhenLoaded = true)
+                }
             }
-            if (roomControl != null) { if (_queue.value.hasNext) next() }
-            else {
-                val q = _queue.value
-                val withCurrentHeard = if (q.current != null) q.copy(listenedIndices = q.listenedIndices + q.index) else q
-                val next = withCurrentHeard.afterFinished(_repeatMode.value)
-                if (next != null) load(next) else autoRadio.request(advanceWhenLoaded = true)
-            }
-        } }
+        }
         scope.launch {
             player.positionMs.collect { position ->
+                val track = _queue.value.current ?: return@collect
+                if (lengthTrackId.value != track.id || isTruncatedStream(track.duration, player.lengthMs.value)) return@collect
                 val remaining = player.lengthMs.value - position
                 if (crossfadeSeconds > 0 && roomControl == null && _repeatMode.value != RepeatMode.ONE &&
                     player.state.value == VlcAudioPlayer.State.PLAYING && !_resolving.value && _queue.value.hasNext &&
                     remaining > 0 && remaining <= crossfadeSeconds * 1000 && position > 1000) next()
             }
         }
+        scope.launch {
+            lengthMs.collect { length ->
+                val track = _queue.value.current ?: return@collect
+                val source = activeSource?.takeIf { it.trackId == track.id } ?: return@collect
+                if (_resolving.value || lengthTrackId.value != track.id || player.lengthMs.value != length ||
+                    !isTruncatedStream(track.duration, length)
+                ) return@collect
+                skipTruncatedSource(track, source, player.positionMs.value, length)
+            }
+        }
         player.onError = {
+            val failedSource = activeSource
             scope.launch {
-                if (_resolving.value && crossfadeSeconds > 0) return@launch
                 val track = _queue.value.current ?: return@launch
+                if (failedSource == null || failedSource !== activeSource || failedSource.trackId != track.id ||
+                    failedSource.failureHandled.get() || player.state.value != VlcAudioPlayer.State.ERROR
+                ) return@launch
                 recover(track, player.positionMs.value, currentLocalUrl?.let(LocalStreamRelay::failureFor))
             }
         }
+    }
+
+    private fun skipTruncatedSource(track: Track, source: ActiveSource, position: Long, length: Long) {
+        if (source !== activeSource || source.failureHandled.get()) return
+        val detail = "${source.source.name.lowercase()} stream is ${length}ms for a ${track.duration}s track"
+        com.auralis.music.util.Log.w("DesktopPlayback", "${track.id}: $detail")
+        switchSource(track, (position - 1_000L).coerceAtLeast(0L),
+            PlaybackFailure(FailureCategory.PLAYER, "playback", detail = detail))
     }
 
     /**
@@ -575,8 +612,7 @@ class DesktopPlaybackController(
 
     /**
      * The current source can't go on: continue the song from [positionMs] on the next source this
-     * intent hasn't tried (a broken download streams; YouTube's refusal goes to JioSaavn, then
-     * SoundCloud), or hold it with the reason when none is left. Every source matches the exact
+     * intent hasn't tried, or hold it with the reason when none is left. Every source matches the exact
      * recording, so the position carries over.
      */
     private fun switchSource(track: Track, positionMs: Long, failure: com.auralis.music.data.network.PlaybackFailure) {
@@ -587,6 +623,7 @@ class DesktopPlaybackController(
         val from = current?.source ?: AudioSource.YOUTUBE
         val tried = current?.tried.orEmpty() + from
         val youtubeResult = current?.youtubeResult?.takeIf { it !is ResolutionResult.Resolved } ?: ResolutionResult.Failed(failure)
+        lengthTrackId.value = null
         player.stop()
         if (from == AudioSource.OFFLINE) {
             brokenDownloads += track.id
@@ -601,11 +638,11 @@ class DesktopPlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             _resolving.value = true
-            if (from == AudioSource.LOSSLESS) {
+            if (from == AudioSource.LOSSLESS || (from == AudioSource.JIOSAAVN && AudioSource.YOUTUBE !in tried)) {
                 com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
                 val fallbackChoice = try {
                     chooseStream(track, intentBudget ?: com.auralis.music.data.network.RequestBudget(
-                        com.auralis.music.data.network.RequestBudget.newId(), "fallback"), skipLossless = true)
+                        com.auralis.music.data.network.RequestBudget.newId(), "fallback"), tried)
                 } finally { _resolving.value = false }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (_queue.value.current?.id != track.id) return@launch
@@ -613,7 +650,7 @@ class DesktopPlaybackController(
                 if (fallbackUrl == null) {
                     unavailable(track, fallbackChoice.youtube ?: SLOW_YOUTUBE, position, tried + fallbackChoice.tried)
                 } else {
-                    com.auralis.music.util.Log.w("DesktopPlayback", "Switching ${track.id} from lossless to ${fallbackChoice.source.name.lowercase()} at ${position}ms: $failure")
+                    com.auralis.music.util.Log.w("DesktopPlayback", "Switching ${track.id} from ${from.name.lowercase()} to ${fallbackChoice.source.name.lowercase()} at ${position}ms: $failure")
                     startSource(track, ActiveSource(track.id, fallbackChoice.source, fallbackChoice.youtube, tried + fallbackChoice.tried), fallbackUrl, position, intentBudget)
                 }
                 return@launch
@@ -842,16 +879,14 @@ class DesktopPlaybackController(
     fun outputDevices(): List<Pair<String, String>> = player.outputDevices()
 
     suspend fun audioStats(trackId: String): VlcAudioPlayer.AudioStats? = withContext(Dispatchers.IO) {
-        if (_connectRemote.value != null || _resolving.value || _queue.value.current?.id != trackId) return@withContext null
-        val source = activeSource
+        val track = _queue.value.current?.takeIf { it.id == trackId } ?: return@withContext null
+        val source = activeSource?.takeIf { it.trackId == trackId } ?: return@withContext null
+        if (_connectRemote.value != null || _resolving.value || source.failureHandled.get() ||
+            isTruncatedStream(track.duration, player.lengthMs.value)
+        ) return@withContext null
         val stats = runCatching { player.audioStats(trackId) }.getOrNull() ?: return@withContext null
-        if (source !== activeSource) return@withContext null
-        if (stats.bitrateKbps != null || source == null || source.source != AudioSource.LOSSLESS || source.trackId != trackId) {
-            return@withContext stats
-        }
-        val bitrate = com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(trackId)
-            ?.bitrateKbps?.takeIf { it > 0 }
-        stats.copy(bitrateKbps = bitrate)
+        stats.takeIf { source === activeSource && !source.failureHandled.get() && _connectRemote.value == null &&
+            !isTruncatedStream(track.duration, player.lengthMs.value) }
     }
     val outputDevice: String? get() = player.preferredDevice
     fun setOutputDevice(id: String?) = player.setOutputDevice(id)
@@ -952,17 +987,28 @@ class DesktopPlaybackController(
     private val hasAlternates: Boolean get() = resolveJioSaavn != null || resolveSoundCloud != null
 
     /**
-     * YouTube first; when it refuses or fails, the same recording on the other catalogs. A YouTube
-     * lookup still running after [HEDGE_AFTER_MS] gets the other catalogs asked alongside it and the
-     * first playable answer wins: a slow extraction (or a Spotify import's search) would otherwise
-     * leave silence for the intent's whole allowance.
+     * High quality gives a verified 320 kbps JioSaavn recording priority. On a miss, try the
+     * configured lossless sources and then YouTube. Hedge a slow YouTube lookup with other catalogs.
      */
     private suspend fun chooseStream(
         track: Track,
         intentBudget: com.auralis.music.data.network.RequestBudget,
-        skipLossless: Boolean = false
+        tried: Set<AudioSource> = emptySet()
     ): Choice = kotlinx.coroutines.coroutineScope {
-        if (!skipLossless && resolveLossless != null && DesktopStreamResolver.quality != AudioQuality.LOW) {
+        val quality = DesktopStreamResolver.quality
+        if (tried.isEmpty() && quality == AudioQuality.HIGH && track.duration > 0L &&
+            track.title.isNotBlank() && RecordingMatch.artistNames(track).isNotEmpty()
+        ) {
+            val preferred = kotlinx.coroutines.withTimeoutOrNull(PREFERRED_JIOSAAVN_TIMEOUT_MS) {
+                resolvePreferredJioSaavn?.invoke(track)
+            }
+            if (preferred != null) {
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                com.auralis.music.util.Log.i("DesktopPlayback", "Selected JioSaavn 320 kbps for ${track.id}")
+                return@coroutineScope Choice(AudioSource.JIOSAAVN, preferred, null, setOf(AudioSource.JIOSAAVN))
+            }
+        }
+        if (AudioSource.LOSSLESS !in tried && resolveLossless != null && quality != AudioQuality.LOW) {
             val resolved = try {
                 resolveLossless.invoke(track)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -974,41 +1020,42 @@ class DesktopPlaybackController(
                 com.auralis.music.data.network.NetworkClientProvider.registerStreamHeaders(resolved.url, resolved.headers)
                 com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, resolved)
                 com.auralis.music.util.Log.i("DesktopPlayback", "Selected lossless (${resolved.sourceName}: ${resolved.qualityLabel()}) for ${track.id}")
-                return@coroutineScope Choice(AudioSource.LOSSLESS, resolved.url, null, setOf(AudioSource.LOSSLESS))
+                return@coroutineScope Choice(AudioSource.LOSSLESS, resolved.url, null, tried + AudioSource.LOSSLESS)
             }
         }
         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+        val youtubeTried = tried + AudioSource.YOUTUBE
         val youtube = async { lookUpYouTube(track, intentBudget) }
         val quick = if (hasAlternates) kotlinx.coroutines.withTimeoutOrNull(HEDGE_AFTER_MS) { youtube.await() } else youtube.await()
         if (quick != null) {
-            if (quick.url != null) return@coroutineScope Choice(AudioSource.YOUTUBE, quick.url, quick, setOf(AudioSource.YOUTUBE))
-            return@coroutineScope afterYouTube(quick, lookUpAlternate(track, setOf(AudioSource.YOUTUBE)))
+            if (quick.url != null) return@coroutineScope Choice(AudioSource.YOUTUBE, quick.url, quick, youtubeTried)
+            return@coroutineScope afterYouTube(quick, lookUpAlternate(track, youtubeTried), youtubeTried)
         }
-        val others = async { lookUpAlternate(track, setOf(AudioSource.YOUTUBE)) }
+        val others = async { lookUpAlternate(track, youtubeTried) }
         kotlinx.coroutines.selects.select<Choice> {
             youtube.onAwait { result ->
                 if (result.url != null) {
                     others.cancel()
-                    Choice(AudioSource.YOUTUBE, result.url, result, setOf(AudioSource.YOUTUBE))
-                } else afterYouTube(result, others.await())
+                    Choice(AudioSource.YOUTUBE, result.url, result, youtubeTried)
+                } else afterYouTube(result, others.await(), youtubeTried)
             }
             others.onAwait { lookup ->
                 val alternate = lookup.alternate
                 if (alternate != null) {
                     youtube.cancel()
                     com.auralis.music.util.Log.w("DesktopPlayback", "YouTube is slow for ${track.id}; playing ${alternate.source.name.lowercase()} instead")
-                    Choice(alternate.source, alternate.url, SLOW_YOUTUBE, setOf(AudioSource.YOUTUBE) + lookup.attempted)
+                    Choice(alternate.source, alternate.url, SLOW_YOUTUBE, youtubeTried + lookup.attempted)
                 } else {
                     val result = youtube.await()
-                    if (result.url != null) Choice(AudioSource.YOUTUBE, result.url, result, setOf(AudioSource.YOUTUBE))
-                    else afterYouTube(result, lookup)
+                    if (result.url != null) Choice(AudioSource.YOUTUBE, result.url, result, youtubeTried)
+                    else afterYouTube(result, lookup, youtubeTried)
                 }
             }
         }
     }
 
-    private fun afterYouTube(youtube: ResolutionResult, lookup: AlternateLookup): Choice {
-        val tried = setOf(AudioSource.YOUTUBE) + lookup.attempted
+    private fun afterYouTube(youtube: ResolutionResult, lookup: AlternateLookup, youtubeTried: Set<AudioSource>): Choice {
+        val tried = youtubeTried + lookup.attempted
         return lookup.alternate?.let { Choice(it.source, it.url, youtube, tried) } ?: Choice(AudioSource.YOUTUBE, null, youtube, tried)
     }
 
@@ -1039,7 +1086,7 @@ class DesktopPlaybackController(
         }
         currentLocalUrl = local
         activeSource = source
-        if (source.source == AudioSource.JIOSAAVN || source.source == AudioSource.SOUNDCLOUD)
+        if (AudioSource.YOUTUBE in source.tried && (source.source == AudioSource.JIOSAAVN || source.source == AudioSource.SOUNDCLOUD))
             com.auralis.music.util.Log.i("DesktopPlayback", "Selected ${source.source.name.lowercase()} fallback for ${track.id} at ${startAt}ms")
         player.play(local, startAt, track.id)
         lengthTrackId.value = track.id
@@ -1265,6 +1312,7 @@ class DesktopPlaybackController(
         const val PROGRESS_RENEW_MS = 20_000L
         /** Played time before the next song's stream is prepared. */
         const val PREFETCH_AFTER_MS = 15_000L
+        const val PREFERRED_JIOSAAVN_TIMEOUT_MS = 5_000L
         /** How long YouTube may take before the other catalogs are asked alongside it. */
         const val HEDGE_AFTER_MS = 8_000L
         /** Audio left when a stream "finishes" that means it was cut short, not that it ended. */

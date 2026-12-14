@@ -198,13 +198,37 @@ class LosslessSourceResolverTest {
             val query = ex.requestURI.rawQuery.orEmpty()
             val code = if (key == "muzo_key_123" && query.contains("id=R-hYM3BqTbA")) 200 else 404
             val body = if (code == 200) {
-                """{"id":"R-hYM3BqTbA","format":"flac","url":"https://cdn.example.com/muzo/cdn/flac/lossless/R-hYM3BqTbA"}"""
+                """{"id":"R-hYM3BqTbA","format":"flac","url":"$baseUrl/audio"}"""
             } else {
                 """{"error":"not found"}"""
             }
             val bytes = body.toByteArray()
             ex.sendResponseHeaders(code, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
+        }
+
+        var taggedTitle = "Self Aware"
+        var taggedDuration = 180L
+        server.createContext("/audio") { ex ->
+            if (ex.requestHeaders.getFirst("Authorization") != "Bearer muzo_key_123" ||
+                ex.requestHeaders.getFirst("Range") != "bytes=0-65535"
+            ) {
+                ex.sendResponseHeaders(400, -1)
+                ex.close()
+            } else {
+                val comments = okio.Buffer().writeIntLe(0).writeIntLe(2)
+                for (tag in listOf("TITLE=$taggedTitle", "ARTIST=Artist")) {
+                    val bytes = tag.toByteArray()
+                    comments.writeIntLe(bytes.size).write(bytes)
+                }
+                val flac = okio.Buffer().writeUtf8("fLaC").writeInt(34).write(ByteArray(10))
+                    .writeLong((44_100L shl 44) or (44_100L * taggedDuration)).write(ByteArray(16))
+                    .writeInt((0x84 shl 24) or comments.size.toInt())
+                flac.writeAll(comments)
+                val bytes = flac.readByteArray()
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
         }
 
         val badConfig = LosslessSourceConfig(
@@ -229,9 +253,16 @@ class LosslessSourceResolverTest {
         val track = Track(id = "R-hYM3BqTbA", title = "Self Aware", artist = "Artist", duration = 180L)
         val resolved = resolver.resolve(track, listOf(goodConfig))
         assertNotNull(resolved)
-        assertEquals("https://cdn.example.com/muzo/cdn/flac/lossless/R-hYM3BqTbA", resolved.url)
+        assertEquals("$baseUrl/audio", resolved.url)
         assertEquals("FLAC", resolved.format)
+        assertEquals(180L, resolved.durationSec)
         assertEquals("Bearer muzo_key_123", resolved.headers["Authorization"])
+
+        taggedTitle = "Different Song"
+        assertNull(resolver.resolve(track, listOf(goodConfig)))
+        taggedTitle = track.title
+        taggedDuration = 30L
+        assertNull(resolver.resolve(track, listOf(goodConfig)))
     } }
 
     @Test
