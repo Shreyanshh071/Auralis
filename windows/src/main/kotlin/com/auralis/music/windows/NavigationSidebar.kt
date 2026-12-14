@@ -26,8 +26,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.auralis.music.windows.player.FrostCorner
 import com.auralis.music.windows.player.winterDockFrost
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 internal enum class SidebarPage(private val englishLabel: String, val icon: ImageVector) {
     HOME("Home", Icons.Outlined.Home), LIBRARY("Library", Icons.Outlined.LibraryMusic),
@@ -47,7 +48,12 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
         .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_LEFT, strength = 0.85f, cornerRadius = 12.dp)
         .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (!collapsed) Text(desktopText("Auralis"), Modifier.weight(1f).padding(start = 12.dp), fontSize = 18.sp)
+            if (!collapsed) {
+                AuralisThemedWordmark(
+                    text = desktopText("Auralis"),
+                    modifier = Modifier.weight(1f).padding(start = 12.dp)
+                )
+            }
             IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
                 Icon(if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ChevronLeft,
                     if (collapsed) "Expand navigation" else "Collapse navigation")
@@ -120,7 +126,10 @@ private fun NavigationSidebarItem(
             Text(
                 text = page.label,
                 color = contentColor,
-                fontSize = 14.sp
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
