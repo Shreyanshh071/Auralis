@@ -1,5 +1,7 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.components.TrackQueueShortcut
+import com.auralis.music.ui.components.TrackQueueShortcutWidth
 import com.auralis.music.ui.i18n.Strings
 
 import androidx.compose.ui.platform.LocalDensity
@@ -2448,6 +2450,7 @@ private fun PlaylistDetailView(
                                         .background(MaterialTheme.colorScheme.surface)
                                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                                 ) {
+                                    com.auralis.music.ui.components.DesktopModalEffect()
                                     PlaylistSortOption.values().forEach { option ->
                                         DropdownMenuItem(
                                             text = {
@@ -2502,9 +2505,8 @@ private fun PlaylistDetailView(
                 // 4. TRACKS LIST
                 // ================================================================
                 if (wideTable && displayedItems.isNotEmpty()) item(key = "track_table_header", contentType = "header") {
-                    // Number (32) + cover (40) + gap (14) before the title; the menu button (48) after the
-                    // clock. Rows sit 16dp in plus 8dp of hover padding.
-                    com.auralis.music.ui.components.TrackTableHeader(leading = 54.dp, trailing = 48.dp, showNumber = true,
+                    val titleInset = 54.dp + if (onAddToQueueTrack != null) TrackQueueShortcutWidth else 0.dp
+                    com.auralis.music.ui.components.TrackTableHeader(leading = titleInset, trailing = 48.dp, showNumber = true,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp))
                 }
                 itemsIndexed(
@@ -2833,6 +2835,10 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
+            }
+            if (onAddToQueue != null) {
+                if (isDragging || isItemBeingDragged) Spacer(Modifier.width(TrackQueueShortcutWidth))
+                else TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
             }
             ArtworkCard(
                 sizeToConstraints = true,

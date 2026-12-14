@@ -358,6 +358,7 @@ private fun SortButton(sortOrder: String, sortOptions: List<String>, onSortChang
             Icon(Icons.AutoMirrored.Filled.Sort, str(Strings.sort_playlists_by), tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(19.dp))
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
+            com.auralis.music.ui.components.DesktopModalEffect()
             sortOptions.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(UiLabels.of(option)) },

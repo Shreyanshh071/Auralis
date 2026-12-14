@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.Switch
 
 import com.auralis.music.ui.i18n.Strings
@@ -82,7 +83,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.ViewCompact
 import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -761,7 +761,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.MINI_PLAYER_SENSITIVITY -> {
             var tempSensitivity by remember { mutableStateOf(settings.miniPlayerSwipeSensitivity.toFloat()) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.mini_player_swipe_sensitivity), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -826,7 +826,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.LYRICS_TEXT_SIZE -> {
             var tempSize by remember { mutableFloatStateOf(settings.lyricsTextSize) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.lyrics_text_size), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -869,7 +869,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.LYRICS_LINE_SPACING -> {
             var tempSpacing by remember { mutableFloatStateOf(settings.lyricsLineSpacing) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.lyrics_line_spacing), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -1161,7 +1161,7 @@ private fun AppearanceOptionsDialog(
     val surfaceColor = MaterialTheme.dynamicSurface
     val onSurface = MaterialTheme.colorScheme.onSurface
 
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = surfaceColor,
         title = {
@@ -1237,6 +1237,7 @@ fun PlayerSliderStyleChooserDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        com.auralis.music.ui.components.DesktopModalEffect()
         Column(
             modifier = Modifier
                 .widthIn(max = 560.dp).fillMaxWidth()

@@ -309,6 +309,7 @@ internal fun PlayerScreen(
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = desktopText("Close player"), tint = Color.White, modifier = Modifier.size(32.dp))
         }
         Row(Modifier.padding(12.dp).align(Alignment.TopEnd)) {
+            if (track != null) PlaybackStatsButton(playback, track.id, Color.White)
             if (canvasStage && track != null && canvasPrefs.spotifyCanvas) {
                 val stageVideo = stageChoice.current(canvasPrefs, songVisual)
                 SongVisualMenu(track, songVisual, spotifyCanvasId, canvasPrefs, stageVideo, playerVisible)

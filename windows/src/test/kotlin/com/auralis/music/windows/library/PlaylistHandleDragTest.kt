@@ -12,6 +12,47 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.test.*
 
 class PlaylistHandleDragTest {
+    @Test fun queueShortcutAddsTheHoveredTrackWithoutPlayingItOrOpeningOptions() {
+        val queued = mutableListOf<String>()
+        var plays = 0
+        var menus = 0
+        val scene = ImageComposeScene(900, 200, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme { LazyColumn {
+                items(2) { index ->
+                    PlaylistTrackRow(Track(id = "track-$index", title = "Song $index", artist = "Artist"),
+                        wide = true, number = index + 1, isCurrent = false, isPlaying = false, isCustomSort = false,
+                        isItemBeingDragged = false, isDragging = false, onPlayTrack = { plays++ },
+                        onMenuClick = { menus++ }, onPlayNext = null, onAddToQueue = { queued += it.id }, listTopInRoot = 0f,
+                        onReorderDragStart = {}, onReorderDrag = {}, onReorderDragEnd = {},
+                        onReorderDragCancel = {}, onRemoveFromPlaylist = {})
+                }
+            } }
+        }
+        try {
+            var frame = 0L
+            fun render() {
+                scene.render(frame++ * 16_666_667L).close()
+            }
+            fun click(point: Offset) {
+                scene.sendPointerEvent(PointerEventType.Move, point, type = PointerType.Mouse)
+                render()
+                scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
+                scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
+            }
+            render()
+            click(Offset(72f, 84f))
+            assertEquals(listOf("track-1"), queued)
+            assertEquals(0, plays)
+            assertEquals(0, menus)
+
+            click(Offset(150f, 84f))
+            click(Offset(852f, 84f))
+            assertEquals(1, plays)
+            assertEquals(1, menus)
+            assertEquals(listOf("track-1"), queued)
+        } finally { scene.close() }
+    }
+
     @Test fun unlockedMouseHandleStartsWithoutLongPressAndDoesNotPlay() {
         var starts = 0
         var ends = 0

@@ -2,8 +2,12 @@ package com.auralis.music.ui.search
 
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
+import com.auralis.music.ui.components.TrackQueueShortcut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.secondaryClick
 import androidx.compose.foundation.layout.*
@@ -16,6 +20,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -612,6 +617,8 @@ fun TrackRowItem(
     onMenuClick: (Track) -> Unit
 ) {
     val strings = LocalSearchUi.current.strings
+    val rowHover = remember { MutableInteractionSource() }
+    val rowHovered by rowHover.collectIsHoveredAsState()
     LocalSearchUi.current.trackRowContainer(
         { onPlayNext?.invoke(track) },
         { onAddToQueue?.invoke(track) }
@@ -620,12 +627,14 @@ fun TrackRowItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
+                .hoverable(rowHover, enabled = onAddToQueue != null)
                 // Right-click opens the song's options, as its ⋮ does.
                 .secondaryClick { onMenuClick(track) }
                 .clickable { onTrackClick(track, playlist) }
                 .padding(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onAddToQueue != null) TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
             ArtworkCard(
                 sizeToConstraints = true,
                 url = track.thumbnail,

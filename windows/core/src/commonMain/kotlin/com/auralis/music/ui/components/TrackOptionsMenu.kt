@@ -116,7 +116,7 @@ fun TrackOptionsMenu(
         }
     }
     if (showArtistPicker) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showArtistPicker = false },
             title = { Text(str(Strings.choose_artist)) },
             text = {
@@ -854,7 +854,7 @@ fun TrackOptionsMenu(
             playlistCreator(com.auralis.music.ui.library.PlaylistCreationRequest(listOf(track))); onDismiss()
         }
     } else if (showCreatePlaylistDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = {
                 showCreatePlaylistDialog = false
                 newPlaylistName = ""

@@ -62,6 +62,7 @@ fun PlaylistPickerBottomSheet(
         dragHandle = null,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
+        DesktopModalEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -293,7 +294,7 @@ fun PlaylistPickerBottomSheet(
             playlistCreator(com.auralis.music.ui.library.PlaylistCreationRequest(listOf(track))); onDismiss()
         }
     } else if (showCreateDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showCreateDialog = false },
             title = { Text(str(Strings.new_playlist), fontWeight = FontWeight.Bold) },
             text = {

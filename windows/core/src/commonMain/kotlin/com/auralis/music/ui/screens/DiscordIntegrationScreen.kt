@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.TextButton
@@ -875,7 +876,7 @@ fun DiscordIntegrationScreen(
         var customIntervalInput by remember { mutableStateOf(if (settings.updateIntervalSeconds > 0) settings.updateIntervalSeconds.toString() else "20") }
 
         if (showCustomIntervalDialog) {
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { showCustomIntervalDialog = false },
                 containerColor = CARD_BG,
                 title = { Text(str(Strings.custom_interval), fontWeight = FontWeight.Bold, color = TEXT_PRIMARY) },
@@ -961,7 +962,7 @@ fun DiscordIntegrationScreen(
     }
 
     if (showActivityNameDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showActivityNameDialog = false },
             containerColor = CARD_BG,
             title = { Text(str(Strings.activity_name_2), fontWeight = FontWeight.Bold, color = TEXT_PRIMARY) },
@@ -1153,6 +1154,7 @@ private fun DiscordOptionPickerBottomSheet(
         },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
+        com.auralis.music.ui.components.DesktopModalEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

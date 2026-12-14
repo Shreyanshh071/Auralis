@@ -1,5 +1,6 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.reportTypingFocus
 
 import com.auralis.music.windows.player.BlurredArtworkBackground
@@ -265,24 +266,29 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
                 DiscordSettingsContent(config, now, status, DiscordCardPreferences.store::update, DiscordCardPreferences.store::reset, onDismiss, embedded = true)
             } else key(displayed) {
                 val scroll = rememberScrollState()
+                var showLossless by remember { mutableStateOf(false) }
                 val entrance = remember { Animatable(0f) }
                 LaunchedEffect(Unit) { entrance.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
                 Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = entrance.value }) {
-                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    when (displayed) {
-                        SettingsTab.GENERAL -> GeneralPane(stores)
-                        SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
-                        SettingsTab.PLAYBACK -> PlaybackPane(stores)
-                        SettingsTab.HOTKEYS -> HotkeysPane()
-                        SettingsTab.DATA -> DataPane(stores)
-                        SettingsTab.UPDATES -> UpdatesPane()
-                        SettingsTab.ABOUT -> AboutPane(onCheckForUpdates = { selected = SettingsTab.UPDATES; jump = null })
-                        SettingsTab.CONTENT -> ContentSettingsPane(stores.content)
-                        SettingsTab.PRIVACY -> PrivacySettingsPane(stores.privacy, history, search)
-                        else -> Unit
+                    if (showLossless) {
+                        DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
+                    } else {
+                        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                            when (displayed) {
+                                SettingsTab.GENERAL -> GeneralPane(stores)
+                                SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
+                                SettingsTab.PLAYBACK -> PlaybackPane(stores, onOpenLossless = { showLossless = true })
+                                SettingsTab.HOTKEYS -> HotkeysPane()
+                                SettingsTab.DATA -> DataPane(stores)
+                                SettingsTab.UPDATES -> UpdatesPane()
+                                SettingsTab.ABOUT -> AboutPane(onCheckForUpdates = { selected = SettingsTab.UPDATES; jump = null })
+                                SettingsTab.CONTENT -> ContentSettingsPane(stores.content)
+                                SettingsTab.PRIVACY -> PrivacySettingsPane(stores.privacy, history, search)
+                                else -> Unit
+                            }
+                        }
+                        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).padding(vertical = 8.dp).fillMaxHeight())
                     }
-                }
-                VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).padding(vertical = 8.dp).fillMaxHeight())
                 }
             } }
         }
@@ -444,17 +450,10 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     }
 }
 
-@Composable private fun PlaybackPane(stores: SettingsStores) {
+@Composable private fun PlaybackPane(stores: SettingsStores, onOpenLossless: () -> Unit) {
     val settings by stores.settings.settingsFlow.collectAsState(PlayerSettings()); val scope = rememberCoroutineScope()
     val prefs = DesktopPreferences.store; val revision by prefs.changes.collectAsState()
     val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
-    var showLossless by remember { mutableStateOf(false) }
-    if (showLossless) {
-        Box(Modifier.fillMaxWidth().height(540.dp)) {
-            DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
-        }
-        return
-    }
     SettingsGroup("Audio") {
         SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
         val activeCount = lossless.sources.count { it.enabled }
@@ -463,7 +462,7 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
             if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
             else "Connect your own source or server • Setup Guide",
             if (lossless.enabled && activeCount > 0) "Manage" else "Setup"
-        ) { showLossless = true }
+        ) { onOpenLossless() }
         SettingToggle("Normalize volume", "VLC volume normalization, applied when the next song starts", prefs.bool("normalize")) { prefs.set("normalize", it) }
         SettingToggle("Autoplay", "Continue with recommendations when the queue ends", settings.autoLoadMore) { scope.launch { stores.settings.setAutoLoadMore(it) } }
         SettingToggle("Preload next song", "Resolve the upcoming audio stream in advance", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } }
@@ -679,7 +678,7 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
         }
         val sourcePlatform = summary.platform.replaceFirstChar { it.uppercase() }.ifBlank { "Unknown device" }
         val versionSuffix = if (summary.appVersion.isNotBlank()) " v${summary.appVersion}" else ""
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { if (!busy) pendingRestore = null },
             title = { Text(desktopText("Restore settings?")) },
             text = {

@@ -1,13 +1,22 @@
 package com.auralis.music.windows
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.auralis.music.desktop.browse.BrowsePage
 import com.auralis.music.domain.model.PlaylistResult
+import com.auralis.music.ui.components.DesktopModalEffect
 import com.auralis.music.ui.components.PlatformBackHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -17,6 +26,84 @@ import kotlin.test.*
 @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
 class DesktopEscapeNavigationTest {
     @BeforeTest fun setUp() = com.auralis.music.ui.components.DesktopBackDispatcher.clear()
+
+    @Test fun nestedPopupsKeepShortcutsAndHeldEscapeOffThePlaylist() {
+        val menuOpen = mutableStateOf(true)
+        val dialogOpen = mutableStateOf(false)
+        val dialogKeys = mutableListOf<Key>()
+        val playlistKeys = mutableListOf<Key>()
+        val router = WindowShortcutRouter()
+        val scene = ImageComposeScene(240, 160, coroutineContext = Dispatchers.Unconfined) {
+            if (menuOpen.value) {
+                DesktopModalEffect()
+                Popup(onDismissRequest = { menuOpen.value = false }, properties = PopupProperties(focusable = true)) {
+                    Box(Modifier.size(120.dp, 80.dp))
+                    if (dialogOpen.value) {
+                        DesktopModalEffect()
+                        Popup(
+                            onDismissRequest = { dialogOpen.value = false },
+                            properties = PopupProperties(focusable = true),
+                            onPreviewKeyEvent = {
+                                if (it.type == KeyEventType.KeyDown && it.key != Key.Escape) {
+                                    dialogKeys += it.key
+                                    true
+                                } else false
+                            },
+                            onKeyEvent = { false }
+                        ) { Box(Modifier.size(100.dp, 60.dp)) }
+                    }
+                }
+            }
+        }
+        var frame = 0L
+        fun render() {
+            Snapshot.sendApplyNotifications()
+            scene.render(frame++ * 16_666_667L).close()
+        }
+        fun send(key: Key, type: KeyEventType = KeyEventType.KeyDown) {
+            val event = KeyEvent(key, type)
+            val handled = router.preview(event) {
+                if (it.type == KeyEventType.KeyDown) {
+                    playlistKeys += it.key
+                    true
+                } else false
+            }
+            if (!handled) scene.sendKeyEvent(event)
+        }
+        try {
+            render()
+            dialogOpen.value = true
+            render()
+            render()
+            send(Key.Spacebar)
+            send(Key.Spacebar, KeyEventType.KeyUp)
+            send(Key.F11)
+            send(Key.F11, KeyEventType.KeyUp)
+            assertEquals(listOf(Key.Spacebar, Key.F11), dialogKeys)
+            assertTrue(playlistKeys.isEmpty())
+
+            send(Key.Escape)
+            render()
+            assertFalse(dialogOpen.value)
+            assertTrue(menuOpen.value)
+            send(Key.Escape)
+            send(Key.Escape, KeyEventType.KeyUp)
+            assertTrue(menuOpen.value, "Repeating or releasing Escape must not close the lower menu")
+
+            send(Key.Escape)
+            render()
+            send(Key.Escape)
+            send(Key.Escape, KeyEventType.KeyUp)
+            assertFalse(menuOpen.value)
+            assertTrue(playlistKeys.isEmpty(), "The playlist must not receive either modal's key press")
+
+            send(Key.Escape)
+            assertEquals(listOf(Key.Escape), playlistKeys)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun escapeCollapsesPlayerThenReturnsSettingsLibraryHomeEvenWhileTyping() = runBlocking(Dispatchers.Swing) {
         val navigation = DesktopNavigation()
         val home = DesktopRoute(DesktopDestination.HOME, emptyList())

@@ -3,11 +3,18 @@ package com.auralis.music.windows.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -17,11 +24,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,6 +46,7 @@ import com.auralis.music.domain.model.*
 import com.auralis.music.ui.components.LocalPlatformActions
 import com.auralis.music.ui.components.Switch
 import com.auralis.music.ui.components.clickable
+import com.auralis.music.ui.components.reportTypingFocus
 import com.auralis.music.ui.i18n.desktopText
 import com.auralis.music.ui.theme.dynamicPrimary
 import kotlinx.coroutines.launch
@@ -85,6 +100,7 @@ fun DesktopLosslessSourcesPage(onDismiss: () -> Unit) {
                                     else if (settings.sources.isEmpty()) "Ready for FLAC"
                                     else "Lossless Paused"
                                 ),
+                                modifier = Modifier.offset(y = (-3).dp),
                                 color = statusColor,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -377,7 +393,17 @@ private fun DesktopStepBullet(number: String, title: String, body: String) {
             Modifier.size(22.dp).clip(CircleShape).background(primaryColor.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
-            Text(number, color = primaryColor, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+            Text(
+                text = number,
+                color = primaryColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                style = LocalTextStyle.current.copy(
+                    lineHeight = 11.5.sp,
+                    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
+                )
+            )
         }
         Column {
             Text(desktopText(title), color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -395,9 +421,7 @@ private fun DesktopAddOrEditLosslessSourceDialog(
     onSaved: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val primaryColor = MaterialTheme.dynamicPrimary
-    val onBackground = MaterialTheme.colorScheme.onBackground
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val secondaryText = Color.White.copy(alpha = .72f)
 
     var kind by remember(initial, defaultKind) { mutableStateOf(initial?.kind ?: defaultKind) }
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
@@ -405,178 +429,169 @@ private fun DesktopAddOrEditLosslessSourceDialog(
     var username by remember(initial) { mutableStateOf(initial?.username ?: "") }
     var apiKey by remember(initial) { mutableStateOf(initial?.apiKey ?: "") }
     var needsKey by remember(initial) { mutableStateOf(initial?.apiKey?.isNotBlank() == true) }
-    var showSecret by remember { mutableStateOf(false) }
+    var showSecret by remember(kind) { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf<SourceTestResult?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                desktopText(if (initial == null) "Add Lossless Source" else "Edit Source"),
-                fontWeight = FontWeight.Bold,
-                color = onBackground
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(
-                        LosslessSourceKind.MUZO_DIRECT to "Muzo Key",
-                        LosslessSourceKind.CUSTOM_HTTP to "Custom URL",
-                        LosslessSourceKind.OPENSUBSONIC to "Music Server"
-                    ).forEach { (tabKind, label) ->
-                        val selected = kind == tabKind
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) primaryColor else Color.Transparent)
-                                .clickable {
-                                    kind = tabKind
-                                    testStatus = null
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                desktopText(label),
-                                color = if (selected) Color.Black else onSurfaceVariant,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(desktopText("Name (Optional)")) },
-                    placeholder = {
-                        Text(
-                            when (kind) {
-                                LosslessSourceKind.MUZO_DIRECT -> "Muzo Data FLAC"
-                                LosslessSourceKind.OPENSUBSONIC -> "My Navidrome"
-                                LosslessSourceKind.CUSTOM_HTTP -> "My Custom Source"
+    GlassSheet(
+        title = desktopText(if (initial == null) "Add Lossless Source" else "Edit Source"),
+        onDismiss = onDismiss,
+        sheetWidth = 488.dp
+    ) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val tabShape = RoundedCornerShape(10.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = .20f), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color.White.copy(alpha = .10f), RoundedCornerShape(14.dp))
+                    .selectableGroup()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    LosslessSourceKind.MUZO_DIRECT to "Muzo Key",
+                    LosslessSourceKind.CUSTOM_HTTP to "Custom URL",
+                    LosslessSourceKind.OPENSUBSONIC to "Music Server"
+                ).forEach { (tabKind, label) ->
+                    val selected = kind == tabKind
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(tabShape)
+                            .background(Color.White.copy(alpha = if (selected) .14f else 0f))
+                            .border(1.dp, Color.White.copy(alpha = if (selected) .10f else 0f), tabShape)
+                            .selectable(selected = selected, enabled = !isTesting, role = Role.Tab) {
+                                kind = tabKind
+                                testStatus = null
                             }
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (kind == LosslessSourceKind.MUZO_DIRECT) {
-                    Surface(
-                        onClick = { onOpenUrl(LosslessSourceGuide.MUZO_PORTAL_URL) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = primaryColor.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Bolt, null, tint = primaryColor, modifier = Modifier.size(18.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(desktopText("Get Free Key on data.kouzu.in"), color = onBackground, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(desktopText("Sign in with Google → copy your personal key"), color = onSurfaceVariant, fontSize = 11.5.sp)
-                            }
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = primaryColor, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it; testStatus = null },
-                        label = { Text(desktopText("Muzo API Key")) },
-                        placeholder = { Text("Paste your key here") },
-                        singleLine = true,
-                        visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showSecret = !showSecret }) {
-                                Icon(if (showSecret) Icons.Default.Visibility else Icons.Default.VisibilityOff, null)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it; testStatus = null },
-                        label = { Text(desktopText(if (kind == LosslessSourceKind.OPENSUBSONIC) "Server URL" else "Source URL")) },
-                        placeholder = { Text(if (kind == LosslessSourceKind.OPENSUBSONIC) "https://music.yourdomain.com" else "https://lossless.yourdomain.com") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (kind == LosslessSourceKind.OPENSUBSONIC) {
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it; testStatus = null },
-                            label = { Text(desktopText("Username")) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            desktopText(label),
+                            color = if (selected) Color.White else secondaryText,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        OutlinedTextField(
-                            value = apiKey,
-                            onValueChange = { apiKey = it; testStatus = null },
-                            label = { Text(desktopText("Password")) },
-                            singleLine = true,
-                            visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showSecret = !showSecret }) {
-                                    Icon(if (showSecret) Icons.Default.Visibility else Icons.Default.VisibilityOff, null)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().clickable { needsKey = !needsKey }.padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(desktopText("This link requires an API key / token"), color = onSurfaceVariant, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                            Switch(checked = needsKey, onCheckedChange = { needsKey = it })
-                        }
-                        AnimatedVisibility(visible = needsKey) {
-                            OutlinedTextField(
-                                value = apiKey,
-                                onValueChange = { apiKey = it; testStatus = null },
-                                label = { Text(desktopText("API Key / Token (Optional)")) },
-                                singleLine = true,
-                                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showSecret = !showSecret }) {
-                                        Icon(if (showSecret) Icons.Default.Visibility else Icons.Default.VisibilityOff, null)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
                     }
-                }
-
-                when (val result = testStatus) {
-                    is SourceTestResult.Success -> Text(result.message, color = Color(0xFF22C55E), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    is SourceTestResult.Failure -> Text(result.reason, color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
-                    null -> Unit
                 }
             }
-        },
-        confirmButton = {
+
+            LosslessGlassField(
+                label = desktopText("Name (Optional)"),
+                value = name,
+                onValueChange = { name = it },
+                placeholder = when (kind) {
+                    LosslessSourceKind.MUZO_DIRECT -> "Muzo Data FLAC"
+                    LosslessSourceKind.OPENSUBSONIC -> "My Navidrome"
+                    LosslessSourceKind.CUSTOM_HTTP -> "My Custom Source"
+                },
+                enabled = !isTesting
+            )
+
+            if (kind == LosslessSourceKind.MUZO_DIRECT) {
+                Surface(
+                    onClick = { onOpenUrl(LosslessSourceGuide.MUZO_PORTAL_URL) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = .08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(desktopText("Get Free Key on data.kouzu.in"), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                            Text(desktopText("Sign in with Google → copy your personal key"), color = secondaryText, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = secondaryText, modifier = Modifier.size(16.dp))
+                    }
+                }
+                val keyFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { keyFocus.requestFocus() }
+                LosslessGlassField(
+                    label = desktopText("Muzo API Key"),
+                    value = apiKey,
+                    onValueChange = { apiKey = it; testStatus = null },
+                    placeholder = desktopText("Paste your key here"),
+                    modifier = Modifier.focusRequester(keyFocus),
+                    enabled = !isTesting,
+                    secretVisible = showSecret,
+                    onToggleSecret = { showSecret = !showSecret }
+                )
+            } else {
+                LosslessGlassField(
+                    label = desktopText(if (kind == LosslessSourceKind.OPENSUBSONIC) "Server URL" else "Source URL"),
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it; testStatus = null },
+                    placeholder = if (kind == LosslessSourceKind.OPENSUBSONIC) "https://music.yourdomain.com" else "https://lossless.yourdomain.com",
+                    enabled = !isTesting
+                )
+
+                if (kind == LosslessSourceKind.OPENSUBSONIC) {
+                    LosslessGlassField(
+                        label = desktopText("Username"),
+                        value = username,
+                        onValueChange = { username = it; testStatus = null },
+                        enabled = !isTesting
+                    )
+                    LosslessGlassField(
+                        label = desktopText("Password"),
+                        value = apiKey,
+                        onValueChange = { apiKey = it; testStatus = null },
+                        enabled = !isTesting,
+                        secretVisible = showSecret,
+                        onToggleSecret = { showSecret = !showSecret }
+                    )
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !isTesting) { needsKey = !needsKey }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(desktopText("This link requires an API key / token"), color = secondaryText, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = needsKey, onCheckedChange = { needsKey = it }, enabled = !isTesting)
+                    }
+                    AnimatedVisibility(visible = needsKey) {
+                        LosslessGlassField(
+                            label = desktopText("API Key / Token (Optional)"),
+                            value = apiKey,
+                            onValueChange = { apiKey = it; testStatus = null },
+                            enabled = !isTesting,
+                            secretVisible = showSecret,
+                            onToggleSecret = { showSecret = !showSecret }
+                        )
+                    }
+                }
+            }
+
+            when (val result = testStatus) {
+                is SourceTestResult.Success -> Text(result.message, color = Color(0xFF22C55E), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                is SourceTestResult.Failure -> Text(result.reason, color = Color(0xFFFFB4AB), fontSize = 12.5.sp)
+                null -> Unit
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = secondaryText)) {
+                Text(desktopText("Cancel"))
+            }
             val canSubmit = if (kind == LosslessSourceKind.MUZO_DIRECT) apiKey.isNotBlank() else baseUrl.isNotBlank()
             Button(
                 enabled = !isTesting && canSubmit,
                 onClick = {
+                    isTesting = true
                     val candidate = LosslessSourceConfig(
                         id = initial?.id ?: "",
                         name = name.trim().ifBlank {
@@ -593,23 +608,83 @@ private fun DesktopAddOrEditLosslessSourceDialog(
                         enabled = initial?.enabled ?: true
                     )
                     scope.launch {
-                        isTesting = true
-                        val result = LosslessSourceResolver.default.testConnection(candidate)
-                        testStatus = result
-                        isTesting = false
-                        if (result is SourceTestResult.Success) {
-                            LosslessSourcesManager.upsertSource(candidate)
-                            onSaved()
+                        try {
+                            val result = LosslessSourceResolver.default.testConnection(candidate)
+                            testStatus = result
+                            if (result is SourceTestResult.Success) {
+                                LosslessSourcesManager.upsertSource(candidate)
+                                onSaved()
+                            }
+                        } finally {
+                            isTesting = false
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = .18f),
+                    contentColor = Color.White,
+                    disabledContainerColor = Color.White.copy(alpha = .07f),
+                    disabledContentColor = Color.White.copy(alpha = .42f)
+                ),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = if (canSubmit && !isTesting) .18f else .08f))
             ) {
-                Text(desktopText(if (isTesting) "Testing..." else "Test & Save"), color = Color.Black, fontWeight = FontWeight.Bold)
+                Text(desktopText(if (isTesting) "Testing..." else "Test & Save"), fontWeight = FontWeight.SemiBold)
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(desktopText("Cancel")) }
         }
-    )
+    }
+}
+
+@Composable
+private fun LosslessGlassField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    secretVisible: Boolean = true,
+    onToggleSecret: (() -> Unit)? = null
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, color = Color.White.copy(alpha = .78f), style = MaterialTheme.typography.labelMedium)
+        BasicTextField(
+            value, onValueChange,
+            modifier.fillMaxWidth().reportTypingFocus().semantics { contentDescription = label },
+            enabled = enabled,
+            singleLine = true,
+            textStyle = textStyle,
+            cursorBrush = SolidColor(Color.White),
+            visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            interactionSource = interaction,
+            decorationBox = { innerField ->
+                Row(
+                    Modifier.heightIn(min = 42.dp)
+                        .background(Color.White.copy(alpha = .08f), shape)
+                        .border(1.dp, Color.White.copy(alpha = if (focused) .38f else .12f), shape)
+                        .padding(start = 12.dp, end = if (onToggleSecret == null) 12.dp else 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (value.isEmpty() && placeholder != null) {
+                            Text(placeholder, style = textStyle, color = Color.White.copy(alpha = .52f), maxLines = 1)
+                        }
+                        innerField()
+                    }
+                    if (onToggleSecret != null) {
+                        IconButton(onClick = onToggleSecret, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                if (secretVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                desktopText(if (secretVisible) "Hide secret" else "Show secret"),
+                                Modifier.size(18.dp), tint = Color.White.copy(alpha = .72f)
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
 }

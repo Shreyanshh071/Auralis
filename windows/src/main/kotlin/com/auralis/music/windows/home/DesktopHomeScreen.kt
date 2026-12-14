@@ -9,6 +9,7 @@ import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.FilledIconButton
 import com.auralis.music.ui.components.TextButton
+import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.components.secondaryClick
 
 import androidx.compose.ui.layout.layout
@@ -98,7 +99,8 @@ internal fun DesktopHomeScreen(
     onOpenFamiliarArtist: (FamiliarArtist) -> Unit = {},
     familiarActions: FamiliarArtistActions? = null,
     favoriteIds: Set<String> = emptySet(),
-    onToggleFavorite: (Track) -> Unit = {}
+    onToggleFavorite: (Track) -> Unit = {},
+    onAddToQueue: ((Track) -> Unit)? = null
 ) {
     val content = remember(state, moreSections, tasteShelf) { desktopHomeContent(state, moreSections, tasteShelf) }
     val colors = MaterialTheme.colorScheme
@@ -175,7 +177,8 @@ internal fun DesktopHomeScreen(
                         } else items(recents.chunked(4), key = { it.first().id }) { tracks ->
                             Column(Modifier.width(columnWidth)) {
                                 tracks.forEach { track -> CompactSong(track, currentTrackId == track.id && isPlaying,
-                                    { onPlay(track, recents) }, { onMenu(track) }, Modifier.fillMaxWidth()) }
+                                    { onPlay(track, recents) }, { onMenu(track) }, Modifier.fillMaxWidth(),
+                                    onAddToQueue = onAddToQueue?.let { add -> { add(track) } }) }
                             }
                         }
                     }
@@ -189,7 +192,7 @@ internal fun DesktopHomeScreen(
                 }
             } else if (quickPicks.isNotEmpty()) item("most-played") {
                 HomeFeedReveal("most-played", revealedSections, Modifier.animateItem(fadeInSpec = null), 1) {
-                QuickPicksGrid(quickPicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu, onToggleFavorite)
+                QuickPicksGrid(quickPicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu, onToggleFavorite, onAddToQueue)
                 }
             }
             if (serviceLoading && shelves.isEmpty()) item("loading") {
@@ -355,7 +358,8 @@ internal fun HomeGreeting(name: String?, palette: com.auralis.music.ui.theme.Art
 /** Quick picks: a numbered three-column grid of the most-played songs, with like and options. */
 @Composable
 private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlaying: Boolean, favoriteIds: Set<String>,
-    onPlay: (Track, List<Track>) -> Unit, onMenu: (Track) -> Unit, onToggleFavorite: (Track) -> Unit) {
+    onPlay: (Track, List<Track>) -> Unit, onMenu: (Track) -> Unit, onToggleFavorite: (Track) -> Unit,
+    onAddToQueue: ((Track) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HomeHeading(desktopText("Quick picks"), null, trailing = {
@@ -369,12 +373,18 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                     chunk.forEachIndexed { row, track ->
                         val active = track.id == currentTrackId && isPlaying
                         val liked = track.id in favoriteIds
+                        val hover = remember(track.id) { MutableInteractionSource() }
+                        val hovered by hover.collectIsHoveredAsState()
                         Box(Modifier.secondaryClick { onMenu(track) }) {
                             Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(10.dp))
+                                .hoverable(hover, enabled = onAddToQueue != null)
                                 .clickable { onPlay(track, tracks) }.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant)
+                                    if (onAddToQueue != null) TrackQueueShortcut(hovered) { onAddToQueue(track) }
+                                }
                                 HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id)
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
@@ -402,7 +412,8 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
 }
 
 @Composable
-internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu: () -> Unit, modifier: Modifier) {
+internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu: () -> Unit, modifier: Modifier,
+    onAddToQueue: (() -> Unit)? = null) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val highlight by animateColorAsState(Color.White.copy(alpha = if (hovered) .08f else 0f),
@@ -412,6 +423,7 @@ internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu:
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(highlight).hoverable(hover)
             .clickable(interactionSource = hover, indication = null, onClick = click).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,

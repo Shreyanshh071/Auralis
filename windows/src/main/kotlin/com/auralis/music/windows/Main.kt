@@ -814,12 +814,16 @@ fun main(args: Array<String>) {
             }
         }
 
+        val windowShortcuts = remember { WindowShortcutRouter() }
         Window(
-            onPreviewKeyEvent = {
-                if (embeddedImmersiveNow) false
-                else if (it.key == androidx.compose.ui.input.key.Key.F11 && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
-                    setPlayerFullscreen(!playerFullscreen); true
-                } else shortcutHandler?.invoke(it) ?: false
+            onPreviewKeyEvent = { event ->
+                windowShortcuts.preview(event) {
+                    if (embeddedImmersiveNow) false
+                    else if (it.key == androidx.compose.ui.input.key.Key.F11 && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                        setPlayerFullscreen(!playerFullscreen)
+                        true
+                    } else shortcutHandler?.invoke(it) ?: false
+                }
             },
             onCloseRequest = requestClose,
             visible = windowVisible,
@@ -1034,6 +1038,9 @@ fun main(args: Array<String>) {
                 window.addWindowFocusListener(object : java.awt.event.WindowAdapter() {
                     override fun windowGainedFocus(e: java.awt.event.WindowEvent) =
                         com.auralis.music.windows.update.DesktopUpdater.onWindowFocused()
+
+                    override fun windowLostFocus(e: java.awt.event.WindowEvent) =
+                        windowShortcuts.clearPressedKeys()
                 })
                 window.addWindowStateListener { e ->
                     val iconified = java.awt.Frame.ICONIFIED

@@ -26,7 +26,7 @@ fun GlassAlertDialog(
 ) {
     val host = LocalGlassDialogHost.current
     if (host == null) {
-        AlertDialog(onDismissRequest, confirmButton, modifier, dismissButton = dismissButton,
+        DesktopAlertDialog(onDismissRequest, confirmButton, modifier, dismissButton = dismissButton,
             title = title, text = text, shape = shape, containerColor = containerColor,
             tonalElevation = tonalElevation)
         return

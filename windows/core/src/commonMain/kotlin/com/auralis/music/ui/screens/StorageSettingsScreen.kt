@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.Switch
@@ -293,7 +294,7 @@ fun StorageSettingsScreen(
 
     // ── CONFIRMATION DIALOG: CLEAR ALL DOWNLOADS ──
     if (showClearDownloadsConfirm) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showClearDownloadsConfirm = false },
             title = { Text(str(Strings.clear_all_downloads_3), fontWeight = FontWeight.Bold) },
             text = { Text(str(Strings.this_will_permanently_delete_all_downloa), fontSize = 14.sp) },

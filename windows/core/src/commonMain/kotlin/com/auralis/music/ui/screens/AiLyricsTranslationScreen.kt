@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.TextButton
@@ -232,7 +233,7 @@ fun AiLyricsTranslationScreen(
             var showCustomUrl by remember { mutableStateOf(settings.provider == "Custom") }
             var customUrlText by remember { mutableStateOf(settings.customBaseUrl) }
 
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 shape = RoundedCornerShape(24.dp),
@@ -347,7 +348,7 @@ fun AiLyricsTranslationScreen(
             var keyInput by remember { mutableStateOf(settings.apiKey) }
             var isPasswordVisible by remember { mutableStateOf(false) }
 
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.api_key_2), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -424,7 +425,7 @@ fun AiLyricsTranslationScreen(
             var showCustomInput by remember { mutableStateOf(settings.model !in presets) }
             var customModelText by remember { mutableStateOf(if (settings.model !in presets) settings.model else "") }
 
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 shape = RoundedCornerShape(24.dp),
@@ -541,7 +542,7 @@ fun AiLyricsTranslationScreen(
                 "Translation" to "Translate meaning into target language",
                 "Transcription" to "Phonetic script / Romanization (Romaji/Pinyin/Hinglish)"
             )
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.translation_mode_2), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -581,7 +582,7 @@ fun AiLyricsTranslationScreen(
         AiTranslationDialog.PROMPT -> {
             var promptInput by remember { mutableStateOf(if (settings.systemPrompt == "Default") AiTranslationSettings.STANDARD_SYSTEM_PROMPT else settings.systemPrompt) }
 
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.system_prompt_2), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -631,7 +632,7 @@ fun AiLyricsTranslationScreen(
             var query by remember { mutableStateOf("") }
             val filtered = languages.filter { it.contains(query, ignoreCase = true) }
 
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.target_language_2), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -680,7 +681,7 @@ fun AiLyricsTranslationScreen(
         }
 
         AiTranslationDialog.PROVIDER_INFO -> {
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.about_providers), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -699,7 +700,7 @@ fun AiLyricsTranslationScreen(
         }
 
         AiTranslationDialog.MODE_INFO -> {
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.translation_modes), fontWeight = FontWeight.Bold, color = onBackground) },

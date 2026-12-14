@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.Switch
 
 import com.auralis.music.ui.i18n.Strings
@@ -49,7 +50,6 @@ import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -439,7 +439,7 @@ private fun ChoiceDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.dynamicSurface,
         title = { Text(title, fontWeight = FontWeight.Bold) },
@@ -482,7 +482,7 @@ private fun CheckListDialog(
     onDismiss: () -> Unit
 ) {
     var current by remember { mutableStateOf(checked) }
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.dynamicSurface,
         title = { Text(title, fontWeight = FontWeight.Bold) },
@@ -521,7 +521,7 @@ private fun CheckListDialog(
 private fun TopLengthDialog(current: Int, onSave: (Int) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(current.toString()) }
     val parsed = text.toIntOrNull()?.takeIf { it in 1..500 }
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.dynamicSurface,
         title = { Text(str(Strings.my_top_list_length), fontWeight = FontWeight.Bold) },
@@ -552,7 +552,7 @@ private fun ProxyDialog(
     var user by remember { mutableStateOf(settings.proxyUsername) }
     var pass by remember { mutableStateOf(settings.proxyPassword) }
     val valid = ContentProxy.parseHostPort(url) != null && (!auth || user.isNotBlank())
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.dynamicSurface,
         title = { Text(str(Strings.configure_proxy), fontWeight = FontWeight.Bold) },

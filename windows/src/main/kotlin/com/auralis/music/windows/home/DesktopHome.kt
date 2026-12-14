@@ -10,6 +10,8 @@ import com.auralis.music.domain.repository.SearchRepository
 import com.auralis.music.data.network.LocalizedContent
 import com.auralis.music.ui.components.AlbumOptionsMenu
 import com.auralis.music.ui.components.LocalPlatformActions
+import com.auralis.music.ui.i18n.Strings
+import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.viewmodel.HomeViewModel
 import com.auralis.music.windows.library.DesktopTrackMenu
 import kotlinx.coroutines.launch
@@ -172,6 +174,12 @@ internal fun DesktopHome(
             else -> browse.openAlbum(historyAlbumIdentity(album))
         } },
         onMenu = { menuTrack = it },
+        onAddToQueue = playback?.let { player ->
+            { track ->
+                player.addToQueue(track)
+                showMessage(str(Strings.added_to_queue_x, track.title))
+            }
+        },
         onSearch = onNavigateToSearch,
         onSurprise = { viewModel.getRandomSurpriseTrack()?.let { playback?.playSingle(it) } },
         onChip = viewModel::toggleChip,

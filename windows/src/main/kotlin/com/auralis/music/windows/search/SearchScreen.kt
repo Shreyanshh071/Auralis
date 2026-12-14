@@ -205,6 +205,7 @@ fun FindMusicDropdown(
             Text(desktopText("Find music"), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp))
         }
         if (mounted) {
+            com.auralis.music.ui.components.DesktopModalEffect(active = !bar || (expanded && fieldFocused))
             androidx.compose.ui.window.Popup(
                 popupPositionProvider = position,
                 // Title bar: typing stays in the bar, so the dropdown never takes focus.
@@ -248,8 +249,8 @@ fun FindMusicDropdown(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (bar) .5f else 1f, 0f)
                     })) {
                     Column(Modifier.fillMaxWidth().padding(top = if (bar) 8.dp else 4.dp)) {
-                        if (!bar) SearchBar(state.query, state::onQueryChange, { submit(state.query) }, state::clear, focus,
-                            Modifier.fillMaxWidth().padding(12.dp))
+                        if (!bar) SearchBar(state.query, state::onQueryChange, { submit(state.query) }, state::clear,
+                            ::dismiss, focus, Modifier.fillMaxWidth().padding(12.dp))
                         Box(Modifier.fillMaxWidth()) {
                             SuggestionsOrRecent(state, currentTrackId, isPlaying,
                                 onPlay = { track, tracks -> dismiss(); onPlay(track, tracks) },
@@ -370,6 +371,7 @@ private fun SearchBar(
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
+    onDismiss: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
@@ -395,12 +397,12 @@ private fun SearchBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
-                        // Enter searches, Esc clears (desktop keyboards have no IME search key).
+                        // Enter searches, Escape closes the dropdown.
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter -> { onSearch(); true }
-                                Key.Escape -> { onClear(); true }
+                                Key.Escape -> { onDismiss(); true }
                                 else -> false
                             }
                         }

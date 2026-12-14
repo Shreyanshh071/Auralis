@@ -3,6 +3,8 @@ package com.auralis.music.desktop.playback
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -838,6 +840,19 @@ class DesktopPlaybackController(
 
     /** Audio outputs for the player bar's device picker (id to name), and the chosen one. */
     fun outputDevices(): List<Pair<String, String>> = player.outputDevices()
+
+    suspend fun audioStats(trackId: String): VlcAudioPlayer.AudioStats? = withContext(Dispatchers.IO) {
+        if (_connectRemote.value != null || _resolving.value || _queue.value.current?.id != trackId) return@withContext null
+        val source = activeSource
+        val stats = runCatching { player.audioStats(trackId) }.getOrNull() ?: return@withContext null
+        if (source !== activeSource) return@withContext null
+        if (stats.bitrateKbps != null || source == null || source.source != AudioSource.LOSSLESS || source.trackId != trackId) {
+            return@withContext stats
+        }
+        val bitrate = com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(trackId)
+            ?.bitrateKbps?.takeIf { it > 0 }
+        stats.copy(bitrateKbps = bitrate)
+    }
     val outputDevice: String? get() = player.preferredDevice
     fun setOutputDevice(id: String?) = player.setOutputDevice(id)
 

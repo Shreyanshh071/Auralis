@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.auralis.music.ui.components.DesktopModalInput
 import com.auralis.music.util.Log
 import com.sun.jna.Callback
 import com.sun.jna.Function
@@ -234,20 +235,22 @@ internal object MacWindowChrome {
         return handle
     }
 
-    fun acquireModalBlock(): AutoCloseable {
+    fun acquireModalBlock(blockShortcuts: Boolean = true): AutoCloseable {
         modalOverlayCount.incrementAndGet()
+        val keyboardLayer = if (blockShortcuts) DesktopModalInput.open() else null
         val released = AtomicBoolean(false)
         return AutoCloseable {
             if (released.compareAndSet(false, true)) {
+                keyboardLayer?.let(DesktopModalInput::close)
                 modalOverlayCount.decrementAndGet()
             }
         }
     }
 
     @Composable
-    fun ModalOverlayEffect() {
-        DisposableEffect(Unit) {
-            val token = acquireModalBlock()
+    fun ModalOverlayEffect(blockShortcuts: Boolean = true) {
+        DisposableEffect(blockShortcuts) {
+            val token = acquireModalBlock(blockShortcuts)
             onDispose { token.close() }
         }
     }

@@ -253,6 +253,7 @@ private fun QueueRow(
                 }
                 if (onOpenSongMenu == null && onRemove != null) {
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        com.auralis.music.ui.components.DesktopModalEffect()
                         DropdownMenuItem(text = { Text(desktopText("Remove from queue")) }, onClick = { menuOpen = false; onRemove() })
                     }
                 }

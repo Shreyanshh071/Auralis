@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.outlined.Textsms
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
@@ -260,7 +261,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             SeekBar(controller, enabled)
         }
 
-        // Right: volume (mute + slider), sound output, lyrics, queue.
+        // Right: volume, sound output, lyrics, queue.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
@@ -292,9 +293,11 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             }
             Box {
                 var devices by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+                var statsOpen by remember(track != null) { mutableStateOf(false) }
                 androidx.compose.runtime.LaunchedEffect(devices != null) {
                     while (devices != null) {
-                        devices = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        val available = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        if (devices != null) devices = available
                         kotlinx.coroutines.delay(2_000L)
                     }
                 }
@@ -323,7 +326,19 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                         )
                     }
                     if (devices.isNullOrEmpty()) com.auralis.music.windows.GlassDropdownMenuItem(text = { Text(desktopText("Loading…")) }, onClick = {}, enabled = false)
+                    if (track != null) {
+                        com.auralis.music.windows.GlassDropdownMenuItem(
+                            text = { Text(desktopText("Stats for nerds")) },
+                            leadingIcon = { Icon(Icons.Rounded.Insights, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                devices = null
+                                statsOpen = true
+                            }
+                        )
+                    }
                 }
+                if (track != null) PlaybackStatsPopup(controller, track.id, statsOpen,
+                    onDismiss = { statsOpen = false }, aboveAnchor = true)
             }
             IconButton(onClick = onOpenLyrics, enabled = track != null, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Outlined.Textsms, desktopText("Lyrics"), tint = iconTint, modifier = Modifier.size(20.dp))

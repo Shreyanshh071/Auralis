@@ -1137,6 +1137,7 @@ private fun SpotifyPlaylistPickerBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SHEET_COLOR
     ) {
+        com.auralis.music.ui.components.DesktopModalEffect()
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(str(Strings.your_spotify_playlists), fontWeight = FontWeight.Bold,
@@ -1270,6 +1271,7 @@ fun YouTubePlaylistPickerBottomSheet(
         },
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
+        com.auralis.music.ui.components.DesktopModalEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -1,5 +1,6 @@
 package com.auralis.music.windows.library
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -66,7 +67,7 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
     val externalFilesCount = remember(entries, directory) { downloads.countFilesOutsideCurrentRoot() }
 
     pendingDirectoryChange?.let { targetDir ->
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { pendingDirectoryChange = null },
             title = { Text(desktopText("Transfer existing downloads?")) },
             text = {
@@ -405,6 +406,7 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                         onPlay = {
                             playback?.playFrom(e.track, values.filter(downloads::available).map { it.track }, automatic = false)
                         },
+                        onAddToQueue = playback?.takeIf { available }?.let { player -> { player.addToQueue(e.track) } },
                         onRetry = {
                             downloads.enqueue(listOf(e.track), e.groupId, e.groupName, e.coverUrl)
                         },
@@ -560,6 +562,7 @@ private fun DownloadSongCard(
     entry: DesktopDownloads.Entry,
     available: Boolean,
     onPlay: () -> Unit,
+    onAddToQueue: (() -> Unit)?,
     onRetry: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
@@ -588,6 +591,7 @@ private fun DownloadSongCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (onAddToQueue != null) com.auralis.music.ui.components.TrackQueueShortcut(hovered, onAddToQueue)
                 com.auralis.music.ui.components.ArtworkCard(
                     url = entry.track.thumbnail.takeIf { it.isNotBlank() } ?: entry.coverUrl,
                     fallbackTrack = entry.track,

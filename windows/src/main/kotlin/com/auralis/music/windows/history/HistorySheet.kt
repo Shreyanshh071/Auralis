@@ -1,5 +1,7 @@
 package com.auralis.music.windows.history
 
+import com.auralis.music.ui.components.DesktopAlertDialog
+import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.i18n.Strings
 import com.auralis.music.ui.i18n.str
 
@@ -31,7 +33,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
 import com.auralis.music.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -272,6 +273,7 @@ fun HistorySheet(
                                 isPlaying = isPlaying,
                                 onPlay = { onTrackClick(track, trackList) },
                                 onMenu = onTrackMenu?.let { menu -> { menu(track) } },
+                                onAddToQueue = onAddToQueue?.let { add -> { add(track) } },
                                 onRemove = { onRemoveFromHistory(track.id) }
                             )
                         }
@@ -283,7 +285,7 @@ fun HistorySheet(
 
     // ── CLEAR HISTORY CONFIRMATION DIALOG ──
     if (showClearDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showClearDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(24.dp),
@@ -338,6 +340,7 @@ private fun HistorySongCard(
     isPlaying: Boolean,
     onPlay: () -> Unit,
     onMenu: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -368,6 +371,7 @@ private fun HistorySongCard(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             // Artwork stays sharp above the frosted surface.
             Box(
                 modifier = Modifier

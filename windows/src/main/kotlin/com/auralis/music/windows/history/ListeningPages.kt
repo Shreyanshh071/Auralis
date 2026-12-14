@@ -1,5 +1,7 @@
 package com.auralis.music.windows.history
 
+import com.auralis.music.ui.components.DesktopAlertDialog
+import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -7,6 +9,9 @@ import com.auralis.music.ui.components.FilledIconButton
 import com.auralis.music.ui.components.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -271,7 +276,8 @@ fun ListeningStatsPage(
                     StatLine(rank = index + 1, title = track.title,
                         subtitle = "${count(list.count { it.countsAsPlay }, "time")} · ${clock(list.sumOf { it.timeMs })}",
                         image = track.thumbnail, round = false, onClick = { playback?.playFrom(track, topTracks) },
-                        onMenu = { onTrackMenu(track) })
+                        onMenu = { onTrackMenu(track) },
+                        onAddToQueue = playback?.let { player -> { player.addToQueue(track) } })
                 }
                 item { SectionTitle("Top Artists") }
                 itemsIndexed(artists.take(30)) { index, (name, list) ->
@@ -289,7 +295,7 @@ fun ListeningStatsPage(
     }
     val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
     val thisComputer = if (isMac) "this Mac" else "this PC"
-    if (confirmClear && onClearAllDevices == null) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(desktopText("Clear listening stats?")) },
+    if (confirmClear && onClearAllDevices == null) DesktopAlertDialog(onDismissRequest = { confirmClear = false }, title = { Text(desktopText("Clear listening stats?")) },
         text = {
             val clearStatsText = if (isMac)
                 "This removes measured listening stats on this Mac. Your library and listening history are kept."
@@ -300,7 +306,7 @@ fun ListeningStatsPage(
         confirmButton = { TextButton(onClick = { stats.clear(); confirmClear = false }) { Text(desktopText("Clear")) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(desktopText("Cancel")) } })
     // With account sync, the scope is a choice the person makes here, never a silent default.
-    if (confirmClear && onClearAllDevices != null) AlertDialog(onDismissRequest = { if (!clearBusy) confirmClear = false }, title = { Text(desktopText("Clear listening stats?")) },
+    if (confirmClear && onClearAllDevices != null) DesktopAlertDialog(onDismissRequest = { if (!clearBusy) confirmClear = false }, title = { Text(desktopText("Clear listening stats?")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(desktopText("Only on $thisComputer: removes the stats measured here. Your other devices and your account keep their listening history."))
@@ -385,9 +391,14 @@ private fun MetricCard(icon: ImageVector, value: Int, label: String, modifier: M
 }
 
 @Composable
-private fun StatLine(rank: Int, title: String, subtitle: String, image: String?, round: Boolean, onClick: () -> Unit, onMenu: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp, horizontal = 4.dp),
+private fun StatLine(rank: Int, title: String, subtitle: String, image: String?, round: Boolean, onClick: () -> Unit,
+    onMenu: (() -> Unit)? = null, onAddToQueue: (() -> Unit)? = null) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).hoverable(hover, enabled = onAddToQueue != null)
+        .clickable(onClick = onClick).padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
+        if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
         StatImage(image, round, 52)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
