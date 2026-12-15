@@ -16,7 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.graphics.luminance
+import com.auralis.music.windows.LiquidPopupSurface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -51,6 +53,32 @@ internal fun SettingsPickerSheet(
     trailing: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
+    SettingsGlassPopup(onDismiss, visible, onExitComplete, sheetWidth, maxSheetHeight) {
+        Column(
+            Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 14.dp)
+        ) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                trailing()
+            }
+            Spacer(Modifier.height(14.dp))
+            content()
+        }
+    }
+}
+
+/** Keep the sheet in a separate scene so the lens only samples the Settings window. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun SettingsGlassPopup(
+    onDismiss: () -> Unit,
+    visible: Boolean,
+    onExitComplete: () -> Unit,
+    sheetWidth: Dp,
+    maxSheetHeight: Dp = Dp.Infinity,
+    content: @Composable () -> Unit
+) {
     val size = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val width = with(density) { size.width.toDp() }
@@ -61,29 +89,23 @@ internal fun SettingsPickerSheet(
         onExitComplete = onExitComplete,
         scrimAlpha = .42f,
         enterDurationMs = 170,
-        exitDurationMs = 130
-    ) { _, _ ->
+        exitDurationMs = 130,
+        captureGlass = true
+    ) { _, sheetGlass ->
         val colors = MaterialTheme.colorScheme
-        Surface(
+        LiquidPopupSurface(
             Modifier.widthIn(max = (width - 48.dp).coerceAtLeast(1.dp)).width(sheetWidth)
                 .heightIn(max = minOf(maxSheetHeight, (height - 48.dp).coerceAtLeast(1.dp))),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surfaceContainerHigh,
-            contentColor = colors.onSurface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .42f)),
-            shadowElevation = 10.dp
+            tint = if (colors.surface.luminance() < .5f) com.auralis.music.windows.glassDialogTint
+                else colors.surface.copy(alpha = .62f),
+            blurDp = 12f,
+            captureBackdrop = visible
         ) {
-            Column(
-                Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
-                    .padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 14.dp)
-            ) {
-                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    trailing()
-                }
-                Spacer(Modifier.height(14.dp))
-                content()
-            }
+            CompositionLocalProvider(
+                LocalContentColor provides colors.onSurface,
+                com.auralis.music.windows.LocalPopupGlassSource provides sheetGlass,
+                content = content
+            )
         }
     }
 }

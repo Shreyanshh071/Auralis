@@ -9,6 +9,8 @@ import com.auralis.music.ui.components.Switch
 import com.auralis.music.windows.PageHost
 import com.auralis.music.windows.PageMotion
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -106,9 +108,13 @@ fun DesktopAppearanceSettings(onDismiss: () -> Unit) {
     }
     var showThemes by remember { mutableStateOf(false) }
     var showSliderStyles by remember { mutableStateOf(false) }
-    if (showSliderStyles) com.auralis.music.ui.screens.PlayerSliderStyleChooserDialog(
-        settings.playerSliderStyle, { update { copy(playerSliderStyle = it) } }, { showSliderStyles = false },
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f))
+    if (showSliderStyles) SettingsOptionPopup(onDismiss = { showSliderStyles = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            com.auralis.music.ui.screens.PlayerSliderStyleChoices(
+                settings.playerSliderStyle, { update { copy(playerSliderStyle = it) } },
+                { showSliderStyles = false }, androidx.compose.ui.graphics.Color.Transparent)
+        }
+    }
     if (showThemes) {
         DesktopThemesAndColours { showThemes = false }
         return

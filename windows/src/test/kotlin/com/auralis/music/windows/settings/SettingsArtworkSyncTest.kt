@@ -28,14 +28,15 @@ class SettingsArtworkSyncTest {
             fun pixel(x: Int, y: Int) = IntArray(1).also {
                 bitmap.readPixels(it, startX = x, startY = y, width = 1, height = 1)
             }[0]
-            Probe(panel = pixel(120, 500), dialog = pixel(450, 120))
+            Probe(panel = pixel(120, 500), dialog = pixel(450, 310))
         }
     }
 
-    @Test fun settingsFollowTheSongWhileDialogsStayOpaque() {
+    @Test fun settingsAndPickerGlassFollowTheSong() {
         val red = ArtworkBackdrop("red-artwork", ArtworkPalette(Color.Red, Color.Red, Color.Red))
         val blue = ArtworkBackdrop("blue-artwork", ArtworkPalette(Color.Blue, Color.Blue, Color.Blue))
-        val backdrop = mutableStateOf<ArtworkBackdrop?>(red)
+        val backdrop = mutableStateOf<ArtworkBackdrop?>(null)
+        val showPicker = mutableStateOf(false)
         val scene = ImageComposeScene(900, 600, coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined) {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 val source = rememberPopupGlassSource()
@@ -46,25 +47,28 @@ class SettingsArtworkSyncTest {
                     SettingsPopupOverlay(Modifier.fillMaxSize(), {}) {
                         Column(Modifier.fillMaxSize().padding(24.dp)) {
                             Text("General")
-                            Surface(Modifier.padding(start = 300.dp, top = 40.dp).size(260.dp, 120.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh) { Text("Dialog") }
+                            if (showPicker.value) SettingsPickerSheet("Start when idle", onDismiss = {}) {
+                                Spacer(Modifier.fillMaxWidth().height(120.dp))
+                            }
                         }
                     }
                 }
             }
         }
         try {
-            val onRed = render(scene, 0L)
-            backdrop.value = blue
-            val onBlue = render(scene, 1_000_000_000L)
-            backdrop.value = null
-            val plain = render(scene, 2_000_000_000L)
+            val plain = render(scene, 0L)
             assertEquals(Color(0xFF232528).toArgb(), plain.panel)
-            assertEquals(Color(0xFF34373C).toArgb(), plain.dialog)
-            assertTrue(Color(onRed.panel).red > .45f && Color(onRed.panel).blue < .1f)
-            assertTrue(Color(onBlue.panel).blue > .45f && Color(onBlue.panel).red < .1f)
-            assertEquals(plain.dialog, onRed.dialog)
-            assertEquals(plain.dialog, onBlue.dialog)
+            backdrop.value = red
+            val panel = render(scene, 1_000_000_000L)
+            assertTrue(Color(panel.panel).red > .45f && Color(panel.panel).blue < .1f)
+            showPicker.value = true
+            val onRed = render(scene, 2_000_000_000L)
+            backdrop.value = blue
+            val onBlue = render(scene, 3_000_000_000L)
+            assertTrue(Color(onRed.dialog).red > Color(onRed.dialog).blue + .1f)
+            assertTrue(Color(onBlue.dialog).blue > Color(onBlue.dialog).red + .1f)
+            assertNotEquals(onRed.panel, onRed.dialog)
+            assertNotEquals(plain.dialog, onBlue.dialog)
         } finally { scene.close() }
     }
 }

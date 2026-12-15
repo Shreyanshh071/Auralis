@@ -1,6 +1,6 @@
 package com.auralis.music.windows.settings
 
-import com.auralis.music.ui.components.DesktopAlertDialog
+import com.auralis.music.ui.components.GlassAlertDialog
 import com.auralis.music.ui.components.reportTypingFocus
 
 import androidx.compose.animation.animateColorAsState
@@ -803,7 +803,7 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
         }
         val sourcePlatform = summary.platform.replaceFirstChar { it.uppercase() }.ifBlank { "Unknown device" }
         val versionSuffix = if (summary.appVersion.isNotBlank()) " v${summary.appVersion}" else ""
-        DesktopAlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { if (!busy) pendingRestore = null },
             title = { Text(desktopText("Restore settings?")) },
             text = {
