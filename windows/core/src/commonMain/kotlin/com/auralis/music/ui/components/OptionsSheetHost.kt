@@ -61,9 +61,11 @@ fun OptionsModalBottomSheet(
         containerColor = containerColor,
         contentColor = contentColor,
         dragHandle = dragHandle,
-        shape = shape,
-        content = content
-    )
+        shape = shape
+    ) {
+        DesktopModalEffect()
+        content()
+    }
 }
 
 /**

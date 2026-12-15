@@ -373,6 +373,7 @@ private fun AnimatedMenu(expanded: Boolean, dismiss: () -> Unit, content: @Compo
     val visibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     visibility.targetState = expanded
     if (!visibility.currentState && !visibility.targetState) return
+    com.auralis.music.ui.components.DesktopModalEffect(active = expanded)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val margin = with(density) { 8.dp.roundToPx() }
     var above by remember { mutableStateOf(false) }

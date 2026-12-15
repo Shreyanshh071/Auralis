@@ -263,9 +263,14 @@ private fun CanvasSettingsSection() {
 
 @Composable
 internal fun SettingsPage(title: String, back: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         com.auralis.music.ui.components.PageHeader(desktopText(title), back, Modifier.padding(bottom = 8.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content
+        )
     }
 }
 @Composable

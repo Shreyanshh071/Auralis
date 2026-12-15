@@ -86,7 +86,12 @@ object WindowsFilePicker {
                         try { call(dialog, 12, item.value) } finally { call(item.value, 2) }
                     }
                 }
-                val shown = call(dialog, 3, owner ?: Pointer.NULL)
+                val keyboardLayer = DesktopModalInput.open()
+                val shown = try {
+                    call(dialog, 3, owner ?: Pointer.NULL)
+                } finally {
+                    DesktopModalInput.close(keyboardLayer)
+                }
                 // Cancellation is a normal result; never open a second chooser after it.
                 if (shown == 0x800704C7.toInt()) return@withContext null
                 check(shown >= 0) { "The Windows photo picker could not open" }

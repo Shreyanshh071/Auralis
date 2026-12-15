@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.type
+import com.auralis.music.ui.components.DesktopModalInput
 import java.awt.event.KeyEvent.VK_COMMA
 import java.awt.event.KeyEvent.VK_DOWN
 import java.awt.event.KeyEvent.VK_ESCAPE
@@ -132,6 +133,26 @@ fun handleShortcut(event: KeyEvent, typing: Boolean, actions: ShortcutActions): 
         else -> return false
     }
     return true
+}
+
+/** Window preview runs before Compose sends the event to the focused popup or text field. */
+internal class WindowShortcutRouter {
+    private val window = Any()
+    private val pressedKeys = mutableMapOf<Key, Any>()
+
+    fun preview(event: KeyEvent, handleWindowShortcut: (KeyEvent) -> Boolean): Boolean {
+        val layer = DesktopModalInput.top ?: window
+        val firstLayer = when (event.type) {
+            KeyEventType.KeyDown -> pressedKeys.getOrPut(event.key) { layer }
+            KeyEventType.KeyUp -> pressedKeys.remove(event.key)
+            else -> null
+        }
+        // A held key and its release belong to the surface that received the original press.
+        if (firstLayer != null && firstLayer !== layer) return true
+        return layer === window && handleWindowShortcut(event)
+    }
+
+    fun clearPressedKeys() = pressedKeys.clear()
 }
 
 /** Player collapse does not consume a page-history entry. Local back handlers then precede the root. */

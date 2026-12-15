@@ -328,6 +328,7 @@ fun GlassContextMenu(
         onDismissRequest = { close() },
         properties = menuDialogProperties()
     ) {
+        DesktopModalEffect()
         ConfigureMenuDialogWindow()
         val dialogOrigin = rememberOriginOnScreen()
 

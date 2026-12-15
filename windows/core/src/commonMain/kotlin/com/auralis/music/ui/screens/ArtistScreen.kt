@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.PlatformBackHandler
+import com.auralis.music.ui.components.TrackQueueShortcut
 
 import com.auralis.music.ui.i18n.Strings
 
@@ -15,6 +16,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -564,6 +568,8 @@ fun ArtistScreen(
                     contentType = { _, _ -> "track" }
                 ) { index, track ->
                     val isCurrent = track.id == currentTrackId
+                    val rowHover = remember { MutableInteractionSource() }
+                    val rowHovered by rowHover.collectIsHoveredAsState()
 
                     SwipeableTrackContainer(
                         onPlayNext = { onPlayNext(track) },
@@ -573,6 +579,7 @@ fun ArtistScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .contextMenuAnchor { onTrackClick(track, artistPage.topSongs) }
+                                .hoverable(rowHover)
                                 .combinedClickable(
                                     onClick = { onTrackClick(track, artistPage.topSongs) },
                                     onLongClick = { selectedTrackForMenu = track }
@@ -580,6 +587,7 @@ fun ArtistScreen(
                                 .padding(horizontal = 18.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             ArtworkCard(
                                 sizeToConstraints = true,
                                 url = track.thumbnail,

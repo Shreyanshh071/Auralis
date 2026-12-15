@@ -256,9 +256,11 @@ class LosslessSourceResolverTest {
             ex.responseBody.use { it.write(bytes) }
         }
         var lookups = 0
+        var taggedTitle = "Self Aware"
+        var taggedDuration = 180L
         server.createContext("/audio/") { ex ->
-            val title = if (ex.requestURI.path == "/audio/wrong") "Different Song" else "Self Aware"
-            val bytes = flac(title, "Artist", 180)
+            val title = if (ex.requestURI.path == "/audio/wrong") "Different Song" else taggedTitle
+            val bytes = flac(title, "Artist", taggedDuration)
             val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer muzo_key_123" &&
                 ex.requestHeaders.getFirst("Range") == "bytes=0-65535"
             ex.sendResponseHeaders(if (authorized) 206 else 403, bytes.size.toLong())
@@ -278,6 +280,7 @@ class LosslessSourceResolverTest {
             ex.sendResponseHeaders(code, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
         }
+
 
         val badConfig = LosslessSourceConfig(
             id = "m_bad",
@@ -307,7 +310,14 @@ class LosslessSourceResolverTest {
         assertNull(resolver.nextMuzoStream(backup, track))
         assertEquals(1, lookups)
         assertEquals("FLAC", resolved.format)
+        assertEquals(180L, resolved.durationSec)
         assertEquals("Bearer muzo_key_123", resolved.headers["Authorization"])
+
+        taggedTitle = "Different Song"
+        assertNull(resolver.resolve(track, listOf(goodConfig)))
+        taggedTitle = track.title
+        taggedDuration = 30L
+        assertNull(resolver.resolve(track, listOf(goodConfig)))
     } }
 
     @Test

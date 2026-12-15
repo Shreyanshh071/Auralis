@@ -44,8 +44,15 @@ internal object MuzoRecording {
                 }
                 if (title.isBlank() || artists.isEmpty()) return null
                 val actual = Track(title = title, artist = artists.joinToString(", "), duration = seconds)
-                if (!SearchQueryMatcher.isSameSong(requested, actual)) return null
-                if (SearchQueryMatcher.recordingMismatch(requested, actual) != null) return null
+                if (!SearchQueryMatcher.isSameSong(requested, actual)) {
+                    com.auralis.music.util.Log.w("MuzoRecording", "Rejected recording for ${requested.id}: FLAC tags identify another song (${seconds}s)")
+                    return null
+                }
+                val mismatch = SearchQueryMatcher.recordingMismatch(requested, actual)
+                if (mismatch != null) {
+                    com.auralis.music.util.Log.w("MuzoRecording", "Rejected recording for ${requested.id}: $mismatch")
+                    return null
+                }
                 return seconds
             }
             if (header < 0) return null

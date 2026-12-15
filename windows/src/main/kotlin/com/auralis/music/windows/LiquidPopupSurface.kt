@@ -149,7 +149,29 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     clipRimInside: Boolean = true,
     captureBackdrop: Boolean = true,
     content: @Composable () -> Unit) {
-    val source = LocalPopupGlassSource.current
+    Box(modifier.liquidPopupGlass(
+        tint, frosted, cornerRadius, blurDp, lensHeightDp, lensAmountDp, lensBand, chromaticAberration,
+        shadowElevation, glassScale, backdropBase, underlay, underlayTint, rimAlpha, rimFalloff,
+        clipRimInside, captureBackdrop
+    )) { content() }
+}
+
+@Composable
+internal fun Modifier.liquidPopupGlass(
+    tint: Color = liquidGlassTint(false), frosted: Boolean = false,
+    cornerRadius: Dp = 18.dp, blurDp: Float = 6.5f, lensHeightDp: Float = 24f, lensAmountDp: Float = 36f,
+    lensBand: Float = .48f, chromaticAberration: Float = 0f,
+    shadowElevation: Dp = 6.dp, glassScale: Float = GLASS_SCALE,
+    backdropBase: Color = Color.Transparent,
+    underlay: PopupGlassSource? = null,
+    underlayTint: Color = Color.Transparent,
+    rimAlpha: Float = .55f,
+    rimFalloff: Float = 1.8f,
+    clipRimInside: Boolean = true,
+    captureBackdrop: Boolean = true,
+    source: PopupGlassSource? = LocalPopupGlassSource.current,
+    observeSourceFrames: Boolean = true
+): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
     val effect = remember { DockGlassEffect() }
@@ -172,7 +194,7 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     }
     DisposableEffect(effect) { onDispose { effect.close() } }
     DisposableEffect(rim) { onDispose { rim.close() } }
-    Box(modifier.shadow(if (frosted) 0.dp else shadowElevation, shape,
+    return this.shadow(if (frosted) 0.dp else shadowElevation, shape,
         ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f)).clip(shape)
         .onGloballyPositioned { localOrigin = it.positionInWindow() }
         .drawWithCache {
@@ -185,7 +207,11 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
                     lensBand = lensBand, chromaticAberration = chromaticAberration)
             cache.recorded = false
             onDrawWithContent {
-                val srcFrame = if (captureBackdrop) (source?.frame?.longValue ?: 0L) else cache.sourceFrame
+                val srcFrame = when {
+                    !captureBackdrop -> cache.sourceFrame
+                    observeSourceFrames -> source?.frame?.longValue ?: 0L
+                    else -> source?.counter?.get() ?: 0L
+                }
                 val uFrame = if (captureBackdrop) (underlay?.frame?.longValue ?: 0L) else cache.underlayFrame
                 val captured = source?.ready?.value == true
                 val canReuseCached = !captureBackdrop && cache.recorded
@@ -246,7 +272,5 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
                 )
             }
         }
-        .then(if (frosted) Modifier.border(1.dp, Color.White.copy(alpha = .14f), shape) else Modifier)) {
-        content()
-    }
+        .then(if (frosted) Modifier.border(1.dp, Color.White.copy(alpha = .14f), shape) else Modifier)
 }

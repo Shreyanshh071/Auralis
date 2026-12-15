@@ -1,5 +1,6 @@
 package com.auralis.music.windows.profile
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.profile.*
 
 import com.auralis.music.ui.i18n.Strings
@@ -433,7 +434,7 @@ private fun DeleteAccountDialog(
     onDismiss: () -> Unit
 ) {
     var password by remember { mutableStateOf("") }
-    androidx.compose.material3.AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(str(Strings.delete_your_account)) },
         text = {

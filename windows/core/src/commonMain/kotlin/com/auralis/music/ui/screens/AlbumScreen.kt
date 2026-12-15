@@ -4,6 +4,8 @@ import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.OutlinedButton
 import com.auralis.music.ui.components.PlatformBackHandler
+import com.auralis.music.ui.components.TrackQueueShortcut
+import com.auralis.music.ui.components.TrackQueueShortcutWidth
 
 import com.auralis.music.ui.i18n.Strings
 
@@ -16,6 +18,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -521,8 +526,7 @@ fun AlbumScreen(
                     )
                 }
                 if (wideTable) item {
-                    // Number, then cover (44) + gap (14) before the title; the menu button after the clock.
-                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp, trailing = 32.dp, showNumber = true,
+                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp + TrackQueueShortcutWidth, trailing = 32.dp, showNumber = true,
                         modifier = Modifier.padding(horizontal = 16.dp))
                 }
 
@@ -531,6 +535,8 @@ fun AlbumScreen(
                     key = { index, track -> "${track.id}_$index" }
                 ) { index, track ->
                     val isCurrent = track.id == currentTrackId
+                    val rowHover = remember { MutableInteractionSource() }
+                    val rowHovered by rowHover.collectIsHoveredAsState()
 
                     SwipeableTrackContainer(
                         onPlayNext = { onPlayNext(track) },
@@ -540,6 +546,7 @@ fun AlbumScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .contextMenuAnchor { onTrackClick(track, tracks) }
+                                .hoverable(rowHover)
                                 .combinedClickable(
                                     onClick = { onTrackClick(track, tracks) },
                                     onLongClick = { selectedTrackForMenu = track }
@@ -568,6 +575,7 @@ fun AlbumScreen(
                                 }
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             ArtworkCard(
                                 sizeToConstraints = true,
                                 url = track.thumbnail,

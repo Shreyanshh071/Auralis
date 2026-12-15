@@ -19,6 +19,8 @@ import com.auralis.music.ui.theme.LocalDynamicThemeSurface
 import com.auralis.music.ui.theme.LocalDynamicThemeOnBackground
 import com.auralis.music.ui.theme.LocalDynamicThemeOnSurface
 import com.auralis.music.windows.LocalBackgroundGlassSource
+import com.auralis.music.ui.library.LocalPinnedPlaylistToolbarGlass
+import com.auralis.music.windows.liquidPopupGlass
 import com.auralis.music.windows.recordPopupGlass
 import com.auralis.music.windows.rememberPopupGlassSource
 
@@ -57,7 +59,12 @@ internal fun ArtworkAppBackground(artwork: String?, palette: ArtworkPalette, mod
             LocalDynamicThemeOnBackground provides surfaces.onBackground,
             LocalDynamicThemeOnSurface provides surfaces.onSurface,
             androidx.compose.material3.LocalContentColor provides surfaces.onSurface,
-            LocalArtworkBackdrop provides artwork?.let { ArtworkBackdrop(it, palette) }
+            LocalArtworkBackdrop provides artwork?.let { ArtworkBackdrop(it, palette) },
+            LocalPinnedPlaylistToolbarGlass provides { toolbar ->
+                toolbar.liquidPopupGlass(tint = surfaces.onBackground.copy(alpha = .12f),
+                    cornerRadius = 12.dp, blurDp = 14f, lensHeightDp = 16f, lensAmountDp = 14f,
+                    shadowElevation = 0.dp, source = bgGlass, observeSourceFrames = false)
+            }
         ) {
             MaterialTheme(colorScheme = surfaces) { content() }
         }

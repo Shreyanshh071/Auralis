@@ -539,7 +539,7 @@ fun AlbumOptionsMenu(
             playlistCreator(com.auralis.music.ui.library.PlaylistCreationRequest(onCreated = { onAddToPlaylist(it); onDismiss() }))
         }
     } else if (showCreatePlaylistDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = {
                 showCreatePlaylistDialog = false
                 newPlaylistName = ""

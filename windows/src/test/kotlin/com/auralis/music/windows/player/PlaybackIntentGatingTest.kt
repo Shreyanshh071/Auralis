@@ -15,9 +15,9 @@ import kotlin.test.*
 class PlaybackIntentGatingTest {
     private val native = testVlcDirectory()
     private val songs = listOf(
-        Track("AAAAAAAAAAA", "One", "Artist", duration = 180),
-        Track("BBBBBBBBBBB", "Two", "Artist", duration = 180),
-        Track("CCCCCCCCCCC", "Three", "Artist", duration = 180))
+        Track("AAAAAAAAAAA", "One", "Artist", duration = 8),
+        Track("BBBBBBBBBBB", "Two", "Artist", duration = 8),
+        Track("CCCCCCCCCCC", "Three", "Artist", duration = 8))
 
     @Test fun restoringAnIdleQueueAsksYouTubeForNothing() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -96,13 +96,18 @@ class PlaybackIntentGatingTest {
         }
     }
 
-    @Test fun workingYouTubeAudioDoesNotLookUpJioSaavn() = runBlocking {
+    @Test fun a320MissUsesWorkingYouTubeWithoutLookingUpLowerJioSaavnRenditions() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val stream = streamServer(testAudio())
         val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val preferredLookups = AtomicInteger()
         val saavnLookups = AtomicInteger()
         val playback = DesktopPlaybackController(audio, scope, offlineFile = { null },
-            resolveStream = { "http://127.0.0.1:${stream.address.port}/track.wav" },
+            resolvePreferredJioSaavn = { preferredLookups.incrementAndGet(); null },
+            resolveStream = {
+                assertEquals(1, preferredLookups.get())
+                "http://127.0.0.1:${stream.address.port}/track.wav"
+            },
             resolveJioSaavn = { saavnLookups.incrementAndGet(); null })
         playback.autoLoadMore = false
         playback.preloadNext = false
@@ -110,11 +115,51 @@ class PlaybackIntentGatingTest {
         try {
             playback.playSingle(songs[0])
             withTimeout(15_000) { playback.state.first { it == VlcAudioPlayer.State.PLAYING } }
+            assertEquals(1, preferredLookups.get())
             assertEquals(0, saavnLookups.get())
         } finally {
             playback.release()
             scope.cancel()
             stream.stop(0)
+        }
+    }
+
+    @Test fun verified320PlaysBeforeYouTubeInHighQuality() = runBlocking {
+        assertPreferredJioSaavnPlayback(isPlayable = true)
+    }
+
+    @Test fun aBrokenPreferred320StreamFallsBackToYouTube() = runBlocking {
+        assertPreferredJioSaavnPlayback(isPlayable = false)
+    }
+
+    private suspend fun assertPreferredJioSaavnPlayback(isPlayable: Boolean) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val saavn = streamServer(if (isPlayable) testAudio(sampleRate = 16000f) else null)
+        val youtube = streamServer(testAudio(sampleRate = 8000f))
+        val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val youtubeLookups = AtomicInteger()
+        val track = songs[0]
+        val playback = DesktopPlaybackController(audio, scope, offlineFile = { null },
+            resolvePreferredJioSaavn = { "http://127.0.0.1:${saavn.address.port}/track.wav" },
+            resolveStream = {
+                youtubeLookups.incrementAndGet()
+                "http://127.0.0.1:${youtube.address.port}/track.wav"
+            })
+        playback.autoLoadMore = false
+        playback.preloadNext = false
+        playback.setVolume(0f)
+        try {
+            playback.playSingle(track)
+            val expectedRate = if (isPlayable) 16000 else 8000
+            withTimeout(15_000) {
+                while (playback.audioStats(track.id)?.sampleRateHz != expectedRate) delay(25)
+            }
+            assertEquals(if (isPlayable) 0 else 1, youtubeLookups.get())
+        } finally {
+            playback.release()
+            scope.cancel()
+            saavn.stop(0)
+            youtube.stop(0)
         }
     }
 

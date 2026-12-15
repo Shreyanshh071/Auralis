@@ -1,6 +1,9 @@
 package com.auralis.music.desktop.playback
 
 import com.auralis.music.util.Log
+import java.io.File
+import java.net.URI
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +42,47 @@ class VlcAudioPlayer private constructor(
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
     private val _lengthMs = MutableStateFlow(0L)
     val lengthMs: StateFlow<Long> = _lengthMs.asStateFlow()
+
+    data class AudioStats(
+        val bitrateKbps: Int?,
+        val averageBitrate: Boolean,
+        val codec: String?,
+        val sampleRateHz: Int?,
+        val channels: Int?
+    )
+
+    /** Call off the UI and libVLC event threads. The player lock keeps the media valid during the read. */
+    @Synchronized
+    internal fun audioStats(trackId: String): AudioStats? {
+        val current = _mediaState.value
+        if (released || current.trackId != trackId ||
+            (current.state != State.PLAYING && current.state != State.PAUSED) || !player.media().isValid
+        ) return null
+
+        val media = player.media().info()
+        val tracks = media.audioTracks()
+        val selected = player.audio().track()
+        val audio = tracks.firstOrNull { it.id() == selected } ?: tracks.singleOrNull() ?: return null
+        val bitrate = audio.bitRate().takeIf { it > 0 }?.let { (it / 1000.0).roundToInt() }?.takeIf { it > 0 }
+        val average = if (bitrate == null && tracks.size == 1 && media.videoTracks().isEmpty()) {
+            val url = media.mrl().orEmpty()
+            val duration = _lengthMs.value.takeIf { it > 0 } ?: media.duration()
+            val bytes = LocalStreamRelay.contentLengthFor(url) ?: PlaybackResource.clenOf(url)
+                ?: if (url.startsWith("file:")) runCatching { File(URI(url)).length() }.getOrNull() else null
+            // File size divided by duration gives an average for variable-bitrate streams.
+            bytes?.takeIf { it > 0 && duration > 0 }?.let { (it * 8.0 / duration).roundToInt() }?.takeIf { it > 0 }
+        } else null
+        val codec = when (val name = audio.codecName()?.trim()?.takeIf(String::isNotBlank)) {
+            "mp4a" -> "AAC"
+            "opus" -> "Opus"
+            "flac" -> "FLAC"
+            "mpga", "mp3" -> "MP3"
+            "vorb" -> "Vorbis"
+            else -> name
+        }
+        return AudioStats(bitrate ?: average, average != null, codec,
+            audio.rate().takeIf { it > 0 }, audio.channels().takeIf { it > 0 })
+    }
 
     // The last position libVLC reported and when (System.nanoTime), for [clock].
     @Volatile private var anchorMs = 0L

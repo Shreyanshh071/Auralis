@@ -1,5 +1,6 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.reportTypingFocus
 
 import androidx.compose.animation.animateColorAsState
@@ -317,12 +318,15 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
                             }
                         } else {
                             val scroll = rememberScrollState()
-                            Box(Modifier.fillMaxSize()) {
+                            var showLossless by remember { mutableStateOf(false) }
+                            if (tab == SettingsTab.PLAYBACK && showLossless) {
+                                DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
+                            } else Box(Modifier.fillMaxSize()) {
                                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                                     when (tab) {
                                         SettingsTab.GENERAL -> GeneralPane(stores)
                                         SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
-                                        SettingsTab.PLAYBACK -> PlaybackPane(stores)
+                                        SettingsTab.PLAYBACK -> PlaybackPane(stores, onOpenLossless = { showLossless = true })
                                         SettingsTab.HOTKEYS -> HotkeysPane()
                                         SettingsTab.DATA -> DataPane(stores)
                                         SettingsTab.UPDATES -> UpdatesPane()
@@ -502,53 +506,37 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     }
 }
 
-@Composable private fun PlaybackPane(stores: SettingsStores) {
+@Composable private fun PlaybackPane(stores: SettingsStores, onOpenLossless: () -> Unit) {
     val settings by stores.settings.settingsFlow.collectAsState(PlayerSettings()); val scope = rememberCoroutineScope()
     val prefs = DesktopPreferences.store; val revision by prefs.changes.collectAsState()
     val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
-    var showLossless by remember { mutableStateOf(false) }
-    PageHost(
-        target = showLossless,
-        motion = { _, to -> if (to) PageMotion.Forward else PageMotion.Back },
-        reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
-        modifier = Modifier.fillMaxWidth()
-    ) { inLossless ->
-        if (inLossless) {
-            Box(Modifier.fillMaxWidth().height(540.dp)) {
-                DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                SettingsGroup("Audio", Icons.Outlined.Headphones) {
-                    SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
-                    val activeCount = lossless.sources.count { it.enabled }
-                    SettingAction(
-                        "Lossless Audio (FLAC)",
-                        if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
-                        else "Connect your own source or server • Setup Guide",
-                        if (lossless.enabled && activeCount > 0) "Manage" else "Setup"
-                    ) { showLossless = true }
-                    SettingToggle("Normalize volume", "VLC volume normalization, applied when the next song starts", prefs.bool("normalize")) { prefs.set("normalize", it) }
-                    SettingToggle("Autoplay", "Continue with recommendations when the queue ends", settings.autoLoadMore) { scope.launch { stores.settings.setAutoLoadMore(it) } }
-                    SettingToggle("Preload next song", "Resolve the upcoming audio stream in advance", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } }
-                    SettingSlider("Crossfade (experimental)",prefs.number("crossfadeSeconds",0.0).toFloat(),0f..12f,{if(it<.1f) desktopText("Off") else "%.1f".format(it) + " " + desktopText("Seconds")}) {prefs.set("crossfadeSeconds",it.toDouble())}
-                    SettingsNote("Crossfade is suspended in Listen Together rooms. Preloading helps the next stream start before the outgoing song ends.")
-                    SettingSlider("Playback speed", settings.playbackRate, .5f..2f, { "%.2f×".format(it) }) { scope.launch { stores.settings.setPlaybackRate(it) } }
-                }
-                SettingsGroup("Queue", Icons.AutoMirrored.Outlined.QueueMusic) {
-                    SettingToggle("Prevent duplicates", "Do not add the same song twice to the upcoming queue", prefs.bool("preventDuplicates",true)) { prefs.set("preventDuplicates",it) }
-                    SettingToggle("Shuffle whole queue", "When shuffling, include earlier songs while retaining the current track", prefs.bool("shuffleWholeQueue")) { prefs.set("shuffleWholeQueue",it) }
-                }
-                SettingsGroup("Search", Icons.Outlined.Search) {
-                    SettingToggle("Hide music videos in search", "Show audio recordings instead of video results on your next search",prefs.bool("hideVideos")) {prefs.set("hideVideos",it)}
-                }
-                SettingsBlockedArtistsSection()
-
-                LyricsProviderOrder()
-                ContentSettingsPane(stores.content)
-            }
-        }
+    SettingsGroup("Audio", Icons.Outlined.Headphones) {
+        SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
+        val activeCount = lossless.sources.count { it.enabled }
+        SettingAction(
+            "Lossless Audio (FLAC)",
+            if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
+            else "Connect your own source or server • Setup Guide",
+            if (lossless.enabled && activeCount > 0) "Manage" else "Setup"
+        ) { onOpenLossless() }
+        SettingToggle("Normalize volume", "VLC volume normalization, applied when the next song starts", prefs.bool("normalize")) { prefs.set("normalize", it) }
+        SettingToggle("Autoplay", "Continue with recommendations when the queue ends", settings.autoLoadMore) { scope.launch { stores.settings.setAutoLoadMore(it) } }
+        SettingToggle("Preload next song", "Resolve the upcoming audio stream in advance", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } }
+        SettingSlider("Crossfade (experimental)",prefs.number("crossfadeSeconds",0.0).toFloat(),0f..12f,{if(it<.1f) desktopText("Off") else "%.1f".format(it) + " " + desktopText("Seconds")}) {prefs.set("crossfadeSeconds",it.toDouble())}
+        SettingsNote("Crossfade is suspended in Listen Together rooms. Preloading helps the next stream start before the outgoing song ends.")
+        SettingSlider("Playback speed", settings.playbackRate, .5f..2f, { "%.2f×".format(it) }) { scope.launch { stores.settings.setPlaybackRate(it) } }
     }
+    SettingsGroup("Queue", Icons.AutoMirrored.Outlined.QueueMusic) {
+        SettingToggle("Prevent duplicates", "Do not add the same song twice to the upcoming queue", prefs.bool("preventDuplicates",true)) { prefs.set("preventDuplicates",it) }
+        SettingToggle("Shuffle whole queue", "When shuffling, include earlier songs while retaining the current track", prefs.bool("shuffleWholeQueue")) { prefs.set("shuffleWholeQueue",it) }
+    }
+    SettingsGroup("Search", Icons.Outlined.Search) {
+        SettingToggle("Hide music videos in search", "Show audio recordings instead of video results on your next search",prefs.bool("hideVideos")) {prefs.set("hideVideos",it)}
+    }
+    SettingsBlockedArtistsSection()
+
+    LyricsProviderOrder()
+    ContentSettingsPane(stores.content)
 }
 
 @Composable private fun HotkeysPane() {
@@ -815,7 +803,7 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
         }
         val sourcePlatform = summary.platform.replaceFirstChar { it.uppercase() }.ifBlank { "Unknown device" }
         val versionSuffix = if (summary.appVersion.isNotBlank()) " v${summary.appVersion}" else ""
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { if (!busy) pendingRestore = null },
             title = { Text(desktopText("Restore settings?")) },
             text = {

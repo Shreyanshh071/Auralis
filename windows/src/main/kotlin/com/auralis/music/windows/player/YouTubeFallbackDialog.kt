@@ -19,6 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
@@ -37,8 +41,16 @@ internal fun YouTubeFallbackDialog(
     onClose: () -> Unit,
     onOpenInBrowser: () -> Unit,
 ) {
+    com.auralis.music.ui.components.DesktopModalEffect()
     DialogWindow(
         onCloseRequest = onClose,
+        onPreviewKeyEvent = {
+            if (it.key != Key.Escape) false
+            else {
+                if (it.type == KeyEventType.KeyUp) onClose()
+                true
+            }
+        },
         title = "YouTube player",
         state = rememberDialogState(width = 720.dp, height = 490.dp),
     ) {

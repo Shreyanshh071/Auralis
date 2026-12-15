@@ -260,7 +260,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             SeekBar(controller, enabled)
         }
 
-        // Right: volume (mute + slider), sound output, lyrics, queue.
+        // Right: volume, sound output, lyrics, queue.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
@@ -294,7 +294,8 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 var devices by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
                 androidx.compose.runtime.LaunchedEffect(devices != null) {
                     while (devices != null) {
-                        devices = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        val available = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        if (devices != null) devices = available
                         kotlinx.coroutines.delay(2_000L)
                     }
                 }

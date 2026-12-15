@@ -296,6 +296,10 @@ object LocalStreamRelay {
     fun failureFor(localUrl: String): PlaybackFailure? =
         streams[localUrl.substringAfter("/s/", "")]?.lastFailure
 
+    /** Total bytes already known to the relay, without making a network request. */
+    internal fun contentLengthFor(localUrl: String): Long? =
+        streams[localUrl.substringAfter("/s/", "")]?.length?.takeIf { it > 0 }
+
     /** Bytes [from]..[to] of the stream, retrying a failed request once; refusals aren't retried here. */
     private fun fetchChunk(stream: Stream, from: Long, to: Long): ByteArray? =
         stream.tag?.let { YouTubeTraffic.withTag(it) { fetchChunkTagged(stream, from, to) } } ?: fetchChunkTagged(stream, from, to)
