@@ -1,5 +1,7 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.windows.player.desktopListScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.Switch
@@ -129,6 +131,7 @@ fun DesktopSettingsScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
+                            .then(desktopListScroll(listState))
                             .fillMaxSize()
                             .padding(horizontal = 16.dp),
                         contentPadding = bottomChromePadding(includeNavigationBar = false),

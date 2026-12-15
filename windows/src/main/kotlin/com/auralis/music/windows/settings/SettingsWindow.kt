@@ -1,5 +1,7 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.components.GlassAlertDialog
 import com.auralis.music.ui.components.reportTypingFocus
 
@@ -245,7 +247,7 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
             Spacer(Modifier.height(14.dp))
             val navScroll = rememberScrollState()
             Box(Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(navScroll), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.fillMaxWidth().desktopVerticalScroll(navScroll), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 matches.forEach { tab ->
                     val active = selected == tab
                     val rowBg by animateColorAsState(
@@ -322,7 +324,7 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
                             if (tab == SettingsTab.PLAYBACK && showLossless) {
                                 DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
                             } else Box(Modifier.fillMaxSize()) {
-                                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                                Column(Modifier.fillMaxSize().desktopVerticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                                     when (tab) {
                                         SettingsTab.GENERAL -> GeneralPane(stores)
                                         SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
@@ -352,7 +354,7 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
 private fun ColumnScope.SettingsSearchResults(results: List<SettingEntry>, onOpen: (SettingEntry) -> Unit) {
     val scroll = rememberScrollState()
     Box(Modifier.weight(1f).fillMaxWidth()) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize().desktopVerticalScroll(scroll).padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (results.isEmpty()) Text(desktopText("No settings match your search."), Modifier.padding(vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             results.forEach { entry ->

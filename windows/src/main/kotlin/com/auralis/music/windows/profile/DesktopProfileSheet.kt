@@ -1,5 +1,7 @@
 package com.auralis.music.windows.profile
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.profile.*
 
@@ -36,7 +38,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
@@ -174,7 +175,7 @@ fun DesktopProfileSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
+                .desktopVerticalScroll(rememberScrollState())
         ) {
             // ── TOP HEADER (WITH COMPACT PADDING) ──
             Row(

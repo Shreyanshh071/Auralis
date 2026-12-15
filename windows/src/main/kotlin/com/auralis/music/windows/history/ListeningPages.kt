@@ -1,5 +1,7 @@
 package com.auralis.music.windows.history
 
+import com.auralis.music.windows.player.desktopListScroll
+
 import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.i18n.desktopText
@@ -233,8 +235,10 @@ fun ListeningStatsPage(
                 reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { (_, _, isEmpty, _) ->
+                val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().then(desktopListScroll(wheelList)),
+                    state = wheelList,
                     contentPadding = PaddingValues(bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

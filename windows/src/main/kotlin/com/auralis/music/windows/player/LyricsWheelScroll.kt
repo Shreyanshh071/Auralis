@@ -1,6 +1,9 @@
 package com.auralis.music.windows.player
 
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,7 +25,11 @@ internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): 
     wheelScroll(state, onUserScroll)
 
 @Composable
-internal fun desktopListScroll(state: LazyListState): Modifier {
+internal fun Modifier.desktopVerticalScroll(state: ScrollState): Modifier =
+    then(desktopListScroll(state)).verticalScroll(state)
+
+@Composable
+internal fun desktopListScroll(state: ScrollableState): Modifier {
     if (com.auralis.music.ui.theme.LocalReducedMotion.current) return Modifier
     return wheelScroll(state, null)
 }
@@ -35,7 +42,7 @@ internal fun desktopListScroll(state: LazyListState): Modifier {
  * never accelerated. Notches from a fast-spun mouse wheel travel progressively farther each.
  */
 @Composable
-private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modifier {
+private fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?): Modifier {
     val density = LocalDensity.current
     val lyrics = onUserScroll != null
     val unit = with(density) { 48.dp.toPx() }
@@ -44,20 +51,23 @@ private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modi
     val requests = remember(state) { Channel<Unit>(Channel.CONFLATED) }
     LaunchedEffect(state) {
         for (request in requests) {
+            if (abs(motion.pending) <= .25f) continue
             try {
                 state.scroll(MutatePriority.UserInput) {
                     var lastFrame = 0L
                     while (abs(motion.pending) > .25f) {
                         withFrameNanos { frame ->
-                            val seconds = if (lastFrame == 0L) 1f / 60f else
+                            val seconds = if (lastFrame == 0L) {
+                                if (lyrics) 1f / 60f else 1f / 120f
+                            } else
                                 ((frame - lastFrame) / 1_000_000_000f).coerceIn(1f / 480f, 1f / 20f)
                             lastFrame = frame
-                            val ease = when {
-                                motion.precise -> PRECISE_EASE_SECONDS
-                                lyrics -> NOTCH_EASE_SECONDS
-                                else -> .055f
+                            var step = if (lyrics) {
+                                val ease = if (motion.precise) PRECISE_EASE_SECONDS else NOTCH_EASE_SECONDS
+                                motion.pending * (1f - exp(-seconds / ease))
+                            } else {
+                                motion.nextStep(seconds)
                             }
-                            var step = motion.pending * (1f - exp(-seconds / ease))
                             // Land the tail instead of creeping through sub-pixel frames.
                             if (abs(motion.pending - step) < .5f) step = motion.pending
                             val consumed = scrollBy(step)
@@ -65,16 +75,16 @@ private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modi
                             // Discard travel at a boundary so reversing the wheel responds immediately.
                             if (abs(consumed - step) > .5f ||
                                 (step > 0f && !state.canScrollForward) ||
-                                (step < 0f && !state.canScrollBackward)) motion.pending = 0f
+                                (step < 0f && !state.canScrollBackward)) motion.stop()
                         }
                     }
-                    motion.pending = 0f
+                    motion.stop()
                 }
             } catch (cancelled: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancelled
                 // A drag/seek can interrupt a wheel gesture. Keep the input collector alive
                 // so the next wheel event still works, without resuming the old momentum.
-                motion.pending = 0f
+                motion.stop()
             }
         }
     }
@@ -100,11 +110,11 @@ private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modi
                 // any whole-number deltas inside it.
                 val fractional = abs(delta - delta.roundToInt()) > .001f
                 motion.precise = fractional || (sameGesture && !reversed && motion.precise)
-                if (reversed) motion.pending = 0f
+                if (reversed) motion.stop()
                 // Precision gestures already include OS inertia. Let Compose handle the original
                 // event and cancel any outstanding wheel tail, even on a change of input device.
                 if (!lyrics && motion.precise) {
-                    motion.pending = 0f
+                    motion.stop()
                     continue
                 }
                 motion.boost = if (!lyrics || motion.precise || !sameGesture || reversed) 1f else {
@@ -113,7 +123,7 @@ private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modi
                     (motion.boost + (1f + rate * (MAX_NOTCH_BOOST - 1f))) / 2f
                 }
                 val travel = if (wheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL) {
-                    delta * state.layoutInfo.viewportSize.height * .85f
+                    delta * size.height * .85f
                 } else {
                     // Honour Windows' "lines per notch"; 48dp is the default three lines.
                     val lines = wheel?.scrollAmount?.takeIf { it > 0 } ?: 3
@@ -142,4 +152,22 @@ private class WheelMotion(
     var boost: Float = 1f,
     var direction: Float = 0f,
     var lastInput: Long = 0L,
-)
+) {
+    private var velocity = 0f
+
+    // Exact critically damped spring over the elapsed frame. More wheel ticks move
+    // the target without restarting the animation or creating a velocity jump.
+    fun nextStep(seconds: Float): Float {
+        val rate = 34f
+        val decay = exp(-rate * seconds)
+        val slope = rate * pending - velocity
+        val remaining = (pending + slope * seconds) * decay
+        velocity = (velocity + rate * slope * seconds) * decay
+        return pending - remaining
+    }
+
+    fun stop() {
+        pending = 0f
+        velocity = 0f
+    }
+}

@@ -1,5 +1,7 @@
 package com.auralis.music.windows.discord
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import androidx.compose.foundation.BorderStroke
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
@@ -170,7 +171,7 @@ internal fun DiscordSettingsContent(
                     modifier = Modifier
                         .weight(1.15f)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
+                        .desktopVerticalScroll(rememberScrollState())
                         .padding(horizontal = 22.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
@@ -329,7 +330,7 @@ internal fun DiscordSettingsContent(
                         modifier = Modifier
                             .width(360.dp)
                             .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
+                            .desktopVerticalScroll(rememberScrollState())
                             .padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

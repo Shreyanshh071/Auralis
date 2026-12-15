@@ -185,7 +185,7 @@ fun ArtistScreen(
         }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(listState)),
             contentPadding = bottomChromePadding()
         ) {
             // ================================================================

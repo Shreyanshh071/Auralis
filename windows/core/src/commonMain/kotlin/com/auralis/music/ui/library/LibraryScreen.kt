@@ -65,7 +65,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
+import com.auralis.music.ui.components.reportTypingFocus
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -163,6 +164,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -280,9 +282,79 @@ private const val PLAYLIST_TOOLBAR_KEY = "playlist_toolbar"
 /** Desktop supplies the same artwork-backed glass it uses for its popup surfaces. */
 val LocalPinnedPlaylistToolbarGlass = androidx.compose.runtime.staticCompositionLocalOf<(@Composable (Modifier) -> Modifier)?> { null }
 
-private fun LazyListLayoutInfo.pinnedToolbarBottom(): Int? =
-    visibleItemsInfo.firstOrNull { it.key == PLAYLIST_TOOLBAR_KEY && it.offset <= viewportStartOffset }
-        ?.let { it.offset + it.size }
+@Composable
+internal fun PlaylistGlassSearch(
+    list: LazyListState,
+    opened: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier
+) {
+    val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
+    // The wide layout has one hero item before the toolbar. Follow its measured
+    // position during placement so scrolling never recomposes the song table.
+    val anchor by remember(list, inset) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val toolbar = info.visibleItemsInfo.firstOrNull { it.key == PLAYLIST_TOOLBAR_KEY }
+            when {
+                toolbar != null -> toolbar.offset - info.viewportStartOffset
+                list.firstVisibleItemIndex > 0 -> 0
+                else -> info.viewportEndOffset.coerceAtLeast(inset + 1)
+            }
+        }
+    }
+    val pinned by remember(list, inset) { derivedStateOf { list.canScrollBackward && anchor <= inset } }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val expanded = !pinned || opened
+    val reduced = LocalReducedMotion.current
+    val width by animateDpAsState(if (expanded) 260.dp else 46.dp,
+        tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing), label = "Playlist search width")
+    val glass = LocalPinnedPlaylistToolbarGlass.current
+    val ink = MaterialTheme.colorScheme.onBackground
+    val label = str(Strings.search_in_playlist)
+    LaunchedEffect(opened) {
+        if (opened) {
+            withFrameNanos { }
+            focus.requestFocus()
+        }
+    }
+    LaunchedEffect(list.isScrollInProgress, pinned) {
+        if (!pinned || list.isScrollInProgress) onOpenChange(false)
+    }
+    Row(
+        modifier.offset { IntOffset(0, maxOf(inset, anchor)) }
+            .width(width).height(46.dp).clip(CircleShape)
+            .then(glass?.invoke(Modifier) ?: Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = .9f)))
+            .then(if (expanded) Modifier else Modifier.clickable { onOpenChange(true) }),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Search, label, Modifier.size(20.dp), tint = ink)
+            if (!expanded && query.isNotEmpty()) {
+                Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(6.dp).background(ink, CircleShape))
+            }
+        }
+        if (expanded) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) Text(label, color = ink.copy(alpha = .72f), fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicTextField(query, onQueryChange, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).reportTypingFocus(),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink), cursorBrush = SolidColor(ink))
+            }
+            if (query.isNotEmpty() || pinned) {
+                IconButton(onClick = {
+                    if (query.isNotEmpty()) onQueryChange("") else onOpenChange(false)
+                }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, if (query.isNotEmpty()) str(Strings.clear) else label,
+                        Modifier.size(18.dp), tint = ink)
+                }
+            } else Spacer(Modifier.width(12.dp))
+        }
+    }
+}
 
 /**
  * Pure Jetpack Compose Library Screen with top App Bar (Library title, History, Listen Together, Profile),
@@ -918,7 +990,7 @@ fun LibraryScreen(
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().then(LocalDesktopListScroll.current(gridScrollState))
                         ) {
                             if (headerGlass != null) {
                                 item(key = "library_glass_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -2071,6 +2143,7 @@ private fun PlaylistDetailView(
         }
     }
 
+    var floatingSearchOpen by remember(playlistListState) { mutableStateOf(false) }
     val page: @Composable () -> Unit = {
     Box(
         modifier = Modifier
@@ -2104,40 +2177,14 @@ private fun PlaylistDetailView(
             }
             val autoScroll = rememberMiddleClickAutoScroll(playlistListState)
             val playlistToolbar: @Composable () -> Unit = {
-                val toolbarPinned by remember(playlistListState, wideTable) {
-                    androidx.compose.runtime.derivedStateOf {
-                        wideTable && playlistListState.layoutInfo.pinnedToolbarBottom() != null
-                    }
-                }
-                val glass = LocalPinnedPlaylistToolbarGlass.current
-                val toolbarSurface = when {
-                    !toolbarPinned -> Modifier
-                    glass != null -> glass(Modifier)
-                    else -> Modifier.background(
-                        androidx.compose.ui.graphics.lerp(pageColor.copy(alpha = 1f), MaterialTheme.colorScheme.onBackground, .14f),
-                        RoundedCornerShape(12.dp)
-                    )
-                }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(toolbarSurface)
-                        .padding(
-                            start = if (toolbarPinned && showBack) 64.dp else if (wideTable) 24.dp else 28.dp,
-                            end = if (wideTable) 24.dp else 28.dp,
-                            top = if (toolbarPinned) 8.dp else if (wideTable) 2.dp else 6.dp,
-                            bottom = if (toolbarPinned) 8.dp else if (wideTable) 2.dp else 6.dp
-                        ),
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = if (wideTable) 24.dp else 28.dp)
+                        .then(if (wideTable) Modifier.height(46.dp).padding(end = 264.dp)
+                            else Modifier.padding(vertical = 6.dp)),
                     horizontalArrangement = if (wideTable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Wide: one toolbar over the table — find on the left, order on the right.
-                    if (wideTable) {
-                        Box(Modifier.weight(1f)) {
-                            DesktopPaneSearchField(searchQuery, { searchQuery = it }, "Search in ${playlist.title}",
-                                Modifier.width(260.dp))
-                        }
-                    }
                     // Sort Order Dropdown
                     Box {
                         // Liquid glass: the same glass popup as long-pressing a song or playlist.
@@ -2537,11 +2584,7 @@ private fun PlaylistDetailView(
                     }
                 }
 
-                if (wideTable) {
-                    stickyHeader(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
-                } else {
-                    item(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
-                }
+                item(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
 
                 // ================================================================
                 // 4. TRACKS LIST
@@ -2629,6 +2672,12 @@ private fun PlaylistDetailView(
                 }
             }
 
+            if (wideTable && !isDragging) {
+                PlaylistGlassSearch(playlistListState, floatingSearchOpen, { floatingSearchOpen = it },
+                    searchQuery, { searchQuery = it },
+                    Modifier.align(Alignment.TopEnd).padding(end = 16.dp))
+            }
+
             // ================================================================
             // FLOATING DRAGGED CARD OVERLAY
             // ================================================================
@@ -2644,8 +2693,7 @@ private fun PlaylistDetailView(
                         .padding(horizontal = 16.dp)
                         .offset {
                             val rowTop = (currentPointerY - grabOffsetY).roundToInt()
-                            val toolbarBottom = if (wideTable) playlistListState.layoutInfo.pinnedToolbarBottom() else null
-                            IntOffset(0, if (toolbarBottom == null) rowTop else maxOf(rowTop, toolbarBottom))
+                            IntOffset(0, rowTop)
                         }
                         .zIndex(999f)
                 ) {
@@ -2726,8 +2774,7 @@ private fun PlaylistDetailView(
                             playlistListState.firstVisibleItemIndex >= firstSongIndex -> 0
                             else -> trackHeight
                         }
-                        val toolbarEnd = if (wideTable) info.pinnedToolbarBottom() ?: 0 else 0
-                        val start = maxOf(songStart, toolbarEnd).coerceIn(0, trackHeight)
+                        val start = songStart.coerceIn(0, trackHeight)
                         val height = trackHeight - start
                         val thumb = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
                         layout(thumb.width, trackHeight) {
@@ -2762,7 +2809,7 @@ private fun PlaylistDetailView(
     }
     }
     if (desktopNavigation == null) page()
-    else desktopNavigation(playlist.title, playlistListState, 0, !isSearchActive, onBack,
+    else desktopNavigation(playlist.title, playlistListState, 0, !isSearchActive && !floatingSearchOpen, onBack,
         { PlaylistCoverArt(playlist, savedAlbums, cornerRadius = 11.dp) }, page)
 
     if (showOptionsMenu) {

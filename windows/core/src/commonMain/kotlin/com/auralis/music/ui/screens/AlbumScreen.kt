@@ -172,7 +172,7 @@ fun AlbumScreen(
         val wideTable = maxWidth >= 720.dp
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(listState)),
             contentPadding = bottomChromePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {

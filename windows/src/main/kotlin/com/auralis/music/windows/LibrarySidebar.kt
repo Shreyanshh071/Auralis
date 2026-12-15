@@ -1,5 +1,7 @@
 package com.auralis.music.windows
 
+import com.auralis.music.windows.player.desktopListScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -72,7 +74,8 @@ internal fun LibrarySidebar(entries: List<LibraryEntry>, selectedKey: String?, c
         }
         if (entries.isEmpty() && !collapsed) Text(desktopText("Playlists you make, import or save show up here."),
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = colors.onSurfaceVariant)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 90.dp)) {
+        val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
+        LazyColumn(Modifier.then(desktopListScroll(wheelList)).fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 90.dp), state = wheelList) {
             items(entries, key = { it.key }) { entry -> LibraryRow(entry, entry.key == selectedKey, collapsed) }
         }
     }

@@ -61,9 +61,13 @@ internal fun ArtworkAppBackground(artwork: String?, palette: ArtworkPalette, mod
             androidx.compose.material3.LocalContentColor provides surfaces.onSurface,
             LocalArtworkBackdrop provides artwork?.let { ArtworkBackdrop(it, palette) },
             LocalPinnedPlaylistToolbarGlass provides { toolbar ->
-                toolbar.liquidPopupGlass(tint = surfaces.onBackground.copy(alpha = .12f),
-                    cornerRadius = 12.dp, blurDp = 14f, lensHeightDp = 16f, lensAmountDp = 14f,
-                    shadowElevation = 0.dp, source = bgGlass, observeSourceFrames = false)
+                val searchTint = if (light) Color(0xFFF4F4F5) else Color(0xFF121316)
+                toolbar.liquidPopupGlass(
+                    tint = searchTint.copy(alpha = .54f),
+                    cornerRadius = 23.dp, blurDp = 8f, lensHeightDp = 10f, lensAmountDp = 12f,
+                    rimAlpha = .12f, shadowElevation = 0.dp,
+                    source = bgGlass, observeSourceFrames = false
+                )
             }
         ) {
             MaterialTheme(colorScheme = surfaces) { content() }

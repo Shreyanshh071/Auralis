@@ -1,5 +1,7 @@
 package com.auralis.music.windows.history
 
+import com.auralis.music.windows.player.desktopListScroll
+
 import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.i18n.Strings
@@ -244,8 +246,10 @@ fun HistorySheet(
                 val trackList = history.map { it.track }
                 val currentTrackFp = remember(currentTrack) { currentTrack?.let { TrackDeduplicator.getSongFingerprint(it) } }
 
+                val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(desktopListScroll(wheelList)),
+                    state = wheelList,
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

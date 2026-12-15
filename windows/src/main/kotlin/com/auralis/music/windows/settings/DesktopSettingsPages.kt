@@ -1,5 +1,9 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.windows.player.desktopListScroll
+
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.TextButton
@@ -9,7 +13,6 @@ import com.auralis.music.ui.components.Switch
 import com.auralis.music.windows.PageHost
 import com.auralis.music.windows.PageMotion
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -109,7 +112,7 @@ fun DesktopAppearanceSettings(onDismiss: () -> Unit) {
     var showThemes by remember { mutableStateOf(false) }
     var showSliderStyles by remember { mutableStateOf(false) }
     if (showSliderStyles) SettingsOptionPopup(onDismiss = { showSliderStyles = false }) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.desktopVerticalScroll(rememberScrollState())) {
             com.auralis.music.ui.screens.PlayerSliderStyleChoices(
                 settings.playerSliderStyle, { update { copy(playerSliderStyle = it) } },
                 { showSliderStyles = false }, androidx.compose.ui.graphics.Color.Transparent)
@@ -271,8 +274,10 @@ private fun CanvasSettingsSection() {
 internal fun SettingsPage(title: String, back: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         com.auralis.music.ui.components.PageHeader(desktopText(title), back, Modifier.padding(bottom = 8.dp))
+        val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = wheelList,
+            modifier = Modifier.then(desktopListScroll(wheelList)).weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content

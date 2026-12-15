@@ -1,5 +1,9 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.windows.player.desktopListScroll
+
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -19,7 +23,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -96,8 +99,9 @@ fun DesktopLosslessSourcesPage(onDismiss: () -> Unit) {
             Text(desktopText("Lossless audio (FLAC)"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
+        LazyColumn(Modifier.then(desktopListScroll(wheelList)).weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp), state = wheelList) {
             item {
                 Row(Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(16.dp))
                     .padding(16.dp), verticalAlignment = Alignment.CenterVertically,
@@ -404,7 +408,7 @@ private fun DesktopAddOrEditLosslessSourceDialog(
         }
         Column(
             Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
-                .animateContentSize(tween(250)).verticalScroll(rememberScrollState()),
+                .animateContentSize(tween(250)).desktopVerticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             key(kind) {

@@ -1,5 +1,7 @@
 package com.auralis.music.windows.settings
 
+import com.auralis.music.windows.player.desktopListScroll
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -137,7 +139,7 @@ internal fun GlassPickerDialog(
         }
         val listState = rememberLazyListState(
             initialFirstVisibleItemIndex = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0).let { maxOf(0, it - 2) })
-        LazyColumn(Modifier.weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(Modifier.then(desktopListScroll(listState)).weight(1f, fill = false), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(shown, key = { it.first }) { (key, label) ->
                 GlassOptionRow(label, key == selectedKey) { onSelect(key); onDismiss() }
             }

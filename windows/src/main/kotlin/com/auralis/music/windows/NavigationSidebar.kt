@@ -1,5 +1,7 @@
 package com.auralis.music.windows
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -8,7 +10,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
@@ -74,7 +75,7 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
             Spacer(Modifier.height(4.dp))
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(shortcutScrollState)) { shortcuts() }
+        Box(Modifier.weight(1f).fillMaxWidth().desktopVerticalScroll(shortcutScrollState)) { shortcuts() }
     }
 }
 
