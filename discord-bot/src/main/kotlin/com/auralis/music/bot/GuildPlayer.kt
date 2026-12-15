@@ -36,6 +36,16 @@ fun idleReason(listeners: Int, playing: Boolean, paused: Boolean): IdleReason? =
     else -> null
 }
 
+internal enum class PlaybackAction { IGNORE, ADVANCE, RETRY, FAIL }
+
+internal fun playbackAction(reason: AudioTrackEndReason, broken: Boolean, retry: Boolean) = when {
+    !reason.mayStartNext -> PlaybackAction.IGNORE
+    // Lavaplayer can report FINISHED after an exception if it already delivered frames.
+    reason == AudioTrackEndReason.FINISHED && !broken -> PlaybackAction.ADVANCE
+    retry -> PlaybackAction.FAIL
+    else -> PlaybackAction.RETRY
+}
+
 /** Everything playing in one server: its queue, its audio player and its voice connection. */
 class GuildPlayer(
     private val guild: Guild,
@@ -131,6 +141,8 @@ class GuildPlayer(
     /** Stops playback and empties the queue, staying in the channel for a while. */
     @Synchronized fun stop() {
         generation++
+        active = null
+        failuresInARow = 0
         autoplayJob?.cancel()
         queue.clear()
         audio.stopTrack()
@@ -143,6 +155,7 @@ class GuildPlayer(
     @Synchronized fun close() {
         if (closed) return
         closed = true
+        active = null
         generation++
         autoplayJob?.cancel()
         leaveJob?.cancel()
@@ -174,9 +187,11 @@ class GuildPlayer(
 
     private fun advance(skipped: Boolean = false) {
         val started = ++generation
+        active = null
         val item = queue.advance(skipped)
         audio.stopTrack()
         if (item == null) {
+            if (!autoplay) failuresInARow = 0
             messages.finish()
             if (autoplay) {
                 messages.say("📻 The queue's finished, finding more songs.")
@@ -210,19 +225,26 @@ class GuildPlayer(
 
     private var lastPlayed: QueuedTrack? = null
 
-    private suspend fun load(item: QueuedTrack, generation: Long) {
-        val stream = runCatching { catalog.stream(item.track) }
+    private data class Attempt(val track: AudioTrack, val source: String, val retry: Boolean, var broken: Boolean = false)
+    private var active: Attempt? = null
+
+    private suspend fun load(item: QueuedTrack, generation: Long, failedSource: String? = null, resumeMs: Long = 0) {
+        val stream = runCatching { catalog.stream(item.track, failedSource) }
             .onFailure { Log.w(TAG, "Lookup failed for ${item.track.id}: ${it.message}") }.getOrNull()
         if (stream == null) return failed(item, generation)
         manager.loadItemOrdered(this, stream.url, object : AudioLoadResultHandler {
-            override fun trackLoaded(track: AudioTrack) = start(item, track, stream.source, generation)
+            override fun trackLoaded(track: AudioTrack) =
+                start(item, Attempt(track, stream.source, failedSource != null), generation, resumeMs)
             override fun playlistLoaded(playlist: AudioPlaylist) {
-                playlist.tracks.firstOrNull()?.let(::trackLoaded) ?: failed(item, generation)
+                playlist.tracks.firstOrNull()?.let(::trackLoaded) ?: noMatches()
             }
-            override fun noMatches() = failed(item, generation)
+            override fun noMatches() {
+                if (failedSource == null) retry(item, generation, stream.source, resumeMs)
+                else failed(item, generation)
+            }
             override fun loadFailed(exception: FriendlyException) {
                 Log.w(TAG, "Couldn't open ${item.track.id}: ${exception.message}")
-                failed(item, generation)
+                noMatches()
             }
         })
     }
@@ -230,11 +252,19 @@ class GuildPlayer(
     /** Songs that failed back to back; a long run means every song will, so the queue stops. */
     private var failuresInARow = 0
 
-    @Synchronized private fun start(item: QueuedTrack, track: AudioTrack, source: String, generation: Long) {
+    @Synchronized private fun retry(item: QueuedTrack, generation: Long, source: String, resumeMs: Long) {
         if (generation != this.generation) return
-        failuresInARow = 0
+        val next = ++this.generation
+        scope.launch { load(item, next, source, resumeMs) }
+    }
+
+    @Synchronized private fun start(item: QueuedTrack, attempt: Attempt, generation: Long, resumeMs: Long) {
+        if (generation != this.generation) return
+        active = attempt
         lastPlayed = item
-        track.userData = source
+        val track = attempt.track
+        track.userData = attempt.source
+        if (track.isSeekable && resumeMs in 1 until track.duration) track.position = resumeMs
         audio.playTrack(track)
         messages.nowPlaying(item, this)
     }
@@ -244,8 +274,7 @@ class GuildPlayer(
         if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {
             failuresInARow = 0
             stop()
-            messages.say("⛔ Couldn't play $MAX_FAILURES_IN_A_ROW songs in a row, so I stopped the queue. " +
-                "YouTube is probably blocking me for now; try again in a little while.")
+            messages.say("⛔ Couldn't play $MAX_FAILURES_IN_A_ROW songs in a row, so I stopped the queue. Check the bot's playback log.")
             return
         }
         messages.say("⚠️ Couldn't play **${item.track.title.escapedMarkdown()}**, skipping it.")
@@ -253,14 +282,31 @@ class GuildPlayer(
     }
 
     override fun onTrackEnd(player: AudioPlayer, track: AudioTrack, endReason: AudioTrackEndReason) {
-        // Only natural ends move on; a skip or stop already chose what happens next.
-        if (!endReason.mayStartNext) return
-        synchronized(this) { advance(skipped = endReason != AudioTrackEndReason.FINISHED) }
+        synchronized(this) {
+            val attempt = active?.takeIf { it.track === track } ?: return
+            val item = queue.current ?: return
+            active = null
+            when (playbackAction(endReason, attempt.broken, attempt.retry)) {
+                PlaybackAction.IGNORE -> return
+                PlaybackAction.RETRY -> retry(item, generation, attempt.source, track.position)
+                PlaybackAction.FAIL -> failed(item, generation)
+                PlaybackAction.ADVANCE -> {
+                    failuresInARow = 0
+                    advance()
+                }
+            }
+        }
     }
 
     override fun onTrackException(player: AudioPlayer, track: AudioTrack, exception: FriendlyException) {
-        Log.w(TAG, "Playback failed: ${exception.message}")
-        synchronized(this) { messages.say("💥 Playback broke off, moving on.") }
+        synchronized(this) {
+            val attempt = active?.takeIf { it.track === track } ?: return
+            attempt.broken = true
+            val cause = generateSequence<Throwable>(exception) { it.cause }.last()
+            val detail = cause.message.orEmpty().replace(Regex("https?://\\S+"), "[url]").take(200)
+            Log.w(TAG, "Playback failed for ${queue.current?.track?.id} on ${attempt.source} at ${track.position}ms " +
+                "(retry=${attempt.retry}): ${cause.javaClass.simpleName} $detail")
+        }
     }
 
     /** Hands JDA Opus frames straight from the player, re-encoding nothing. */

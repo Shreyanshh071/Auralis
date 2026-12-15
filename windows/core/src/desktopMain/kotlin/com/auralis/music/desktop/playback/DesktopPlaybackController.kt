@@ -600,6 +600,19 @@ class DesktopPlaybackController(
         loadJob = scope.launch {
             _resolving.value = true
             if (from == AudioSource.LOSSLESS) {
+                val previous = com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(track.id)
+                if (previous != null && previous.remainingMuzoUrls.isNotEmpty()) {
+                    val next = com.auralis.music.data.network.LosslessSourceResolver.default.nextMuzoStream(previous, track)
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (_queue.value.current?.id != track.id) return@launch
+                    if (next != null) {
+                        com.auralis.music.data.network.NetworkClientProvider.registerStreamHeaders(next.url, next.headers)
+                        com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, next)
+                        _resolving.value = false
+                        startSource(track, ActiveSource(track.id, from, null, tried), next.url, position, intentBudget)
+                        return@launch
+                    }
+                }
                 com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
                 val fallbackChoice = try {
                     chooseStream(track, intentBudget ?: com.auralis.music.data.network.RequestBudget(

@@ -144,7 +144,14 @@ class AuralisCatalog internal constructor(
      * A loopback URL for the song's audio, trying another upload of the recording when this one
      * can't be played. The relay is what keeps YouTube serving a whole song, as it does for libVLC.
      */
-    suspend fun stream(track: Track): PlaybackStream? {
+    suspend fun stream(track: Track, failedSource: String? = null): PlaybackStream? {
+        // A successful probe doesn't guarantee that later byte ranges will play.
+        if (failedSource != null) {
+            DesktopStreamResolver.invalidate(track.id)
+            if (failedSource == "YouTube") {
+                jioSaavn(track)?.let { return PlaybackStream(LocalStreamRelay.register(it), "JioSaavn") }
+            }
+        }
         val direct = DesktopStreamResolver.resolveResult(track.id)
         val (id, url) = direct.url?.let { track.id to it }
             // Another upload only helps a restricted or missing video, not a refused network.
@@ -152,7 +159,7 @@ class AuralisCatalog internal constructor(
                 DesktopPlaybackMatch.alternative(track, track.id) { DesktopStreamResolver.resolve(it) } else null)
             // YouTube refusing this IP ("confirm you're not a bot") blocks every upload alike;
             // the same recording from JioSaavn still plays, as the desktop app falls back.
-            ?: return jioSaavn(track)?.let { PlaybackStream(LocalStreamRelay.register(it), "JioSaavn") }
+            ?: return (if (failedSource == null) jioSaavn(track) else null)?.let { PlaybackStream(LocalStreamRelay.register(it), "JioSaavn") }
                 ?: combinedStream(track, direct)?.let { PlaybackStream(LocalStreamRelay.register(it), "YouTube") }
         val relay = LocalStreamRelay.register(url, refresh = { DesktopStreamResolver.refreshBlocking(id, it.failedUrl, it.failure) })
         return PlaybackStream(relay, "YouTube")
