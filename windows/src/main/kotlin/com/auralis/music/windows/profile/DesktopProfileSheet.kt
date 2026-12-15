@@ -293,27 +293,14 @@ fun DesktopProfileSheet(
 
                         if (profile.isGoogleConnected) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF16A34A).copy(alpha = 0.15f))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            val green = Color(0xFF16A34A)
+                            com.auralis.music.windows.DesktopBadge(
+                                str(Strings.cloud_backup_active), color = green,
+                                background = green.copy(alpha = .15f),
+                                shape = RoundedCornerShape(6.dp), minHeight = 20.dp,
+                                style = MaterialTheme.typography.labelSmall,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Color(0xFF16A34A),
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = str(Strings.cloud_backup_active),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF16A34A),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp
-                                )
+                                Icon(Icons.Default.CheckCircle, null, Modifier.size(11.dp), tint = green)
                             }
                         }
                     }
@@ -383,13 +370,15 @@ fun DesktopProfileSheet(
         }
     }
 
-    if (isSettingsOpen) {
+    com.auralis.music.windows.AnimatedModalSlot(visible = isSettingsOpen) { targetVisible, onExitComplete ->
         val stores = com.auralis.music.data.datastore.LocalSettingsStores.current
         com.auralis.music.windows.settings.DesktopSettingsDialog(
             stores = stores,
             history = historyRepository,
             search = searchRepository,
             hasActiveTrack = hasActiveTrack,
+            visible = targetVisible,
+            onExitComplete = onExitComplete,
             onDismiss = { isSettingsOpen = false }
         )
     }

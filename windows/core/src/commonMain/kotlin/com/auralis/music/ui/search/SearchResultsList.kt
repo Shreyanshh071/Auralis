@@ -102,8 +102,10 @@ fun SearchResultsList(
     val songsBelowFeatured = results.songsBelowFeatured()
 
     Box(modifier = Modifier.fillMaxSize()) {
+    val resultsList = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = resultsList,
+        modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(resultsList)),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

@@ -120,6 +120,8 @@ internal fun GlassSeekTrack(
 
 @Composable
 private fun Modifier.seekGlass(backdrop: Backdrop, shape: CornerBasedShape, bubble: Boolean): Modifier {
+    val lens = remember { com.auralis.music.windows.DockGlassEffect() }
+    androidx.compose.runtime.DisposableEffect(lens) { onDispose { lens.close() } }
     val layer = rememberGraphicsLayer()
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val tint = if (bubble) Color(0xFF28252B).copy(alpha = .56f) else Color.White.copy(alpha = .12f)
@@ -130,7 +132,9 @@ private fun Modifier.seekGlass(backdrop: Backdrop, shape: CornerBasedShape, bubb
             val pad = ceil(radius * 3).toInt()
             val drawDensity = Density(density, fontScale)
             val sampleSize = IntSize(ceil(size.width).toInt() + pad * 2, ceil(size.height).toInt() + pad * 2)
-            layer.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+            layer.renderEffect = if (com.auralis.music.ui.glass.Vitro.enabled)
+                lens.create(size.width, size.height, pad.toFloat(), density, if (bubble) 9.dp.toPx() else size.height / 2f)
+            else BlurEffect(radius, radius, TileMode.Clamp)
             onDrawWithContent {
                 val position = coordinates
                 if (position != null && position.isAttached) {

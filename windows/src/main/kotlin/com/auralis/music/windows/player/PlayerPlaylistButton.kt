@@ -72,9 +72,14 @@ internal fun PlayerPlaylistButton(track: Track, modifier: Modifier = Modifier,
             }
         }
         }
-        if (menu) {
+        com.auralis.music.windows.AnimatedModalSlot(visible = menu) { targetVisible, onExitComplete ->
             val playlists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
-            OptionsMenuPopup(onDismiss = { if (!busy) menu = false }, anchorPosition = anchor) {
+            OptionsMenuPopup(
+                onDismiss = { if (!busy) menu = false },
+                anchorPosition = anchor,
+                visible = targetVisible,
+                onExitComplete = onExitComplete
+            ) {
                 // The general options menu uses compact button labels. This picker
                 // instead keeps the same density and title/body fonts as Library.
                 CompositionLocalProvider(LocalDensity provides menuDensity) {

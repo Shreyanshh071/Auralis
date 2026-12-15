@@ -65,7 +65,10 @@ internal fun HomeShortcuts(pins: List<SpeedDialItem>, candidates: List<SpeedDial
                 Icon(Icons.Outlined.GridView, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(desktopText("Shortcuts"), Modifier.weight(1f).padding(start = 8.dp), style = if (sidebar) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            TextButton(onClick = { query = ""; picking = true }) { Icon(Icons.Outlined.Add, null, Modifier.size(16.dp)); if (!collapsed) Text(desktopText("Add")) }
+            TextButton(onClick = { query = ""; picking = true }) {
+                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                if (!collapsed) Text(desktopText("Add"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
         }
         if (freshPins.isEmpty() && !collapsed) Text(desktopText("Add playlists and artists you want to reach quickly."), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else {
@@ -99,7 +102,7 @@ internal fun HomeShortcuts(pins: List<SpeedDialItem>, candidates: List<SpeedDial
                             com.auralis.music.ui.library.PlaylistCoverArt(playlist, emptyList(), 8.dp)
                         } else ShortcutPhoto(item, photoSize.value.toInt())
                         if (!collapsed) Column(Modifier.weight(1f).padding(horizontal = if (sidebar) 8.dp else 12.dp)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, color = androidx.compose.ui.graphics.Color.White)
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
                             val caption = playlist?.let { "Playlist · ${it.tracks.size} songs" } ?: item.album?.author
                             Text(caption?.let { com.auralis.music.ui.i18n.desktopCollectionCaption(it) } ?: when (item.type) { SpeedDialType.ARTIST -> desktopText("Artist"); SpeedDialType.TRACK -> item.track?.artist ?: desktopText("Song"); else -> desktopText("Playlist") },
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .72f))
@@ -211,7 +214,7 @@ internal fun ShortcutCandidateRow(
         } else {
             ShortcutPhoto(item, side = 48)
         }
-        Text(item.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))

@@ -118,7 +118,7 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
     BoxWithConstraints(modifier.fillMaxSize()) {
     // Keep enough trailing room to open at Continue Playing even with only one song left.
     val trailing = (maxHeight - 56.dp * (queue.tracks.size - upcomingStart) - 24.dp).coerceAtLeast(24.dp)
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = trailing)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().then(desktopListScroll(listState)), contentPadding = PaddingValues(bottom = trailing)) {
         if (historyCount > 0) {
             item(key = "history_header") {
                 QueueSectionHeader("History", modifier = reveal(0), action = {
@@ -159,20 +159,26 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
         }
     }
     if (songMenu != null) {
-        val target = menuTarget
-        if (target != null) {
+        com.auralis.music.windows.AnimatedNullableSlot(menuTarget) { target, targetVisible, onExitComplete ->
             val track = queue.tracks.getOrNull(target.index)
             if (track?.id == target.value.id) {
                 key(target.index, track.id) {
                     val remove = if (target.index != queue.index) ({ onRemoveAt(target.index) }) else null
                     CompositionLocalProvider(LocalOptionsSheetHost provides { dismiss, content ->
-                        OptionsMenuPopup(dismiss, scrollBehind = listState, content = content)
+                        OptionsMenuPopup(
+                            onDismiss = dismiss,
+                            scrollBehind = listState,
+                            visible = targetVisible,
+                            onExitComplete = onExitComplete,
+                            content = content
+                        )
                     }) {
                         songMenu(track, remove) { menuTarget = null }
                     }
                 }
             } else {
                 LaunchedEffect(target) { menuTarget = null }
+                LaunchedEffect(targetVisible) { if (!targetVisible) onExitComplete() }
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -30,13 +31,16 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.auralis.music.windows.menuPopupMotion
+import com.auralis.music.windows.notifyFirstOverlayDraw
+import com.auralis.music.windows.rememberOverlayMotion
 import java.awt.KeyboardFocusManager
 import java.awt.MouseInfo
 import java.awt.event.MouseWheelEvent
 
 /**
  * A song's, album's or playlist's options (the phone's sheet: same layout and options) as a menu
- * where it was asked for: at the right-click, or at the â‹® that was clicked. Translucent dark
+ * where it was asked for: at the right-click, or at the ⋮ that was clicked. Translucent dark
  * glass, not the item's cover. Kept inside the window; it opens up or left when there's no room.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -45,6 +49,8 @@ internal fun OptionsMenuPopup(
     onDismiss: () -> Unit,
     anchorPosition: IntOffset? = null,
     scrollBehind: LazyListState? = null,
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
@@ -53,7 +59,7 @@ internal fun OptionsMenuPopup(
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val maxHeight = (windowHeight - 24.dp).coerceAtLeast(240.dp)
     if (scrollBehind != null) {
-        ScrollDismissOptionsPopup(point, maxHeight, scrollBehind, onDismiss, content)
+        ScrollDismissOptionsPopup(point, maxHeight, scrollBehind, visible, onExitComplete, onDismiss, content)
         return
     }
     val provider = remember(point) {
@@ -63,8 +69,21 @@ internal fun OptionsMenuPopup(
                 songMenuPosition(point, windowSize, popupContentSize)
         }
     }
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        OptionsMenuSurface(maxHeight, content)
+    val motion = rememberOverlayMotion(
+        visible = visible,
+        enterDurationMs = 140,
+        exitDurationMs = 110,
+        waitForFirstDraw = true,
+        onExitComplete = onExitComplete
+    )
+    Popup(popupPositionProvider = provider, onDismissRequest = { if (visible) onDismiss() }, properties = PopupProperties(focusable = true)) {
+        Box(
+            Modifier
+                .notifyFirstOverlayDraw(motion)
+                .menuPopupMotion(motion.value, minScale = .94f, origin = TransformOrigin(0.5f, 0f))
+        ) {
+            OptionsMenuSurface(maxHeight, captureBackdrop = visible, content = content)
+        }
     }
 }
 
@@ -75,25 +94,32 @@ private fun ScrollDismissOptionsPopup(
     point: IntOffset,
     maxHeight: Dp,
     scrollBehind: LazyListState,
+    visible: Boolean,
+    onExitComplete: () -> Unit,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
     var dismissing by remember { mutableStateOf(false) }
-    val opacity = remember { Animatable(1f) }
+    val active = visible && !dismissing
     val wheelStep = with(LocalDensity.current) { 48.dp.toPx() }
     fun forwardScroll(delta: Float): Float {
         dismissing = true
         return scrollBehind.dispatchRawDelta(delta)
     }
     val scroll = rememberScrollableState(::forwardScroll)
-    LaunchedEffect(dismissing) {
-        if (dismissing) {
-            opacity.animateTo(0f, tween(120))
-            onDismiss()
+    val motion = rememberOverlayMotion(
+        visible = active,
+        enterDurationMs = 140,
+        exitDurationMs = 110,
+        waitForFirstDraw = true,
+        onExitComplete = {
+            if (dismissing) onDismiss()
+            onExitComplete()
         }
-    }
-    Popup(alignment = Alignment.TopStart, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    )
+    Popup(alignment = Alignment.TopStart, onDismissRequest = { if (active) onDismiss() }, properties = PopupProperties(focusable = true)) {
         Box(Modifier.fillMaxSize().scrollable(scroll, Orientation.Vertical, reverseDirection = true)
+            .notifyFirstOverlayDraw(motion)
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 val delta = event.changes.filterNot { it.isConsumed }.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
                 if (delta.isFinite() && delta != 0f) {
@@ -107,11 +133,11 @@ private fun ScrollDismissOptionsPopup(
                     event.changes.forEach { it.consume() }
                 }
             }) {
-            Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            Box(Modifier.matchParentSize().pointerInput(onDismiss, active) { detectTapGestures { if (active) onDismiss() } })
             Layout(
                 content = {
-                    Box(Modifier.graphicsLayer { alpha = opacity.value }.pointerInput(Unit) { detectTapGestures {} }) {
-                        OptionsMenuSurface(maxHeight, content)
+                    Box(Modifier.menuPopupMotion(motion.value, minScale = .94f, origin = TransformOrigin(0.5f, 0f)).pointerInput(Unit) { detectTapGestures {} }) {
+                        OptionsMenuSurface(maxHeight, captureBackdrop = active, content = content)
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -128,12 +154,18 @@ private fun ScrollDismissOptionsPopup(
 
 /** The menu's glass: translucent dark with a faint top sheen and a hairline edge. */
 @Composable
-internal fun OptionsMenuSurface(maxHeight: Dp, content: @Composable () -> Unit) {
+internal fun OptionsMenuSurface(maxHeight: Dp, content: @Composable () -> Unit) =
+    OptionsMenuSurface(maxHeight = maxHeight, captureBackdrop = true, content = content)
+
+@Composable
+internal fun OptionsMenuSurface(maxHeight: Dp, captureBackdrop: Boolean, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density * .88f, density.fontScale)) {
         com.auralis.music.ui.components.CoverSheetTheme {
             com.auralis.music.windows.LiquidPopupSurface(
-                modifier = Modifier.width(380.dp).heightIn(max = maxHeight)) {
+                modifier = Modifier.width(380.dp).heightIn(max = maxHeight),
+                captureBackdrop = captureBackdrop
+            ) {
                 Box(Modifier.padding(top = 16.dp, bottom = 20.dp)) {
                     CompositionLocalProvider(LocalContentColor provides Color.White) { content() }
                 }

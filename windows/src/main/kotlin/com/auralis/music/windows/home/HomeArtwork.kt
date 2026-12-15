@@ -16,8 +16,12 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.auralis.music.ui.components.getOptimizedThumbnailUrl
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+private val duplicateQuality = Regex("""(?:hq)+default\.jpg""")
 private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 private val videoThumbnailPattern = Regex("/vi(?:_webp)?/([A-Za-z0-9_-]{11})/")
 
@@ -25,7 +29,7 @@ private val videoThumbnailPattern = Regex("/vi(?:_webp)?/([A-Za-z0-9_-]{11})/")
 internal fun homeArtworkSources(url: String?, trackId: String?): List<String> {
     val raw = url?.trim()?.takeIf { it.isNotEmpty() }?.let {
         (if (it.startsWith("//")) "https:$it" else it)
-            .replace(Regex("""(?:hq)+default\.jpg"""), "hqdefault.jpg")
+            .replace(duplicateQuality, "hqdefault.jpg")
     }
     val host = raw?.let { runCatching { java.net.URI(it).host?.lowercase() }.getOrNull() }
     val thumbnailVideo = if (host in listOf("i.ytimg.com", "img.youtube.com", "i1.ytimg.com"))
@@ -53,12 +57,17 @@ internal fun homeArtworkSources(url: String?, trackId: String?): List<String> {
  */
 private const val HOME_ARTWORK_PX = com.auralis.music.ui.components.DesktopArtworkRenderer.TILE_PX
 
-/** Starts loading Home's covers (artwork URL, track id) as [HomeArtwork] will request them. */
-internal fun prefetchHomeArtwork(items: List<Pair<String?, String?>>) {
+/** Visible tiles load independently. Bound speculative requests and cancel them with the feed. */
+internal suspend fun prefetchHomeArtwork(items: List<Pair<String?, String?>>) = withContext(Dispatchers.Default) {
     val context = coil3.PlatformContext.INSTANCE
     val loader = coil3.SingletonImageLoader.get(context)
-    items.mapNotNull { (url, trackId) -> homeArtworkSources(url, trackId).firstOrNull() }.distinct().forEach {
-        loader.enqueue(ImageRequest.Builder(context).data(it).size(HOME_ARTWORK_PX).build())
+    val urls = items.mapNotNull { (url, trackId) -> homeArtworkSources(url, trackId).firstOrNull() }.distinct()
+    for (batch in urls.chunked(4)) {
+        kotlinx.coroutines.coroutineScope {
+            for (url in batch) launch {
+                loader.execute(ImageRequest.Builder(context).data(url).size(HOME_ARTWORK_PX).build())
+            }
+        }
     }
 }
 

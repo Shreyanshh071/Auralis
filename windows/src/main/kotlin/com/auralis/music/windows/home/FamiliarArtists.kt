@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -326,9 +327,15 @@ private fun GlassButton(photo: String?, posterWidth: Dp, posterHeight: Dp, left:
         // copy per button on every frame cost a lot of GPU time with several posters on screen.
         val blurred by com.auralis.music.windows.player.rememberBlurredArtwork(photo, 6f / posterWidth.value.coerceAtLeast(1f))
         blurred?.let { picture ->
+            val lens = remember { com.auralis.music.windows.DockGlassEffect() }
+            androidx.compose.runtime.DisposableEffect(lens) { onDispose { lens.close() } }
+            Box(Modifier.matchParentSize().then(if (com.auralis.music.ui.glass.Vitro.enabled)
+                Modifier.graphicsLayer { renderEffect = lens.create(size.width, size.height, 0f, density) }
+                else Modifier)) {
             androidx.compose.foundation.Image(picture, null, contentScale = ContentScale.Crop, alignment = PosterPhotoAlignment,
                 modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                     .requiredSize(posterWidth, posterHeight).offset(-left, -top))
+            }
         }
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (hovered) .6f else .4f))
             .border(0.5.dp, Color.White.copy(alpha = .08f), CircleShape))

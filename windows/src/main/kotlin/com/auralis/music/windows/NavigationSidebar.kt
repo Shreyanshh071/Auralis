@@ -4,6 +4,8 @@ import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.auralis.music.windows.player.FrostCorner
@@ -98,11 +101,25 @@ private fun NavigationSidebarItem(
         label = "navItemBg"
     )
 
-    val contentColor = when {
-        isSelected -> colours.onSurface
-        isHovered -> colours.onSurface
-        else -> colours.onSurfaceVariant
-    }
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> colours.onSurface
+            isHovered -> colours.onSurface
+            else -> colours.onSurfaceVariant
+        },
+        animationSpec = tween(150),
+        label = "navItemContent"
+    )
+    val accentHeight by animateDpAsState(
+        targetValue = if (isSelected) 16.dp else 0.dp,
+        animationSpec = tween(220, easing = DesktopDecelerateEasing),
+        label = "navItemIndicator"
+    )
+    val accentAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(160),
+        label = "navItemIndicatorAlpha"
+    )
 
     Row(
         modifier = modifier
@@ -112,10 +129,18 @@ private fun NavigationSidebarItem(
             .background(bgColor)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(accentHeight)
+                .graphicsLayer { alpha = accentAlpha }
+                .clip(RoundedCornerShape(50))
+                .background(colours.primary)
+        )
         Icon(
             imageVector = page.icon,
             contentDescription = page.label,

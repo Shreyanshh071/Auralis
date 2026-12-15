@@ -53,7 +53,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.input.key.*
-import com.auralis.music.windows.LiquidPopupSurface
 import com.auralis.music.data.datastore.*
 import com.auralis.music.data.network.YouTubeLocales
 import com.auralis.music.domain.model.*
@@ -89,18 +88,36 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
         scope.launch { store.update { it.transform() } }
     }
 
-    SettingsGroup("Player & seek bar") {
+    val displayHz by produceState<Int?>(null) {
+        val window = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+        while (true) {
+            val device = window?.graphicsConfiguration?.device
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { device?.displayMode?.refreshRate?.takeIf { it > 0 } }.getOrNull()
+            }
+            kotlinx.coroutines.delay(1500)
+        }
+    }
+    SettingsGroup("Motion", Icons.Outlined.Speed) {
+        val rate = displayHz?.let { " ($it Hz)" }.orEmpty()
+        SettingToggle(
+            title = "High refresh rate",
+            description = "Match the display$rate for page, sidebar, player and settings transitions. Turn off to limit these animations to 60 FPS.",
+            checked = settings.highRefreshRate,
+            onChecked = { update { copy(highRefreshRate = it) } }
+        )
+    }
+
+    SettingsGroup("Player & seek bar", Icons.Outlined.PlayCircleOutline) {
         BackgroundCards(settings.playerBackgroundStyle) { update { copy(playerBackgroundStyle = it) } }
-        Spacer(Modifier.height(14.dp))
         SettingChoice(
             title = "Seek bar style",
-            description = "Visual appearance of the timeline slider",
             selected = settings.playerSliderStyle,
             options = desktopSeekBarStyles
         ) { update { copy(playerSliderStyle = it) } }
     }
 
-    SettingsGroup("Animated covers") {
+    SettingsGroup("Animated covers", Icons.Outlined.Album) {
         val prefs by CanvasSettings.prefs.collectAsState()
         SettingToggle(
             title = "Show animated covers",
@@ -111,8 +128,7 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
         if (prefs.enabled) {
             SettingChoice(
                 title = "Animated cover source",
-                description = "Source for animated album artwork",
-                selected = prefs.source.label,
+                    selected = prefs.source.label,
                 options = CanvasSource.entries.map { it.label }
             ) { label ->
                 CanvasSource.entries.firstOrNull { it.label == label }?.let {
@@ -122,7 +138,7 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
         }
     }
 
-    SettingsGroup("Canvas") {
+    SettingsGroup("Canvas", Icons.Outlined.Movie) {
         val prefs by CanvasSettings.prefs.collectAsState()
         SettingToggle(
             title = "Show Canvas in Lyrics",
@@ -146,7 +162,7 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
         )
     }
 
-    SettingsGroup("Lyrics appearance") {
+    SettingsGroup("Lyrics appearance", Icons.Outlined.Lyrics) {
         val styles = listOf(
             LyricsAnimationMode.SPICY_LYRICS,
             LyricsAnimationMode.METRO_LYRICS,
@@ -154,10 +170,10 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
             LyricsAnimationMode.APPLE_MUSIC_V2
         )
         val current = LyricsAnimationMode.fromDisplayName(settings.lyricsAnimation).takeIf { it in styles } ?: LyricsAnimationMode.SPICY_LYRICS
-        SettingChoice("Lyrics animation style", "Timing and visual transition mode", current.displayName, styles.map { it.displayName }) {
+        SettingChoice("Lyrics animation style", null, current.displayName, styles.map { it.displayName }) {
             update { copy(lyricsAnimation = it) }
         }
-        SettingChoice("Text alignment", "Horizontal alignment of lyric lines", settings.lyricsTextPosition, listOf("Left", "Centre", "Right")) {
+        SettingChoice("Text alignment", null, settings.lyricsTextPosition, listOf("Left", "Centre", "Right")) {
             update { copy(lyricsTextPosition = it) }
         }
         SettingSlider("Lyrics font size", settings.lyricsTextSize, 14f..36f, { "${it.toInt()} sp" }) {
@@ -177,7 +193,7 @@ internal fun AppearanceSettingsPane(store: AppearanceSettingsDataStore) {
         }
     }
 
-    SettingsGroup("Desktop interface & density") {
+    SettingsGroup("Desktop interface & density", Icons.Outlined.DesktopWindows) {
         SettingChoice("Open on startup", "Default tab when opening Auralis", settings.defaultOpenTab, listOf("Home", "Search", "Library")) {
             update { copy(defaultOpenTab = it) }
         }
@@ -199,7 +215,7 @@ internal fun ContentSettingsPane(store: ContentSettingsDataStore) {
         scope.launch { store.update { current -> current.transform() } }
     }
 
-    SettingsGroup("Content country & language") {
+    SettingsGroup("Content country & language", Icons.Outlined.Language) {
         val locale = com.auralis.music.ui.i18n.StringLookup.formatLocale()
         fun countryName(code: String, fallback: String): String = runCatching {
             java.util.Locale.Builder().setRegion(code).build().getDisplayCountry(locale).ifBlank { fallback }
@@ -224,6 +240,8 @@ internal fun ContentSettingsPane(store: ContentSettingsDataStore) {
             options = listOf("en" to "English (US)", "en-GB" to "English (UK)", "es" to "Español", "hi" to "हिन्दी", "ja" to "日本語", "ko" to "한국어", "fr" to "Français", "de" to "Deutsch") + YouTubeLocales.languages.toList()
         ) { code -> update { copy(contentLanguage = code) } }
 
+    }
+    SettingsGroup("Artist pages", Icons.Outlined.Person) {
         SettingToggle(
             title = "Show artist subscriber count",
             description = "Displays channel subscribers on artist pages",
@@ -247,11 +265,11 @@ internal fun ContentSettingsPane(store: ContentSettingsDataStore) {
     }
 
 
-    SettingsGroup("Lyrics romanization") {
+    SettingsGroup("Lyrics romanization", Icons.Outlined.Translate) {
         SettingToggle("Romanize lyrics", "Show pronunciation below supported lyrics", settings.romanizationEnabled) {
             update { copy(romanizationEnabled = it) }
         }
-        Text(desktopText("Displays phonetic Latin pronunciation under East Asian scripts."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SettingsNote("Displays phonetic Latin pronunciation under East Asian scripts.")
         RomanizationScript.entries.forEach { script ->
             val enabled = script in settings.romanizedScripts
             SettingToggle(
@@ -265,7 +283,7 @@ internal fun ContentSettingsPane(store: ContentSettingsDataStore) {
         }
     }
 
-    SettingsGroup("Playlists") {
+    SettingsGroup("Playlists", Icons.Outlined.LibraryMusic) {
         SettingChoice(
             title = "Add songs to playlist",
             description = "Position where newly saved tracks appear",
@@ -290,7 +308,7 @@ internal fun PrivacySettingsPane(store: PrivacyDataStore, history: HistoryReposi
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
 
-    SettingsGroup("Listening & search history") {
+    SettingsGroup("Listening & search history", Icons.Outlined.History) {
         SettingToggle(
             title = "Pause listening history",
             description = "Stops recording songs to your Recents shelf and stats",
@@ -306,7 +324,7 @@ internal fun PrivacySettingsPane(store: PrivacyDataStore, history: HistoryReposi
         )
     }
 
-    SettingsGroup("History data cleanup") {
+    SettingsGroup("History data cleanup", Icons.Outlined.DeleteOutline) {
         SettingButtonRow("Clear listening history", "Deletes all recorded songs from your listening history", "Clear history") {
             scope.launch {
                 if (history != null) history.clearHistory() else platformHistory.clearListenHistory()
@@ -321,7 +339,7 @@ internal fun PrivacySettingsPane(store: PrivacyDataStore, history: HistoryReposi
         }
 
         if (message != null) {
-            Text(desktopText(message!!), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+            SettingsNote(message!!)
         }
     }
 }
@@ -331,11 +349,96 @@ internal fun PrivacySettingsPane(store: PrivacyDataStore, history: HistoryReposi
 // ═══════════════════════════════════════════════════════════════════════
 
 @Composable
-internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().settingJumpTarget(title, group = true), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(desktopText(title), Modifier.padding(start = 2.dp, bottom = 2.dp), style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        content()
+internal fun SettingsNote(text: String) {
+    Text(desktopText(text), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private val LocalSettingsGroup = staticCompositionLocalOf { false }
+
+private val settingsRowColor: Color
+    @Composable get() = if (LocalSettingsGroup.current) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+
+@Composable
+internal fun SettingsGroup(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().settingJumpTarget(title, group = true),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(icon, null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
+            Text(desktopText(title), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        }
+        CompositionLocalProvider(LocalSettingsGroup provides true) {
+            Column(Modifier.fillMaxWidth(), content = content)
+            HorizontalDivider(color = colors.onSurface.copy(alpha = .14f))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingSlider(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    format: (Float) -> String,
+    onValue: (Float) -> Unit
+) {
+    var draft by remember { mutableFloatStateOf(value) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (!dragging) draft = value }
+    val current = draft.coerceIn(range)
+    val colors = MaterialTheme.colorScheme
+    val fraction = (current - range.start) / (range.endInclusive - range.start)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val thumbSize by androidx.compose.animation.core.animateDpAsState(
+        if (dragging || hovered) 17.dp else 13.dp, tween(120), label = "Appearance slider thumb"
+    )
+    val control: @Composable (Modifier) -> Unit = { modifier ->
+        Slider(
+            value = current, valueRange = range, interactionSource = interaction,
+            onValueChange = {
+                dragging = true
+                draft = it
+            },
+            onValueChangeFinished = {
+                dragging = false
+                onValue(draft)
+            },
+            modifier = modifier.hoverable(interaction).pointerHoverIcon(PointerIcon.Hand),
+            thumb = {
+                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(thumbSize).background(colors.onSurface, CircleShape))
+                }
+            },
+            track = {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                    .background(colors.onSurface.copy(alpha = .17f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(colors.onSurface))
+                }
+            }
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().settingJumpTarget(title).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val compact = maxWidth < 460.dp
+        val controlWidth = maxWidth * .48f
+        Column {
+            Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 32.dp else 48.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(desktopText(title), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium)
+                if (!compact) control(Modifier.width(controlWidth))
+                com.auralis.music.windows.DesktopBadge(
+                    format(current), Modifier.widthIn(min = 66.dp),
+                    color = colors.onSurface, background = colors.onSurface.copy(alpha = .08f),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+            if (compact) control(Modifier.fillMaxWidth().height(40.dp))
+        }
     }
 }
 
@@ -343,11 +446,11 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 internal fun SettingToggle(title: String, description: String? = null, checked: Boolean, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsRowColor,
         modifier = Modifier.fillMaxWidth().settingJumpTarget(title)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (LocalSettingsGroup.current) 60.dp else 68.dp)
                 .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -359,7 +462,16 @@ internal fun SettingToggle(title: String, description: String? = null, checked: 
                     Text(desktopText(description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+            if (LocalSettingsGroup.current) {
+                val foreground = MaterialTheme.colorScheme.onSurface
+                androidx.compose.material3.Switch(checked, null, enabled = enabled, colors = SwitchDefaults.colors(
+                    checkedTrackColor = foreground,
+                    checkedThumbColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+                    uncheckedTrackColor = foreground.copy(alpha = .15f),
+                    uncheckedBorderColor = Color.Transparent,
+                    uncheckedThumbColor = foreground.copy(alpha = .75f)
+                ))
+            } else Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
     }
 }
@@ -369,7 +481,7 @@ internal fun SettingToggle(title: String, description: String? = null, checked: 
 internal fun SettingButtonRow(title: String, description: String? = null, button: String, onClick: () -> Unit) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsRowColor,
         modifier = Modifier.fillMaxWidth().settingJumpTarget(title)
     ) {
         Row(
@@ -415,6 +527,8 @@ internal fun SettingPillButton(text: String, destructive: Boolean = false, enabl
     }
 }
 
+private val SettingChoiceMinHeight = 52.dp
+
 @Composable
 internal fun SettingChoice(title: String, description: String? = null, selected: String, options: List<String>, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
@@ -422,11 +536,13 @@ internal fun SettingChoice(title: String, description: String? = null, selected:
     SettingsHoverSurface(
         onClick = { expanded = true },
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsRowColor,
         modifier = Modifier.fillMaxWidth().settingJumpTarget(title)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = SettingChoiceMinHeight)
+                .padding(horizontal = 16.dp, vertical = if (LocalSettingsGroup.current) 11.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -443,18 +559,25 @@ internal fun SettingChoice(title: String, description: String? = null, selected:
         }
     }
 
-    if (expanded) {
-        GlassPickerDialog(desktopText(title), options.map { it to desktopText(it) }, selected,
-            onDismiss = { expanded = false }, onSelect = onSelect)
+    com.auralis.music.windows.AnimatedModalSlot(visible = expanded) { targetVisible, onExitComplete ->
+        GlassPickerDialog(
+            desktopText(title),
+            options.map { it to desktopText(it) },
+            selected,
+            visible = targetVisible,
+            onExitComplete = onExitComplete,
+            onDismiss = { expanded = false },
+            onSelect = onSelect
+        )
     }
 }
 
 @Composable
 internal fun SettingAction(title: String, description: String? = null, action: String, onClick: () -> Unit) {
     // The same card as the choices around it, with the action as a pill on the right.
-    SettingsHoverSurface(onClick = onClick, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
+    SettingsHoverSurface(onClick = onClick, shape = MaterialTheme.shapes.medium, color = settingsRowColor,
         modifier = Modifier.fillMaxWidth().settingJumpTarget(title)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (LocalSettingsGroup.current) 11.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(desktopText(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 if (!description.isNullOrBlank()) Text(desktopText(description), style = MaterialTheme.typography.bodySmall,
@@ -478,6 +601,7 @@ internal fun SettingSearchableChoice(
     selectedKey: String,
     selectedDisplay: String,
     options: List<Pair<String, String>>,
+    searchable: Boolean = true,
     onSelect: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -486,11 +610,13 @@ internal fun SettingSearchableChoice(
     SettingsHoverSurface(
         onClick = { expanded = true; filterText = "" },
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsRowColor,
         modifier = Modifier.fillMaxWidth().settingJumpTarget(title)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = SettingChoiceMinHeight)
+                .padding(horizontal = 16.dp, vertical = if (LocalSettingsGroup.current) 11.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -507,32 +633,17 @@ internal fun SettingSearchableChoice(
         }
     }
 
-    if (expanded) {
-        GlassPickerDialog(desktopText(title),
+    com.auralis.music.windows.AnimatedModalSlot(visible = expanded) { targetVisible, onExitComplete ->
+        GlassPickerDialog(
+            desktopText(title),
             options.map { (key, display) -> key to (if (key.isBlank() || display == "System default" || display == "Default") desktopText(display) else display) },
-            selectedKey, searchable = true, onDismiss = { expanded = false }, onSelect = onSelect)
-    }
-}
-
-@Composable
-internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String, onValue: (Float) -> Unit) {
-    var draft by remember { mutableFloatStateOf(value) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(value) { if (!dragging) draft = value }
-
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().settingJumpTarget(title)) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(desktopText(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text(format(draft), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = draft,
-                onValueChange = { dragging = true; draft = it },
-                onValueChangeFinished = { dragging = false; onValue(draft) },
-                valueRange = range
-            )
-        }
+            selectedKey,
+            searchable = searchable,
+            visible = targetVisible,
+            onExitComplete = onExitComplete,
+            onDismiss = { expanded = false },
+            onSelect = onSelect
+        )
     }
 }
 
@@ -567,7 +678,7 @@ internal fun SettingTextField(
 internal fun SettingsBlockedArtistsSection() {
     val blocked by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
     val clipboard=LocalClipboardManager.current
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+    SettingsGroup("Blocked artists", Icons.Outlined.Block) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(desktopText("Blocked artists are excluded from radio and auto-recommendations."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if(blocked.isNotEmpty()) TextButton({clipboard.setText(AnnotatedString(org.json.JSONArray(blocked.map {it.name}).toString(2)))}) {Text(desktopText("Copy blocked artists"))}

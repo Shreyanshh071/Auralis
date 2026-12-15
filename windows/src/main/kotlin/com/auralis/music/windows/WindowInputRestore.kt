@@ -62,6 +62,7 @@ internal fun installWindowInputRestore(window: Window): AutoCloseable {
         }
     }
 
+    var firstWheelPending = true
     fun restore() {
         SwingUtilities.invokeLater {
             restoreFocusAndCursor()
@@ -75,6 +76,10 @@ internal fun installWindowInputRestore(window: Window): AutoCloseable {
         }
         override fun windowDeactivated(e: WindowEvent) {
             isActive = false
+            firstWheelPending = true
+        }
+        override fun windowLostFocus(e: WindowEvent) {
+            firstWheelPending = true
         }
         override fun windowGainedFocus(e: WindowEvent) {
             isActive = true
@@ -88,6 +93,15 @@ internal fun installWindowInputRestore(window: Window): AutoCloseable {
     // if the surface isn't focused yet, focus is acquired immediately without waiting for a click.
     val awtListener = AWTEventListener { event ->
         if (closed || (!isActive && !window.isActive)) return@AWTEventListener
+        // A stationary trackpad pointer can send a wheel event before any mouse movement.
+        // Refresh hit testing synchronously, then let the original precise delta through once.
+        if (event is java.awt.event.MouseWheelEvent && firstWheelPending) {
+            val source = event.component ?: return@AWTEventListener
+            if (source === window || SwingUtilities.getWindowAncestor(source) === window) {
+                firstWheelPending = false
+                restoreFocusAndCursor()
+            }
+        }
         if (event is MouseEvent && (event.id == MouseEvent.MOUSE_MOVED || event.id == MouseEvent.MOUSE_ENTERED)) {
             val src = event.component ?: return@AWTEventListener
             if (SwingUtilities.getWindowAncestor(src) === window) {
@@ -102,7 +116,7 @@ internal fun installWindowInputRestore(window: Window): AutoCloseable {
     runCatching {
         Toolkit.getDefaultToolkit().addAWTEventListener(
             awtListener,
-            AWTEvent.MOUSE_MOTION_EVENT_MASK or AWTEvent.MOUSE_EVENT_MASK
+            AWTEvent.MOUSE_MOTION_EVENT_MASK or AWTEvent.MOUSE_EVENT_MASK or AWTEvent.MOUSE_WHEEL_EVENT_MASK
         )
     }
 

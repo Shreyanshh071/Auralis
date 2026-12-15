@@ -4,6 +4,8 @@ import com.auralis.music.data.network.YouTubeShortsFilter
 import com.auralis.music.domain.model.Playlist
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.repository.LibraryRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -13,16 +15,17 @@ class MusicLibraryRepository(
     private val source: LibraryRepository,
     private val filter: suspend (List<Track>) -> List<Track> = YouTubeShortsFilter::filter
 ) : LibraryRepository by source {
+    // Filtering scans every saved track. Collectors include the Compose UI thread.
     override fun getPlaylists(): Flow<List<Playlist>> = source.getPlaylists().map { playlists ->
         val allowed = filter(playlists.flatMap { it.tracks }.distinctBy { it.id }).map { it.id }.toSet()
         playlists.map { playlist -> playlist.copy(tracks = playlist.tracks.filter { it.id in allowed }) }
-    }
+    }.flowOn(Dispatchers.Default)
 
     override fun getPlaylist(playlistId: String): Flow<Playlist?> = source.getPlaylist(playlistId).map { playlist ->
         playlist?.copy(tracks = filter(playlist.tracks))
-    }
+    }.flowOn(Dispatchers.Default)
 
-    override fun getFavoriteTracks(): Flow<List<Track>> = source.getFavoriteTracks().map { filter(it) }
+    override fun getFavoriteTracks(): Flow<List<Track>> = source.getFavoriteTracks().map { filter(it) }.flowOn(Dispatchers.Default)
     override suspend fun getAllTracks(): List<Track> = filter(source.getAllTracks())
 
     // Reordering or enriching the visible songs must not turn hidden entries into

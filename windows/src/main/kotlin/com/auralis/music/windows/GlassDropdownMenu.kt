@@ -19,42 +19,64 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 
-/** Anchored dropdown with the same live page blur as the app's other glass popups. */
+/** Anchored dropdown with the same live page blur and smooth open/close motion as the app's other glass popups. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun GlassDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, frosted: Boolean = false,
     /** Open centred directly above the anchor (below only if there's no room), like a device picker. */
     aboveAnchor: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
-    if (!expanded) return
-    com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val margin = with(density) { 8.dp.roundToPx() }
-    val provider = remember(margin, aboveAnchor) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =
-                if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
-                else glassDropdownPosition(anchorBounds, windowSize, popupContentSize, margin, layoutDirection)
+    AnimatedModalSlot(visible = expanded) { targetVisible, onExitComplete ->
+        MacWindowChrome.ModalOverlayEffect()
+        val density = LocalDensity.current
+        val window = LocalWindowInfo.current.containerSize
+        val margin = with(density) { 8.dp.roundToPx() }
+        val provider = remember(margin, aboveAnchor) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                    layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =
+                    if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
+                    else glassDropdownPosition(anchorBounds, windowSize, popupContentSize, margin, layoutDirection)
+            }
         }
-    }
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true)) {
-        LiquidPopupSurface(Modifier.width(with(density) { (window.width - margin * 2).coerceAtLeast(1).toDp() }.coerceAtMost(280.dp))
-            .heightIn(max = with(density) { (window.height - margin * 2).coerceAtLeast(1).toDp() }),
-            tint = if (frosted) Color(0xFF242428).copy(alpha = .62f) else liquidGlassTint(false),
-            frosted = frosted) {
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f))) {
-                    ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), content = content)
+        val motion = rememberOverlayMotion(
+            visible = targetVisible,
+            enterDurationMs = 140,
+            exitDurationMs = 110,
+            waitForFirstDraw = true,
+            onExitComplete = onExitComplete
+        )
+        Popup(popupPositionProvider = provider, onDismissRequest = { if (targetVisible) onDismissRequest() },
+            properties = PopupProperties(focusable = true)) {
+            Box(
+                Modifier
+                    .notifyFirstOverlayDraw(motion)
+                    .menuPopupMotion(
+                        progress = motion.value,
+                        minScale = 0.94f,
+                        origin = TransformOrigin(0.5f, if (aboveAnchor) 1f else 0f)
+                    )
+            ) {
+                LiquidPopupSurface(
+                    Modifier.width(with(density) { (window.width - margin * 2).coerceAtLeast(1).toDp() }.coerceAtMost(280.dp))
+                        .heightIn(max = with(density) { (window.height - margin * 2).coerceAtLeast(1).toDp() }),
+                    tint = if (frosted) Color(0xFF242428).copy(alpha = .62f) else liquidGlassTint(false),
+                    frosted = frosted,
+                    captureBackdrop = targetVisible
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f))) {
+                            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)) {
+                                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), content = content)
+                            }
+                        }
                     }
                 }
             }

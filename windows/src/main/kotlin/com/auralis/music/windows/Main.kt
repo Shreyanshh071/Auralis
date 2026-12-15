@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -853,12 +852,11 @@ fun main(args: Array<String>) {
                 }
             }
             // Revealed, the whole app (title bar too) eases in from slightly small and transparent.
-            // It starts only once frames come smoothly (see appSettled), so the motion itself is smooth.
             val openReveal = remember { androidx.compose.animation.core.Animatable(if (startupCloaked) 0f else 1f) }
             LaunchedEffect(startupCloaked) {
                 if (startupCloaked || openReveal.value >= 1f) return@LaunchedEffect
                 withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
-                openReveal.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                openReveal.animateTo(1f, androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
             }
             LaunchedEffect(embeddedImmersive) {
                 if (embeddedImmersive) {
@@ -1003,6 +1001,11 @@ fun main(args: Array<String>) {
                 // Before Compose paints its first frame the window shows its native background:
                 // make that the loading frame's colour rather than whatever was behind it.
                 java.awt.Color(0x0F, 0x0E, 0x13).let { window.background = it; window.contentPane.background = it }
+                // Keep the Direct3D child surface smaller than the monitor even when
+                // the borderless window covers it, so Windows composites the frame.
+                if (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) {
+                    window.rootPane.border = javax.swing.BorderFactory.createMatteBorder(0, 0, 1, 0, window.background)
+                }
                 window.minimumSize = java.awt.Dimension(minWindowWidth(isMac).toInt(), minWindowHeight(isMac).toInt())
                 singleInstanceLock?.recordWindowHandle(window.windowHandle)
                 val frame = if (!isMac) {
@@ -1101,32 +1104,14 @@ fun main(args: Array<String>) {
                 }
             }
             val ready = components
-            // The app's first frames are slow (cold code, images, shaders): a fade over them stuttered
-            // as a half-transparent ghost. It draws them under an opaque cover below its title bar and
-            // is revealed once frames come smoothly, so the switch is one clean step.
-            var appSettled by remember { mutableStateOf(false) }
+            // Reveal after the first completed layout. Waiting for a long streak of fast frames
+            // can hide a usable window for seconds while artwork and library data arrive.
             LaunchedEffect(ready != null) {
                 if (ready == null) return@LaunchedEffect
-                val first = withFrameNanos { it }
+                withFrameNanos { }
                 Log.i(TAG, "UI shown ${System.currentTimeMillis() - launchStarted}ms after launch")
-                // Settled = every frame under 25ms for 350ms straight (3s ceiling). Four quick frames
-                // weren't enough: late covers and data kept making 60-76ms frames right after, and the
-                // reveal animation stuttered through them (recording + trace-frames, 2026-11-27).
-                var last = first
-                var smoothSince = first
-                while (last - smoothSince < 350_000_000L && last - first < 3_000_000_000L) {
-                    val now = withFrameNanos { it }
-                    if (now - last >= 25_000_000L) smoothSince = now
-                    last = now
-                }
-                Log.i(TAG, "UI settled ${System.currentTimeMillis() - launchStarted}ms after launch")
-                appSettled = true
+                withFrameNanos { }
                 startupCloaked = false
-            }
-            val coverAlpha = androidx.compose.animation.core.animateFloatAsState(if (appSettled) 0f else 1f,
-                androidx.compose.animation.core.tween(160), label = "startupCover")
-            val showStartupCover by remember(coverAlpha) {
-                androidx.compose.runtime.derivedStateOf { coverAlpha.value > 0f }
             }
             if (ready != null) Box(Modifier.fillMaxSize().background(Color(0xFF0F0E13))
                 .then(if (traceLayout) Modifier.layout { measurable, constraints ->
@@ -1220,10 +1205,6 @@ fun main(args: Array<String>) {
                     val a = 1f - openReveal.value
                     if (a > 0f) drawRect(Color(0xFF0F0E13), alpha = a)
                 })
-                if (showStartupCover) Box(Modifier.fillMaxSize().padding(top = TITLE_BAR_HEIGHT)
-                    .graphicsLayer { alpha = coverAlpha.value }.background(Color(0xFF0F0E13))
-                    // Clicks don't reach controls that aren't visible yet.
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
                 androidx.compose.animation.AnimatedVisibility(
                     visible = embeddedCoverActive,
                     enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),

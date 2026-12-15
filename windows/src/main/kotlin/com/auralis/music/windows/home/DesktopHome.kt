@@ -49,11 +49,11 @@ internal fun DesktopHome(
     /** Whether a refresh asked for here is still loading (the title bar's Refresh spins meanwhile). */
     onRefreshingChange: (Boolean) -> Unit = {}
 ) {
-    val savedArtists by library.getSavedArtists().collectAsState(emptyList())
+    val savedArtists by remember(library) { library.getSavedArtists() }.collectAsState(emptyList())
     val savedArtistIds = remember(savedArtists) { savedArtists.map { it.id }.toSet() }
     val blocked by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
     val subscriptions = remember { ArtistSubscriptions() }
-    val favorites by library.getFavoriteTracks().collectAsState(emptyList())
+    val favorites by remember(library) { library.getFavoriteTracks() }.collectAsState(emptyList())
     val favoriteIds = remember(favorites) { favorites.map { it.id }.toSet() }
     val rawState by produceState(com.auralis.music.ui.viewmodel.HomeUiState(speedDialPages = emptyList()), viewModel) {
         viewModel.uiState.collect { state -> value = com.auralis.music.desktop.home.musicHomeState(state) }
@@ -63,7 +63,7 @@ internal fun DesktopHome(
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     var menuPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var menuAlbum by remember { mutableStateOf<PlaylistResult?>(null) }
-    val playlists by library.getPlaylists().collectAsState(emptyList())
+    val playlists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
     val state = remember(rawState, playlists, playlistLinks) {
         rawState.copy(
             pinnedItems = rawState.pinnedItems.filter { isShortcutAvailable(it, playlists, playlistLinks) },
@@ -72,7 +72,7 @@ internal fun DesktopHome(
             }
         )
     }
-    val savedAlbums by library.getSavedAlbums().collectAsState(emptyList())
+    val savedAlbums by remember(library) { library.getSavedAlbums() }.collectAsState(emptyList())
     var collageUrls by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(playlists) {
         playlists.filter { it.coverUrl.isNullOrBlank() }.forEach { playlist ->

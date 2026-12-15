@@ -6,13 +6,19 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
@@ -23,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -78,16 +85,30 @@ private class CachedCornerFrost3D(
  * 3D shattered-ice corner frost with curved-border awareness, branching crystal fracture lines,
  * etched relief shadow, and batched hoarfrost stipple. Pre-cached once in [drawWithCache].
  */
+@Composable
 internal fun Modifier.winterDockFrost(
     isDark: Boolean,
     corner: FrostCorner = FrostCorner.TOP_RIGHT,
     strength: Float = 0.85f,
     cornerRadius: Dp = 0.dp,
+): Modifier = then(remember(isDark, corner, strength, cornerRadius) {
+    // Reusing the modifier preserves the cached raster across route recompositions.
+    Modifier.frostTile(isDark, corner, strength, cornerRadius)
+})
+
+private fun Modifier.frostTile(
+    isDark: Boolean, corner: FrostCorner, strength: Float, cornerRadius: Dp
 ): Modifier = drawWithCache {
     val s = strength.coerceIn(0.15f, 1.35f)
-    val frost = buildCornerFrost3D(size, density, isDark, corner, s, cornerRadius.toPx())
-    onDrawBehind {
-        if (frost == null) return@onDrawBehind
+    // The artwork never reaches beyond the corner. Cache the finished pixels, so every
+    // scroll frame can reuse one small texture instead of stroking the paths and 480 dots.
+    val width = minOf(size.width.roundToInt(), 340.dp.roundToPx()).coerceAtLeast(1)
+    val height = minOf(size.height.roundToInt(), 180.dp.roundToPx()).coerceAtLeast(1)
+    val tile = Size(width.toFloat(), height.toFloat())
+    val frost = buildCornerFrost3D(tile, density, isDark, corner, s, cornerRadius.toPx())
+        ?: return@drawWithCache onDrawBehind {}
+    val bitmap = ImageBitmap(width, height)
+    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), tile) {
 
         drawRect(brush = frost.mistBrush)
 
@@ -144,6 +165,9 @@ internal fun Modifier.winterDockFrost(
             style = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
+    bitmap.prepareToDraw()
+    val offset = if (corner == FrostCorner.TOP_LEFT) IntOffset.Zero else IntOffset(size.width.roundToInt() - width, 0)
+    onDrawBehind { drawImage(bitmap, dstOffset = offset) }
 }
 
 /**
@@ -160,7 +184,8 @@ internal fun WinterAppSnowOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (reducedMotion) return
-    val timeSeconds = rememberWinterSnowClock(animate = active)
+    val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    val timeSeconds = rememberWinterSnowClock(animate = active, paused = transientPaused)
     val flakes = remember(flakeCount) { createSnowFlakes(flakeCount, appWide = true) }
 
     Spacer(
@@ -196,7 +221,8 @@ internal fun WinterDockSnowOverlay(
     flakeCount: Int = 28,
     modifier: Modifier = Modifier,
 ) {
-    val timeSeconds = if (showFallingSnow) rememberWinterSnowClock(animate = active && !reducedMotion) else null
+    val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    val timeSeconds = if (showFallingSnow) rememberWinterSnowClock(animate = active && !reducedMotion, paused = transientPaused) else null
     val flakes = remember(flakeCount, showFallingSnow) {
         if (showFallingSnow) createSnowFlakes(flakeCount, appWide = false) else emptyList()
     }
@@ -266,13 +292,21 @@ internal fun WinterDockSnowOverlay(
 }
 
 @Composable
-private fun rememberWinterSnowClock(animate: Boolean): State<Float> {
+private fun rememberWinterSnowClock(
+    animate: Boolean,
+    paused: State<Boolean> = remember { mutableStateOf(false) }
+): State<Float> {
     val time = remember { mutableFloatStateOf(1.4f) }
-    LaunchedEffect(animate) {
+    LaunchedEffect(animate, paused) {
         if (!animate) return@LaunchedEffect
         var prevNanos = 0L
         while (true) {
+            if (paused.value) {
+                prevNanos = 0L
+                snapshotFlow { paused.value }.first { !it }
+            }
             delay(SNOW_TICK_MS - System.currentTimeMillis() % SNOW_TICK_MS)
+            if (paused.value) continue
             withFrameNanos { now ->
                 if (prevNanos != 0L) {
                     val dt = ((now - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)

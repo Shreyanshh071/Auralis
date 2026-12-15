@@ -141,10 +141,13 @@ class SettingsOverhaulTest {
             }
             try {
                 repeat(3) {scene.render(it*16_666_667L).close()}
-                if(tab in listOf(SettingsTab.GENERAL,SettingsTab.APPEARANCE,SettingsTab.PLAYBACK)) {
-                    scene.render(50_000_000).use {image->image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.use {data->
-                        File("build/screens/settings-${tab.name.lowercase()}-$width.png").apply {parentFile.mkdirs();writeBytes(data.bytes)}
-                    }}
+                scene.render(50_000_000).use { image ->
+                    image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.use { data ->
+                        File("build/screens/settings-${tab.name.lowercase()}-$width.png").apply {
+                            parentFile.mkdirs()
+                            writeBytes(data.bytes)
+                        }
+                    }
                 }
                 scene.sendPointerEvent(PointerEventType.Press,Offset(width-45f,38f),type=PointerType.Mouse)
                 scene.sendPointerEvent(PointerEventType.Release,Offset(width-45f,38f),type=PointerType.Mouse)

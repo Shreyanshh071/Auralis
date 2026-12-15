@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,7 +77,9 @@ internal fun GlassDock(
     val primary = MaterialTheme.colorScheme.primary
     val glassLayer = rememberGraphicsLayer()
     val glassEffect = remember { DockGlassEffect() }
+    val rim = remember { LiquidGlassRim() }
     DisposableEffect(glassEffect) { onDispose { glassEffect.close() } }
+    DisposableEffect(rim) { onDispose { rim.close() } }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
         modifier
@@ -106,7 +109,9 @@ internal fun GlassDock(
                 val padding = 54.dp.toPx()
                 val glassDensity = androidx.compose.ui.unit.Density(density, fontScale)
                 glassLayer.renderEffect = if (com.auralis.music.windows.dev.PerfFlags.off("dockglass")) null
-                    else glassEffect.create(size.width, size.height, padding, density)
+                    else glassEffect.create(size.width, size.height, padding, density,
+                        cornerRadius = 30.dp.toPx(), blurDp = 6.5f, lensHeightDp = 24f,
+                        lensAmountDp = 36f, lensBand = .48f, chromaticAberration = 0f)
                 onDrawWithContent {
                     // Record only the page, with blur overscan: never blur icons or sample the dock itself.
                     if (backdrop != null) {
@@ -120,22 +125,20 @@ internal fun GlassDock(
                         drawContext.canvas.translate(-padding, -padding)
                         drawLayer(glassLayer)
                         drawContext.canvas.translate(padding, padding)
+                    } else {
+                        drawOutline(shape.createOutline(size, layoutDirection, this), Color(0xFF101116).copy(alpha = 0.86f))
                     }
                     val outline = shape.createOutline(size, layoutDirection, this)
-                    // Match the phone's dark tint over the live, 18 dp blurred page.
-                    drawOutline(outline, Color(0xFF101010).copy(alpha = if (backdrop != null) 0.38f else 0.86f))
+                    // Light crystal tint over the live refracted page, matching the phone dock.
+                    drawOutline(outline, Color.White.copy(alpha = 0.05f))
                     // A soft light pooled under the pointer, brighter while pressed.
                     val glow = (0.10f * (swell.value / HOVER_SWELL).coerceIn(0f, 1f) + 0.10f * ((swell.value - HOVER_SWELL) / (1f - HOVER_SWELL)).coerceIn(0f, 1f))
                     if (glow > 0.005f && pointer.isSpecified) drawOutline(outline, Brush.radialGradient(
                         listOf(Color.White.copy(alpha = glow), Color.Transparent), center = pointer, radius = size.minDimension * 1.6f),
                         blendMode = BlendMode.Plus)
-                    // Specular rim, bright on top (the phone's rimBrush) and a faint top sheen.
-                    drawOutline(outline, Brush.verticalGradient(0f to Color.White.copy(alpha = 0.07f), 0.45f to Color.Transparent))
                     drawContent()
-                    val stroke = 1.dp.toPx()
-                    drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f))),
-                        topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = CornerRadius(size.height / 2 - stroke / 2), style = Stroke(stroke))
+                    rim.draw(drawContext.canvas.nativeCanvas, size.width, size.height, 30.dp.toPx(), density,
+                        alpha = .55f, falloff = 1.8f, clipInside = true)
                 }
             }
             .padding(horizontal = 10.dp, vertical = 9.dp)

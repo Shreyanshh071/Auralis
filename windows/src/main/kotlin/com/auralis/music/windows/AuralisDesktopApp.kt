@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import com.auralis.music.ui.components.handCursorRoot
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -162,7 +163,12 @@ fun AuralisDesktopApp(
     var destination by remember { mutableStateOf(DesktopDestination.HOME) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val searchState = remember { com.auralis.music.windows.search.DesktopSearchState(musicSearch, scope) { !stores.privacy.settingsFlow.first().pauseSearchHistory } }
-    val browse = remember { com.auralis.music.desktop.browse.DesktopBrowseState(musicSearch, scope) }
+    val artistLookups = remember { androidx.compose.runtime.mutableStateMapOf<String, com.auralis.music.domain.model.Artist?>() }
+    val browse = remember {
+        com.auralis.music.desktop.browse.DesktopBrowseState(musicSearch, scope, knownArtist = { name ->
+            artistLookups[name] ?: artistLookups.entries.firstOrNull { it.key.equals(name, true) }?.value
+        })
+    }
     androidx.compose.runtime.LaunchedEffect(immersiveBrowse) {
         when (val target = immersiveBrowse ?: return@LaunchedEffect) {
             is com.auralis.music.windows.immersive.ImmersiveBrowse.OpenArtist -> { showPlayer = false; browse.openArtist(target.artist) }
@@ -252,6 +258,7 @@ fun AuralisDesktopApp(
     var homeRefreshing by remember { mutableStateOf(false) }
     /** Each main page's saved state (its scroll position, for one) while another page is shown. */
     val pageStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val visualsGate = remember { TransientVisualsGate() }
     var youtubePageAccount by remember { mutableStateOf<String?>(null) }
     var youtubePageId by remember { mutableStateOf<String?>(null) }
     // Albums & singles that follow what the listener plays (see TasteReleases).
@@ -289,7 +296,6 @@ fun AuralisDesktopApp(
     }
     // Familiar Artists (Li Music): top artists by the listener's own play count, with their photo
     // and channel. Portraits load independently of YouTube and successful lookups survive restarts.
-    val artistLookups = remember { androidx.compose.runtime.mutableStateMapOf<String, com.auralis.music.domain.model.Artist?>() }
     val blockedArtists by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
     val topArtistCandidates = remember(allListens, blockedArtists) {
         val stats = com.auralis.music.windows.home.eligibleFamiliarArtistStats(com.auralis.music.windows.home.computeFamiliarArtistStats(
@@ -321,22 +327,24 @@ fun AuralisDesktopApp(
             }
         }
     }
-    val familiarArtists = topArtistCandidates.map { stat ->
-        val found = artistLookups[stat.name]
-        com.auralis.music.windows.home.FamiliarArtist(
-            name = found?.name ?: stat.name,
-            plays = stat.totalPlays,
-            id = found?.id.orEmpty(),
-            photo = found?.thumbnail,
-            subscribers = found?.subscribers,
-            recentPlays = stat.recentPlays,
-            weekPlays = stat.weekPlays,
-            totalPlays = stat.totalPlays,
-            patternScore = stat.patternScore,
-            lastPlayedAt = stat.lastPlayedAt,
-            listenedMs = stat.listenedMs
-        )
-    }.filterNot { com.auralis.music.desktop.library.DesktopBlockedArtists.blocksArtist(it.id.ifBlank { null }, it.name, blockedArtists) }
+    val familiarArtists = remember(topArtistCandidates, artistLookups.toMap(), blockedArtists) {
+        topArtistCandidates.map { stat ->
+            val found = artistLookups[stat.name]
+            com.auralis.music.windows.home.FamiliarArtist(
+                name = found?.name ?: stat.name,
+                plays = stat.totalPlays,
+                id = found?.id.orEmpty(),
+                photo = found?.thumbnail,
+                subscribers = found?.subscribers,
+                recentPlays = stat.recentPlays,
+                weekPlays = stat.weekPlays,
+                totalPlays = stat.totalPlays,
+                patternScore = stat.patternScore,
+                lastPlayedAt = stat.lastPlayedAt,
+                listenedMs = stat.listenedMs
+            )
+        }.filterNot { com.auralis.music.desktop.library.DesktopBlockedArtists.blocksArtist(it.id.ifBlank { null }, it.name, blockedArtists) }
+    }
     val homeAccountPresentation = remember { com.auralis.music.windows.home.HomeAccountPresentation() }
     val homeViewModel = remember {
         com.auralis.music.ui.viewmodel.HomeViewModel(
@@ -357,8 +365,8 @@ fun AuralisDesktopApp(
             launch { noteSnackbar.currentSnackbarData?.dismiss(); noteSnackbar.showSnackbar(text) }
         }
     }
-    val showUnavailable: (String) -> Unit = { message ->
-        scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(message) }
+    val showUnavailable: (String) -> Unit = remember(scope, snackbar) {
+        { message -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(message) } }
     }
     fun openYouTubePlaylist(playlist: com.auralis.music.domain.model.PlaylistResult) {
         showPlayer = false
@@ -516,6 +524,7 @@ fun AuralisDesktopApp(
         com.auralis.music.windows.player.StagePlaybackChoice()
     }
     val fullPlayerVisible = showPlayer && destination != DesktopDestination.WRAPPED && playback != null && lyrics != null
+    val appearance by stores.appearance.settingsFlow.collectAsState(stores.appearance.getInitialSettings())
     val playerProgress = remember { androidx.compose.animation.core.Animatable(0f) }
     var playerAtRest by remember { mutableStateOf(false) }
     val movingPlayer = fullPlayerVisible != playerAtRest || playerProgress.isRunning
@@ -528,9 +537,11 @@ fun AuralisDesktopApp(
         if (reducedMotion || playerProgress.value == end) {
             playerProgress.snapTo(end)
         } else {
-            // Let the destination finish its first layout before starting the animation clock.
-            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
-            playerProgress.animateTo(end, tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            // Let a newly opened player compose its first frame before starting the animation clock.
+            androidx.compose.runtime.withFrameNanos { }
+            runDesktopTransition(appearance.highRefreshRate) {
+                playerProgress.animateTo(end, tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
         }
         if (fullPlayerVisible) onPlayerFullscreen(true)
         playerAtRest = fullPlayerVisible
@@ -604,7 +615,6 @@ fun AuralisDesktopApp(
         onDispose { onShortcutHandler(null) }
     }
 
-    val appearance by stores.appearance.settingsFlow.collectAsState(stores.appearance.getInitialSettings())
     com.auralis.music.windows.player.PrepareQueuedAnimatedMedia(playback, lyrics,
         warmDynamic = appearance.playerBackgroundStyle.equals("Dynamic", ignoreCase = true))
     // One-time move to Spicy Lyrics' player (asked for on 2026-10-11): the Dynamic background and
@@ -652,10 +662,6 @@ fun AuralisDesktopApp(
     var rightSidebarWidth by remember { mutableStateOf(initialSidebars.right) }
     var leftCollapsed by remember { mutableStateOf(initialSidebars.leftCollapsed) }
     val navigationScroll = androidx.compose.foundation.rememberScrollState()
-    // The Your Library row last opened, highlighted while its page shows.
-    var selectedLibraryKey by remember { mutableStateOf<String?>(null) }
-    // The playlist whose options are open (right-click in Your Library).
-    var playlistMenu by remember { mutableStateOf<com.auralis.music.domain.model.Playlist?>(null) }
     var rightCollapsed by remember { mutableStateOf(initialSidebars.rightCollapsed) }
     // The right panel shows Now playing, or lyrics / the queue from the player bar's buttons.
     var sidePanel by remember { mutableStateOf(com.auralis.music.windows.player.SidePanel.NOW_PLAYING) }
@@ -663,7 +669,6 @@ fun AuralisDesktopApp(
     var resizingRight by remember { mutableStateOf(false) }
     /** The Up Next card's size while it shows (zero when there is none); the left panel wraps it. */
     var upNextSize by remember { mutableStateOf(androidx.compose.ui.unit.DpSize.Zero) }
-    var currentLeftSidebarWidth by remember { mutableStateOf((if (initialSidebars.leftCollapsed) 64f else initialSidebars.left).dp) }
     androidx.compose.runtime.LaunchedEffect(leftSidebarWidth, rightSidebarWidth, leftCollapsed, rightCollapsed) {
         kotlinx.coroutines.delay(400)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -710,6 +715,9 @@ fun AuralisDesktopApp(
         com.auralis.music.ui.components.LocalTypingFocusTracker provides typingFocusTracker,
         com.auralis.music.ui.lyrics.LocalLyricsProviderPicker provides
             if (lyrics != null) ({ showLyricsProviders = true }) else null,
+        com.auralis.music.ui.components.LocalDesktopListScroll provides { list ->
+            com.auralis.music.windows.player.desktopListScroll(list)
+        },
         com.auralis.music.ui.library.LocalPlaylistCreation provides { request -> playlistCreationRequest = request; showCreatePlaylist = true },
         com.auralis.music.ui.library.LocalImportSyncChoice provides importSyncChoice,
         com.auralis.music.windows.player.LocalPlayerPlaylists provides musicLibrary,
@@ -740,7 +748,7 @@ fun AuralisDesktopApp(
             com.auralis.music.windows.library.OptionsMenuPopup(dismiss, content = content)
         }
     ) {
-        val syncPlaylists by library.getPlaylists().collectAsState(emptyList())
+        val syncPlaylists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
         androidx.compose.runtime.SideEffect {
             importSyncChoice.changed = { libraryViewModel.syncOnImport = it }
             libraryViewModel.onPlaylistImported = { id ->
@@ -750,55 +758,102 @@ fun AuralisDesktopApp(
                 catch (e: Exception) { showUnavailable("Imported. Sync could not start: ${e.message}") }
             }
         }
-        syncPlaylists.firstOrNull { it.id == syncPlaylistId }?.let { playlist ->
-            com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync, showMessage = showUnavailable) { syncPlaylistId = null }
-        }
-        if (showLyricsProviders && lyrics != null)
-            com.auralis.music.windows.player.LyricsProviderPicker(lyrics) { showLyricsProviders = false }
-        if (showImport) GlassDialog({ showImport = false }) {
-            val libraryState by libraryViewModel.uiState.collectAsState()
-            com.auralis.music.ui.screens.ImportPlaylistsScreen(
-                onDismiss = { showImport = false },
-                onNavigateToYouTubeAccount = { showSignIn = true },
-                onImportYouTubeLibraryPlaylists = libraryViewModel::importYouTubeLibraryPlaylists,
-                isImportingYouTube = libraryState.isImporting,
-                youtubeImportMessage = libraryState.importMessage,
-                onClearYouTubeImportMessage = libraryViewModel::clearYouTubeImportMessage,
-                onImportYouTubePlaylist = libraryViewModel::importYouTubePlaylist,
-                onImportSpotifyPlaylist = { libraryViewModel.importSpotifyPlaylist(it) },
-                onImportSpotifyLibraryPlaylists = libraryViewModel::importSpotifyLibraryPlaylists,
-                isImportingSpotify = libraryState.isImportingSpotify,
-                spotifyImportMessage = libraryState.spotifyImportMessage,
-                onClearSpotifyImportMessage = libraryViewModel::clearSpotifyImportMessage,
-                compact = true)
-        }
-        if (showDiscord) com.auralis.music.windows.discord.DiscordSettingsPopup(
-            discordControl as? com.auralis.music.windows.discord.WindowsDiscordPresence) { showDiscord = false }
-        if (showSettings) com.auralis.music.windows.settings.DesktopSettingsDialog(
-            stores = stores,
-            history = musicHistory,
-            search = musicSearch,
-            hasActiveTrack = queue?.current != null,
-            discordControl = discordControl,
-            onDismiss = { showSettings = false }
-        )
-        if (showTogether) com.auralis.music.windows.together.ListenTogetherDialog(together,
-            defaultName = (if (youtubeSignedIn) youtubeState.identity?.name?.takeIf { it.isNotBlank() } else null)
-                ?: accountState.profile?.displayName?.takeIf { it.isNotBlank() }) { showTogether = false }
-        if (showCreatePlaylist) com.auralis.music.ui.library.PlaylistCreationDialog(library, playlistSync, playlistCreationRequest,
-            onDismiss = { showCreatePlaylist = false; playlistCreationRequest = com.auralis.music.ui.library.PlaylistCreationRequest() },
-            onCreated = { created ->
-                if (playlistCreationRequest.tracks.isEmpty() && playlistCreationRequest.onCreated == null) {
-                    browse.clear(); showPlayer = false
-                    libraryViewModel.selectPlaylist(created.id, created)
-                    destination = DesktopDestination.LIBRARY
+        AnimatedNullableSlot(syncPlaylists.firstOrNull { it.id == syncPlaylistId }) { playlist, targetVisible, onExitComplete ->
+            CompositionLocalProvider(
+                com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, content ->
+                    GlassDialog(dismiss, visible = targetVisible, onExitComplete = onExitComplete, content = content)
                 }
-                showCreatePlaylist = false; playlistCreationRequest = com.auralis.music.ui.library.PlaylistCreationRequest()
-                showUnavailable("Playlist created")
-            })
-        if (showSignIn) com.auralis.music.windows.profile.DesktopSignInDialog(account,
-            onConnected = { youtubeLibrary.refresh(force = true) },
-            onDisconnected = { youtubeLibrary.signOut() }) { showSignIn = false }
+            ) {
+                com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync, showMessage = showUnavailable) { syncPlaylistId = null }
+            }
+        }
+        AnimatedModalSlot(visible = showLyricsProviders && lyrics != null) { targetVisible, onExitComplete ->
+            lyrics?.let {
+                com.auralis.music.windows.player.LyricsProviderPicker(
+                    controller = it,
+                    visible = targetVisible,
+                    onExitComplete = onExitComplete
+                ) { showLyricsProviders = false }
+            } ?: androidx.compose.runtime.LaunchedEffect(Unit) { onExitComplete() }
+        }
+        AnimatedModalSlot(visible = showImport) { targetVisible, onExitComplete ->
+            GlassDialog({ showImport = false }, visible = targetVisible, onExitComplete = onExitComplete) {
+                val libraryState by libraryViewModel.uiState.collectAsState()
+                com.auralis.music.ui.screens.ImportPlaylistsScreen(
+                    onDismiss = { showImport = false },
+                    onNavigateToYouTubeAccount = { showSignIn = true },
+                    onImportYouTubeLibraryPlaylists = libraryViewModel::importYouTubeLibraryPlaylists,
+                    isImportingYouTube = libraryState.isImporting,
+                    youtubeImportMessage = libraryState.importMessage,
+                    onClearYouTubeImportMessage = libraryViewModel::clearYouTubeImportMessage,
+                    onImportYouTubePlaylist = libraryViewModel::importYouTubePlaylist,
+                    onImportSpotifyPlaylist = { libraryViewModel.importSpotifyPlaylist(it) },
+                    onImportSpotifyLibraryPlaylists = libraryViewModel::importSpotifyLibraryPlaylists,
+                    isImportingSpotify = libraryState.isImportingSpotify,
+                    spotifyImportMessage = libraryState.spotifyImportMessage,
+                    onClearSpotifyImportMessage = libraryViewModel::clearSpotifyImportMessage,
+                    compact = true)
+            }
+        }
+        AnimatedModalSlot(visible = showDiscord) { targetVisible, onExitComplete ->
+            com.auralis.music.windows.discord.DiscordSettingsPopup(
+                controller = discordControl as? com.auralis.music.windows.discord.WindowsDiscordPresence,
+                visible = targetVisible,
+                onExitComplete = onExitComplete
+            ) { showDiscord = false }
+        }
+        AnimatedModalSlot(visible = showSettings) { targetVisible, onExitComplete ->
+            com.auralis.music.windows.settings.DesktopSettingsDialog(
+                stores = stores,
+                history = musicHistory,
+                search = musicSearch,
+                hasActiveTrack = queue?.current != null,
+                discordControl = discordControl,
+                visible = targetVisible,
+                onExitComplete = onExitComplete,
+                onDismiss = { showSettings = false }
+            )
+        }
+        AnimatedModalSlot(visible = showTogether) { targetVisible, onExitComplete ->
+            com.auralis.music.windows.together.ListenTogetherDialog(
+                controller = together,
+                defaultName = (if (youtubeSignedIn) youtubeState.identity?.name?.takeIf { it.isNotBlank() } else null)
+                    ?: accountState.profile?.displayName?.takeIf { it.isNotBlank() },
+                visible = targetVisible,
+                onExitComplete = onExitComplete
+            ) { showTogether = false }
+        }
+        AnimatedModalSlot(visible = showCreatePlaylist) { targetVisible, onExitComplete ->
+            CompositionLocalProvider(
+                com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, content ->
+                    GlassDialog(dismiss, visible = targetVisible, onExitComplete = onExitComplete, content = content)
+                }
+            ) {
+                com.auralis.music.ui.library.PlaylistCreationDialog(library, playlistSync, playlistCreationRequest,
+                    onDismiss = { showCreatePlaylist = false; playlistCreationRequest = com.auralis.music.ui.library.PlaylistCreationRequest() },
+                    onCreated = { created ->
+                        if (playlistCreationRequest.tracks.isEmpty() && playlistCreationRequest.onCreated == null) {
+                            browse.clear(); showPlayer = false
+                            libraryViewModel.selectPlaylist(created.id, created)
+                            destination = DesktopDestination.LIBRARY
+                        }
+                        showCreatePlaylist = false; playlistCreationRequest = com.auralis.music.ui.library.PlaylistCreationRequest()
+                        showUnavailable("Playlist created")
+                    })
+            }
+        }
+        AnimatedModalSlot(visible = showSignIn) { targetVisible, onExitComplete ->
+            com.auralis.music.windows.profile.DesktopSignInDialog(
+                account = account,
+                visible = targetVisible,
+                onExitComplete = onExitComplete,
+                onConnected = { youtubeLibrary.refresh(force = true) },
+                onDisconnected = { youtubeLibrary.signOut() }
+            ) { showSignIn = false }
+        }
+        val modalOverlayActive = showImport || showDiscord || showSettings || showTogether ||
+            showCreatePlaylist || showSignIn || showLyricsProviders || syncPlaylistId != null ||
+            menuTrack != null || showYouTubeAccounts || youtubeFallback != null
         // Blur the actual page beneath sign-in, rather than letting crisp rows show through
         // its translucent surface. No screenshot/readback is needed to open the dialog.
         // The hand cursor over anything clickable (each control reports its hover; see HandCursor).
@@ -807,12 +862,16 @@ fun AuralisDesktopApp(
         ), color = MaterialTheme.colorScheme.background) {
             val windowVisualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
             val windowCovered by com.auralis.music.windows.media.WindowOcclusion.covered
+            androidx.compose.runtime.SideEffect {
+                visualsGate.setBusy(movingPlayer || modalOverlayActive)
+            }
             val appSnowDark = MaterialTheme.colorScheme.background.luminance() < 0.5f ||
                 drawPlayer || destination == DesktopDestination.WRAPPED
             Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(
                 com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                    (windowVisualsActive && !drawPlayer)
+                    (windowVisualsActive && !drawPlayer),
+                com.auralis.music.ui.player.LocalTransientVisualsPaused provides visualsGate.paused
             ) {
             Column(Modifier.fillMaxSize().drawWithContent {
                 // Preserve Home's state/scroll position, but don't redraw its
@@ -893,39 +952,13 @@ fun AuralisDesktopApp(
                   val rightTarget = if (!showNowPlaying) 0f else if (rightIsCollapsed) 40f else sidebarWidth(rightSidebarWidth, 280f, rightLimit)
                   val leftLimit = (maxWidth.value - rightTarget - 360f - 12f).coerceIn(180f, 320f)
                   val windowSize = maxWidth to maxHeight
-                  val leftDisplay = animatedSidebarWidth(
-                      (if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, leftLimit)).dp, windowSize, resizingLeft)
-                  androidx.compose.runtime.SideEffect { currentLeftSidebarWidth = leftDisplay }
-                  val rightDisplay = animatedSidebarWidth(rightTarget.dp, windowSize, resizingRight)
-                  // Spotify-style layout: Your Library, page and Now playing are rounded panels with even gaps.
+                  val leftWidth = (if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, leftLimit)).dp
+                  val leftDisplay = animatedSidebarWidth(leftWidth, windowSize, resizingLeft || reducedMotion)
+                  val rightDisplay = animatedSidebarWidth(rightTarget.dp, windowSize, resizingRight || reducedMotion)
                   val panelShape = RoundedCornerShape(12.dp)
                   // Your Library (left panel): Liked Songs, then the playlists you imported or synced from the
                   // phone (the local library). The YouTube account's own playlists stay out until imported.
-                  val appLibrary by libraryViewModel.uiState.collectAsState()
-                  fun openLibrary(key: String, select: () -> Unit) {
-                      showPlayer = false; browse.clear(); selectedLibraryKey = key; select(); destination = DesktopDestination.LIBRARY
-                  }
-                  val libraryEntries = buildList {
-                      add(LibraryEntry("liked", "Liked Songs", "Playlist · ${appLibrary.favorites.size} songs", null, liked = true) {
-                          openLibrary("liked") { libraryViewModel.openSmartCollection(com.auralis.music.ui.viewmodel.SmartCollectionType.LIKED) }
-                      })
-                      appLibrary.playlists.forEach { p ->
-                          // Where it came from, so two imports with the same name can be told apart.
-                          val source = when (com.auralis.music.windows.library.desktopPlaylistSource(p)) {
-                              com.auralis.music.ui.library.LibrarySourceFilter.SPOTIFY -> "Spotify"
-                              com.auralis.music.ui.library.LibrarySourceFilter.YOUTUBE -> "YouTube Music"
-                              else -> "Playlist"
-                          }
-                          add(LibraryEntry("local:${p.id}", p.title, "$source · ${p.tracks.size} songs", p.coverUrl ?: p.tracks.firstOrNull()?.thumbnail,
-                              menu = { playlistMenu = p }) {
-                              openLibrary("local:${p.id}") { libraryViewModel.selectPlaylist(p.id, p) }
-                          })
-                      }
-                  }.distinctBy { it.key }
                   Row(Modifier.fillMaxSize().padding(8.dp)) {
-                    // Tiled around the Up Next card: the panel fills whatever room the card leaves.
-                    // While the card resizes (its own animation) the cut-out follows it frame by frame;
-                    // only appearing and disappearing animate here, so the two never drift apart.
                     val notchW = remember { androidx.compose.animation.core.Animatable(0.dp, androidx.compose.ui.unit.Dp.VectorConverter) }
                     val notchH = remember { androidx.compose.animation.core.Animatable(0.dp, androidx.compose.ui.unit.Dp.VectorConverter) }
                     androidx.compose.runtime.LaunchedEffect(upNextSize) {
@@ -938,29 +971,21 @@ fun AuralisDesktopApp(
                             launch { notchH.animateTo(h, androidx.compose.animation.core.tween(220)) }
                         }
                     }
-                    val notchWidth = notchW.value
-                    val notchHeight = notchH.value
-                    Box(Modifier.width(leftDisplay).fillMaxHeight().clip(SidebarNotchShape(12.dp, notchWidth, notchHeight)).then(com.auralis.music.windows.dev.timedLayout("left")).then(com.auralis.music.windows.dev.perfSkip("left"))) {
-                        playlistMenu?.let { p ->
-                            com.auralis.music.ui.library.PlaylistOptionsBottomSheet(
-                                playlist = p,
-                                onDismiss = { playlistMenu = null },
-                                onEditPlaylist = libraryViewModel::editPlaylist,
-                                onAddToQueue = { tracks -> tracks.forEach { playback?.addToQueue(it) } },
-                                onDeletePlaylist = { libraryViewModel.deletePlaylist(p.id); playlistMenu = null }
-                            )
-                        }
+                    Box(Modifier.panelWidth(leftDisplay).fillMaxHeight().graphicsLayer {
+                        shape = SidebarNotchShape(12.dp, notchW.value, notchH.value)
+                        clip = true
+                    }.then(com.auralis.music.windows.dev.timedLayout("left")).then(com.auralis.music.windows.dev.perfSkip("left"))) {
                         SidebarCollapseContent(leftCollapsed, sidebarWidth(leftSidebarWidth, 180f, leftLimit).dp) { compact ->
                         NavigationSidebar(
                             selected = if (browse.top != null) null else when (destination) {
                                 DesktopDestination.HOME -> SidebarPage.HOME
                                 DesktopDestination.HISTORY -> SidebarPage.HISTORY
-                                DesktopDestination.LIBRARY -> if (appLibrary.selectedSmartCollection == com.auralis.music.ui.viewmodel.SmartCollectionType.DOWNLOADED) SidebarPage.DOWNLOADS else SidebarPage.LIBRARY
+                                DesktopDestination.LIBRARY -> if (backgroundLibrary.selectedSmartCollection == com.auralis.music.ui.viewmodel.SmartCollectionType.DOWNLOADED) SidebarPage.DOWNLOADS else SidebarPage.LIBRARY
                                 else -> null
                             }, collapsed = compact, onToggle = { leftCollapsed = !leftCollapsed },
                             shortcutScrollState = navigationScroll,
                             onSelect = { page ->
-                                if (page != SidebarPage.NEW_PLAYLIST) { showPlayer = false; browse.clear(); selectedLibraryKey = null }
+                                if (page != SidebarPage.NEW_PLAYLIST) { showPlayer = false; browse.clear() }
                                 when (page) {
                                     SidebarPage.NEW_PLAYLIST -> showCreatePlaylist = true
                                     SidebarPage.HOME -> destination = DesktopDestination.HOME
@@ -979,7 +1004,10 @@ fun AuralisDesktopApp(
                                 com.auralis.music.windows.home.SidebarShortcuts(homeViewModel, musicLibrary, playback, browse, compact,
                                     playlistLinks = playlistLinks,
                                     onOpenPlaylist = { playlist ->
-                                        openLibrary("local:${playlist.id}") { libraryViewModel.selectPlaylist(playlist.id, playlist) }
+                                        showPlayer = false
+                                        browse.clear()
+                                        libraryViewModel.selectPlaylist(playlist.id, playlist)
+                                        destination = DesktopDestination.LIBRARY
                                     },
                                     onBrowse = { showPlayer = false },
                                     searchRepository = musicSearch, showMessage = showUnavailable)
@@ -991,10 +1019,169 @@ fun AuralisDesktopApp(
                         onDragging = { resizingLeft = it })
                     else Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(MaterialTheme.colorScheme.surface).then(com.auralis.music.windows.dev.timedLayout("page")).then(com.auralis.music.windows.dev.perfSkip("page"))) {
-                        DesktopPageSurface(Modifier.fillMaxSize()) {
+                        val listeningRecents = remember(allListens) {
+                            allListens.sortedByDescending { it.startedAt }.map { it.track }.distinctBy { it.id }.take(40)
+                        }
+                        val homeSnapshot = HomePageProps(
+                            youtubePlaylists = youtubeState.playlists,
+                            auralisSignedIn = accountState.profile != null,
+                            refreshRequests = refreshTick,
+                            listeningRecents = listeningRecents,
+                            tasteShelf = tasteShelf,
+                            quickPicks = quickPicks,
+                            familiarArtists = familiarArtists,
+                            greetingName = accountState.profile?.displayName?.takeIf { it.isNotBlank() }
+                                ?: youtubeState.identity?.name?.takeIf { youtubeSignedIn && it.isNotBlank() },
+                            greetingPalette = artworkPalette
+                        )
+                        val mainPageProps = remember { MainPageProps(homeSnapshot) }
+                        androidx.compose.runtime.SideEffect {
+                            mainPageProps.home = homeSnapshot
+                            mainPageProps.currentTrack = queue?.current
+                            mainPageProps.isPlaying = playerState == com.auralis.music.desktop.playback.VlcAudioPlayer.State.PLAYING
+                            mainPageProps.searchFocusRequests = searchFocusRequests
+                            mainPageProps.listensCloudEnabled = listensCloudActive && accountState.profile != null
+                        }
+                        mainPageProps.onOpenYouTubePlaylist = ::openYouTubePlaylist
+                        mainPageProps.onPreviousPage = ::previousPage
+                        mainPageProps.onClearAllDevices = { account.clearListensCloud() }
+                        val renderMainPage = remember(
+                            pageStates, browse, playback, libraryViewModel, homeViewModel, musicLibrary,
+                            musicHistory, musicSearch, backgroundSearch, listeningStats, playlistSync,
+                            account, stores, searchState, scope, showUnavailable, homeAccountPresentation,
+                            mainPageProps
+                        ) {
+                            @Composable { page: Any ->
+                                // Each page keeps its saved state (scroll included) while another is shown,
+                                // so Back returns exactly where the page was left.
+                                pageStates.SaveableStateProvider(if (page == BrowseRoute) "browse" else (page as DesktopDestination).name) {
+                                    if (page == BrowseRoute) {
+                                        com.auralis.music.windows.browse.BrowsePages(
+                                            browse, playback, showUnavailable, libraryViewModel, musicLibrary,
+                                            onBack = { mainPageProps.onPreviousPage() }
+                                        )
+                                    } else when (page as DesktopDestination) {
+                                        DesktopDestination.HOME -> {
+                                            val home = mainPageProps.home
+                                            com.auralis.music.windows.home.DesktopHome(
+                                                viewModel = homeViewModel,
+                                                library = musicLibrary,
+                                                searchRepository = musicSearch,
+                                                playback = playback,
+                                                browse = browse,
+                                                playlistLinks = playlistSync.store.links.collectAsState().value,
+                                                onOpenPlaylist = { id ->
+                                                    libraryViewModel.selectPlaylist(id)
+                                                    destination = DesktopDestination.LIBRARY
+                                                },
+                                                onNavigateToSearch = { showPlayer = false; searchFocusRequests++ },
+                                                showMessage = showUnavailable,
+                                                youtubePlaylists = home.youtubePlaylists,
+                                                onYouTubePlaylist = { mainPageProps.onOpenYouTubePlaylist(it) },
+                                                onConnectYouTube = { showYouTubeAccounts = true },
+                                                auralisSignedIn = home.auralisSignedIn,
+                                                refreshRequests = home.refreshRequests,
+                                                onRefreshingChange = { homeRefreshing = it },
+                                                listeningRecents = home.listeningRecents,
+                                                accountPresentation = homeAccountPresentation,
+                                                tasteShelf = home.tasteShelf,
+                                                quickPicks = home.quickPicks,
+                                                familiarArtists = home.familiarArtists,
+                                                // The greeting's name: the Auralis account's, else the YouTube account's.
+                                                // The name takes the playing song's colours, as the background does.
+                                                greetingName = home.greetingName,
+                                                greetingPalette = home.greetingPalette,
+                                                // Search lives in the title bar now; Home shows no search button.
+                                                findMusic = {},
+                                            )
+                                        }
+                                        DesktopDestination.SEARCH -> com.auralis.music.windows.search.SearchScreen(
+                                            state = searchState,
+                                            currentTrackId = mainPageProps.currentTrack?.id,
+                                            isPlaying = mainPageProps.isPlaying,
+                                            onPlay = if (playback != null) { track, _ -> playback.playSingle(track) } else null,
+                                            onUnavailable = showUnavailable,
+                                            onOpenArtist = browse::openArtist,
+                                            onOpenAlbum = { browse.openAlbum(it) },
+                                            onPlayNext = { track ->
+                                                val alreadyNext = playback?.isNext(track) == true
+                                                if (!alreadyNext) playback?.playNext(track)
+                                                showUnavailable(com.auralis.music.ui.i18n.str(
+                                                    if (alreadyNext) com.auralis.music.ui.i18n.Strings.already_playing_next_x
+                                                    else com.auralis.music.ui.i18n.Strings.playing_next_x,
+                                                    track.title))
+                                            },
+                                            onAddToQueue = { track ->
+                                                playback?.addToQueue(track)
+                                                showUnavailable(com.auralis.music.ui.i18n.str(com.auralis.music.ui.i18n.Strings.added_to_queue_x, track.title))
+                                            },
+                                            onMenuClick = { menuTrack = it },
+                                            focusRequests = mainPageProps.searchFocusRequests,
+                                            onTypingChange = { typing = it }
+                                        )
+                                        DesktopDestination.HISTORY -> {
+                                            val entries by remember(musicHistory) { musicHistory.getHistory() }.collectAsState(emptyList())
+                                            com.auralis.music.windows.history.HistorySheet(
+                                                history = entries, currentTrack = mainPageProps.currentTrack,
+                                                isPlaying = mainPageProps.isPlaying,
+                                                onTrackClick = { track, _ -> playback?.playSingle(track) },
+                                                onRemoveFromHistory = { id -> scope.launch { history.removeFromHistory(id) } },
+                                                onClearHistory = { scope.launch { history.clearHistory() } },
+                                                onDismiss = { mainPageProps.onPreviousPage() },
+                                                onPlayNext = { playback?.playNext(it) }, onAddToQueue = { playback?.addToQueue(it) },
+                                                onTrackMenu = { menuTrack = it }
+                                            )
+                                        }
+                                        DesktopDestination.WRAPPED -> Box(Modifier.fillMaxSize())
+                                        DesktopDestination.STATS -> com.auralis.music.windows.history.ListeningStatsPage(
+                                            listeningStats, playback, false,
+                                            onBack = { mainPageProps.onPreviousPage() },
+                                            onOpenWrapped = { destination = DesktopDestination.WRAPPED },
+                                            search = backgroundSearch,
+                                            onOpenArtist = browse::openArtist,
+                                            onTrackMenu = { menuTrack = it },
+                                            onClearAllDevices = if (mainPageProps.listensCloudEnabled) ({ mainPageProps.onClearAllDevices() }) else null
+                                        )
+                                        DesktopDestination.PROFILE -> com.auralis.music.windows.profile.DesktopProfile(
+                                            account = account,
+                                            stores = stores,
+                                            libraryViewModel = libraryViewModel,
+                                            history = musicHistory,
+                                            search = musicSearch,
+                                            hasActiveTrack = mainPageProps.currentTrack != null,
+                                            onDismiss = { mainPageProps.onPreviousPage() }
+                                        )
+                                        DesktopDestination.SETTINGS -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                                            mainPageProps.onPreviousPage()
+                                            showSettings = true
+                                        }
+                                        DesktopDestination.IMPORT -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                                            destination = DesktopDestination.HOME
+                                            showImport = true
+                                        }
+                                        DesktopDestination.DISCORD -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                                            mainPageProps.onPreviousPage(); showDiscord = true
+                                        }
+                                        DesktopDestination.LIBRARY -> com.auralis.music.windows.library.DesktopLibrary(
+                                            viewModel = libraryViewModel,
+                                            homeViewModel = homeViewModel,
+                                            library = musicLibrary,
+                                            playback = playback,
+                                            browse = browse,
+                                            onOpenProfile = { destination = DesktopDestination.PROFILE },
+                                            onOpenHistory = { destination = DesktopDestination.HISTORY },
+                                            onOpenListenTogether = { showTogether = true },
+                                            showMessage = showUnavailable
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        DesktopPageSurface(Modifier.fillMaxSize().pageViewport(leftDisplay, rightDisplay.takeIf { showNowPlaying })) {
                         androidx.compose.runtime.key(remountTick) {
                         PageHost(
                             target = if (browse.top != null) BrowseRoute else destination,
+                            animateInitial = true,
                             motion = { _, to -> when {
                                 navigation.goingBack -> PageMotion.Back
                                 to == BrowseRoute -> PageMotion.Forward
@@ -1002,140 +1189,42 @@ fun AuralisDesktopApp(
                             } },
                             reduced = reducedMotion,
                             modifier = Modifier.fillMaxSize(),
-                            // Home stays composed while another page shows: Back to it is instant.
-                            keepAlive = { it == DesktopDestination.HOME },
+                            // Keep top-level pages warm so tab switching never recreates heavy trees from zero.
+                            keepAlive = {
+                                it == DesktopDestination.HOME ||
+                                    it == DesktopDestination.LIBRARY ||
+                                    it == DesktopDestination.SEARCH ||
+                                    it == DesktopDestination.STATS ||
+                                    it == DesktopDestination.HISTORY ||
+                                    it == DesktopDestination.PROFILE
+                            },
                             onChange = { com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(
-                                com.auralis.music.util.desktopAppDataDir(), "page") }
-                        ) { page ->
-                        // Each page keeps its saved state (scroll included) while another is shown,
-                        // so Back returns exactly where the page was left.
-                        pageStates.SaveableStateProvider(if (page == BrowseRoute) "browse" else (page as DesktopDestination).name) {
-                        if (page == BrowseRoute) com.auralis.music.windows.browse.BrowsePages(browse, playback, showUnavailable, libraryViewModel, musicLibrary, onBack = ::previousPage)
-                        else when (page as DesktopDestination) {
-                            DesktopDestination.HOME -> com.auralis.music.windows.home.DesktopHome(
-                                viewModel = homeViewModel,
-                                library = musicLibrary,
-                                searchRepository = musicSearch,
-                                playback = playback,
-                                browse = browse,
-                                playlistLinks = playlistSync.store.links.collectAsState().value,
-                                onOpenPlaylist = { id ->
-                                    libraryViewModel.selectPlaylist(id)
-                                    destination = DesktopDestination.LIBRARY
-                                },
-                                onNavigateToSearch = { showPlayer = false; searchFocusRequests++ },
-                                showMessage = showUnavailable,
-                                youtubePlaylists = youtubeState.playlists,
-                                onYouTubePlaylist = ::openYouTubePlaylist,
-                                onConnectYouTube = { showYouTubeAccounts = true },
-                                auralisSignedIn = accountState.profile != null,
-                                refreshRequests = refreshTick,
-                                onRefreshingChange = { homeRefreshing = it },
-                                listeningRecents = allListens.sortedByDescending { it.startedAt }.map { it.track }.distinctBy { it.id }.take(40),
-                                accountPresentation = homeAccountPresentation,
-                                tasteShelf = tasteShelf,
-                                quickPicks = quickPicks,
-                                familiarArtists = familiarArtists,
-                                // The greeting's name: the Auralis account's, else the YouTube account's.
-                                // The name takes the playing song's colours, as the background does.
-                                greetingName = accountState.profile?.displayName?.takeIf { it.isNotBlank() }
-                                    ?: youtubeState.identity?.name?.takeIf { youtubeSignedIn && it.isNotBlank() },
-                                greetingPalette = artworkPalette,
-                                // Search lives in the title bar now; Home shows no search button.
-                                findMusic = {},
-                            )
-                            DesktopDestination.SEARCH -> com.auralis.music.windows.search.SearchScreen(
-                                state = searchState,
-                                currentTrackId = queue?.current?.id,
-                                isPlaying = playerState == com.auralis.music.desktop.playback.VlcAudioPlayer.State.PLAYING,
-                                onPlay = if (playback != null) { track, _ -> playback.playSingle(track) } else null,
-                                onUnavailable = showUnavailable,
-                                onOpenArtist = browse::openArtist,
-                                onOpenAlbum = { browse.openAlbum(it) },
-                                onPlayNext = { track ->
-                                    val alreadyNext = playback?.isNext(track) == true
-                                    if (!alreadyNext) playback?.playNext(track)
-                                    showUnavailable(com.auralis.music.ui.i18n.str(
-                                        if (alreadyNext) com.auralis.music.ui.i18n.Strings.already_playing_next_x
-                                        else com.auralis.music.ui.i18n.Strings.playing_next_x,
-                                        track.title))
-                                },
-                                onAddToQueue = { track ->
-                                    playback?.addToQueue(track)
-                                    showUnavailable(com.auralis.music.ui.i18n.str(com.auralis.music.ui.i18n.Strings.added_to_queue_x, track.title))
-                                },
-                                onMenuClick = { menuTrack = it },
-                                focusRequests = searchFocusRequests,
-                                onTypingChange = { typing = it }
-                            )
-                            DesktopDestination.HISTORY -> {
-                                val entries by musicHistory.getHistory().collectAsState(emptyList())
-                                com.auralis.music.windows.history.HistorySheet(
-                                    history = entries, currentTrack = queue?.current,
-                                    isPlaying = playerState == com.auralis.music.desktop.playback.VlcAudioPlayer.State.PLAYING,
-                                    onTrackClick = { track, _ -> playback?.playSingle(track) },
-                                    onRemoveFromHistory = { id -> scope.launch { history.removeFromHistory(id) } },
-                                    onClearHistory = { scope.launch { history.clearHistory() } },
-                                    onDismiss = ::previousPage,
-                                    onPlayNext = { playback?.playNext(it) }, onAddToQueue = { playback?.addToQueue(it) },
-                                    onTrackMenu = { menuTrack = it }
+                                com.auralis.music.util.desktopAppDataDir(), "page") },
+                            onTransitioning = visualsGate::setPageTransitioning,
+                            content = renderMainPage
+                        )
+                        }
+                        AnimatedNullableSlot(menuTrack) { track, targetVisible, onExitComplete ->
+                            CompositionLocalProvider(
+                                com.auralis.music.ui.components.LocalOptionsSheetHost provides { dismiss, content ->
+                                    com.auralis.music.windows.library.OptionsMenuPopup(
+                                        onDismiss = dismiss,
+                                        visible = targetVisible,
+                                        onExitComplete = onExitComplete,
+                                        content = content
+                                    )
+                                }
+                            ) {
+                                com.auralis.music.windows.library.DesktopTrackMenu(
+                                    track = track,
+                                    library = musicLibrary,
+                                    playback = playback,
+                                    browse = browse,
+                                    homeViewModel = homeViewModel,
+                                    showMessage = showUnavailable,
+                                    onDismiss = { menuTrack = null }
                                 )
                             }
-                            DesktopDestination.WRAPPED -> Box(Modifier.fillMaxSize())
-                            DesktopDestination.STATS -> com.auralis.music.windows.history.ListeningStatsPage(
-                                listeningStats, playback, false,
-                                onBack = ::previousPage,
-                                onOpenWrapped = { destination = DesktopDestination.WRAPPED },
-                                search = backgroundSearch,
-                                onOpenArtist = browse::openArtist,
-                                onTrackMenu = { menuTrack = it },
-                                onClearAllDevices = if (listensCloudActive && accountState.profile != null) ({ account.clearListensCloud() }) else null
-                            )
-                            DesktopDestination.PROFILE -> com.auralis.music.windows.profile.DesktopProfile(
-                                account = account,
-                                stores = stores,
-                                libraryViewModel = libraryViewModel,
-                                history = musicHistory,
-                                search = musicSearch,
-                                hasActiveTrack = queue?.current != null,
-                                onDismiss = ::previousPage
-                            )
-                            DesktopDestination.SETTINGS -> androidx.compose.runtime.LaunchedEffect(Unit) {
-                                previousPage()
-                                showSettings = true
-                            }
-                            DesktopDestination.IMPORT -> androidx.compose.runtime.LaunchedEffect(Unit) {
-                                destination = DesktopDestination.HOME
-                                showImport = true
-                            }
-                            DesktopDestination.DISCORD -> androidx.compose.runtime.LaunchedEffect(Unit) {
-                                previousPage(); showDiscord = true
-                            }
-                            DesktopDestination.LIBRARY -> com.auralis.music.windows.library.DesktopLibrary(
-                                viewModel = libraryViewModel,
-                                homeViewModel = homeViewModel,
-                                library = musicLibrary,
-                                playback = playback,
-                                browse = browse,
-                                onOpenProfile = { destination = DesktopDestination.PROFILE },
-                                onOpenHistory = { destination = DesktopDestination.HISTORY },
-                                onOpenListenTogether = { showTogether = true },
-                                showMessage = showUnavailable
-                            )
-                        }
-                        }
-                        }
-                        }
-                        menuTrack?.let { track ->
-                            com.auralis.music.windows.library.DesktopTrackMenu(
-                                track = track,
-                                library = musicLibrary,
-                                playback = playback,
-                                browse = browse,
-                                homeViewModel = homeViewModel,
-                                showMessage = showUnavailable,
-                                onDismiss = { menuTrack = null }
-                            )
                         }
                         }
                         Column(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
@@ -1150,7 +1239,7 @@ fun AuralisDesktopApp(
                           onDrag = { rightSidebarWidth = sidebarWidth(rightSidebarWidth - it, 280f, rightLimit) },
                           onDragging = { resizingRight = it })
                       else Spacer(Modifier.width(8.dp))
-                      Box(Modifier.width(rightDisplay).fillMaxHeight().clip(panelShape).then(com.auralis.music.windows.dev.timedLayout("right")).then(com.auralis.music.windows.dev.perfSkip("right"))
+                      Box(Modifier.panelWidth(rightDisplay).fillMaxHeight().clip(panelShape).then(com.auralis.music.windows.dev.timedLayout("right")).then(com.auralis.music.windows.dev.perfSkip("right"))
                           .then(if (rightIsCollapsed) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)) {
                         SidebarCollapseContent(rightIsCollapsed, sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp, compactWidth = 40.dp) { compact ->
                         if (compact) {
@@ -1193,17 +1282,16 @@ fun AuralisDesktopApp(
                       }
                     }
                   }
+                  // Clip the card to the moving panel without remeasuring its artwork and title.
+                  com.auralis.music.windows.player.UpNextPeek(
+                      controller = playback,
+                      width = leftWidth,
+                      collapsed = leftCollapsed,
+                      onSize = { upNextSize = it },
+                      modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp)
+                          .panelWidth(leftDisplay).clipToBounds().wrapContentWidth(Alignment.Start, unbounded = true))
                 }
-                // The next song in its own card just above the bar, lined up with the bar's cover.
                 Box(com.auralis.music.windows.dev.perfSkip("bar")) {
-                com.auralis.music.windows.player.UpNextPeek(
-                    controller = playback,
-                    width = currentLeftSidebarWidth,
-                    collapsed = leftCollapsed,
-                    onSize = { upNextSize = it },
-                    // Lined up with the Library panel: same 8dp left edge, bottom on the panels' bottom edge.
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp)
-                        .offset(y = -(com.auralis.music.windows.player.UpNextPeekHeight + com.auralis.music.windows.player.UpNextPeekGap)))
                 com.auralis.music.windows.player.NowPlayingBar(
                     playback,
                     onOpenPlayer = { if (canShowPlayer) showPlayer = true },
@@ -1218,10 +1306,25 @@ fun AuralisDesktopApp(
                 }
             }
             }
-            if (destination == DesktopDestination.WRAPPED) {
-                Box(Modifier.fillMaxSize().padding(top = TITLE_BAR_HEIGHT)) {
-                    com.auralis.music.windows.wrapped.DesktopWrappedPage(listeningStats, musicLibrary, backgroundSearch,
-                        onClose = ::previousPage)
+            AnimatedModalSlot(visible = destination == DesktopDestination.WRAPPED) { targetVisible, onExitComplete ->
+                val wrappedMotion = rememberOverlayMotion(
+                    visible = targetVisible,
+                    enterDurationMs = 240,
+                    exitDurationMs = 170,
+                    waitForFirstDraw = true,
+                    onExitComplete = onExitComplete
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = TITLE_BAR_HEIGHT)
+                        .notifyFirstOverlayDraw(wrappedMotion)
+                        .modalCardMotion(wrappedMotion.value, minScale = .97f, translationDp = 18.dp)
+                ) {
+                    com.auralis.music.windows.wrapped.DesktopWrappedPage(
+                        listeningStats, musicLibrary, backgroundSearch,
+                        onClose = ::previousPage
+                    )
                 }
             }
             if (playback != null && lyrics != null && (drawPlayer || retainedStageChoice === stageChoice)) {
@@ -1265,13 +1368,15 @@ fun AuralisDesktopApp(
                 }
             }
         }
-            com.auralis.music.windows.player.WinterAppSnowOverlay(
-                isDark = appSnowDark,
-                active = windowVisualsActive && !windowCovered,
-                reducedMotion = reducedMotion,
-                flakeCount = 185,
-                modifier = Modifier.fillMaxSize()
-            )
+            CompositionLocalProvider(com.auralis.music.ui.player.LocalTransientVisualsPaused provides visualsGate.paused) {
+                com.auralis.music.windows.player.WinterAppSnowOverlay(
+                    isDark = appSnowDark,
+                    active = windowVisualsActive && !windowCovered,
+                    reducedMotion = reducedMotion,
+                    flakeCount = 185,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
     }
@@ -1298,3 +1403,57 @@ private object BrowseRoute
 
 /** How a page change moves: opening a page, going back, or switching between main pages. */
 internal enum class PageMotion { Forward, Back, Switch }
+
+/**
+ * Coordinates transient visual pauses (page switches, modal overlays, player transitions)
+ * without triggering CompositionLocal invalidations across the whole window.
+ */
+@androidx.compose.runtime.Stable
+internal class TransientVisualsGate {
+    val paused = mutableStateOf(false)
+    private var pageTransitioning = false
+    private var busy = false
+
+    fun setPageTransitioning(active: Boolean) {
+        if (pageTransitioning != active) {
+            pageTransitioning = active
+            sync()
+        }
+    }
+
+    fun setBusy(active: Boolean) {
+        if (busy != active) {
+            busy = active
+            sync()
+        }
+    }
+
+    private fun sync() {
+        val next = pageTransitioning || busy
+        if (paused.value != next) paused.value = next
+    }
+}
+
+private data class HomePageProps(
+    val youtubePlaylists: List<com.auralis.music.domain.model.PlaylistResult>,
+    val auralisSignedIn: Boolean,
+    val refreshRequests: Int,
+    val listeningRecents: List<com.auralis.music.domain.model.Track>,
+    val tasteShelf: com.auralis.music.windows.home.DesktopHomeShelf?,
+    val quickPicks: List<com.auralis.music.domain.model.Track>,
+    val familiarArtists: List<com.auralis.music.windows.home.FamiliarArtist>,
+    val greetingName: String?,
+    val greetingPalette: com.auralis.music.ui.theme.ArtworkPalette
+)
+
+@androidx.compose.runtime.Stable
+private class MainPageProps(initialHome: HomePageProps) {
+    var home by mutableStateOf(initialHome)
+    var currentTrack by mutableStateOf<com.auralis.music.domain.model.Track?>(null)
+    var isPlaying by mutableStateOf(false)
+    var searchFocusRequests by mutableStateOf(0)
+    var listensCloudEnabled by mutableStateOf(false)
+    var onOpenYouTubePlaylist: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {}
+    var onPreviousPage: () -> Unit = {}
+    var onClearAllDevices: suspend () -> Unit = {}
+}

@@ -6,7 +6,10 @@ import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.OutlinedButton
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.AnimatedVisibility
+import com.auralis.music.windows.AnimatedModalPopup
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,6 +63,8 @@ internal enum class SignInFilterTab { ALL, GOOGLE_EMAIL, YOUTUBE }
 @Composable
 internal fun DesktopSignInDialog(
     account: DesktopAccount,
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
     onConnected: () -> Unit = {},
     onDisconnected: () -> Unit = {},
     onDismiss: () -> Unit
@@ -90,8 +95,17 @@ internal fun DesktopSignInDialog(
         }
     }
 
-    com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
-    Dialog(onDismissRequest = onDismiss) {
+    AnimatedModalPopup(
+        onDismiss = onDismiss,
+        visible = visible,
+        onExitComplete = onExitComplete,
+        scrimAlpha = .42f,
+        enterDurationMs = 200,
+        exitDurationMs = 150
+    ) { _, _ ->
+        androidx.compose.foundation.layout.Box(
+            Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = {})
+        ) {
         SignInGlassSurface {
             Column(
                 Modifier.width(580.dp).heightIn(max = 750.dp).padding(24.dp),
@@ -157,8 +171,54 @@ internal fun DesktopSignInDialog(
                     Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Progress indicators
+                    if (busy || accountState.busy) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+
+                    // Message alerts
+                    val activeMessage = localMessage ?: accountState.syncMessage ?: accountState.message
+                    activeMessage?.let { msg ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isErrorMessage) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                            border = BorderStroke(1.dp, if (isErrorMessage) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    if (isErrorMessage) Icons.Default.Close else Icons.Default.CheckCircle,
+                                    null,
+                                    tint = if (isErrorMessage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isErrorMessage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                // Dismisses both kinds: the dialog's own note and the account's ("Signed in as …").
+                                IconButton(onClick = { localMessage = null; account.clearMessage() }, modifier = Modifier.size(18.dp)) {
+                                    Icon(Icons.Default.Close, desktopText("Dismiss"), tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    PageHost(
+                        target = selectedTab,
+                        motion = { _, _ -> PageMotion.Switch },
+                        reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { tab ->
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     // ── STATUS BANNERS (CONNECTED ACCOUNTS) ──
-                    if (selectedTab == SignInFilterTab.GOOGLE_EMAIL && accountState.profile != null) {
+                    if (tab == SignInFilterTab.GOOGLE_EMAIL && accountState.profile != null) {
                         Card(
                             shape = MaterialTheme.shapes.medium,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
@@ -240,7 +300,7 @@ internal fun DesktopSignInDialog(
                         }
                     }
 
-                    if (selectedTab == SignInFilterTab.YOUTUBE && ytSignedIn) {
+                    if (tab == SignInFilterTab.YOUTUBE && ytSignedIn) {
                         Card(
                             shape = MaterialTheme.shapes.medium,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
@@ -303,51 +363,12 @@ internal fun DesktopSignInDialog(
                         }
                     }
 
-                    // Progress indicators
-                    if (busy || accountState.busy) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-
-                    // Message alerts
-                    val activeMessage = localMessage ?: accountState.syncMessage ?: accountState.message
-                    activeMessage?.let { msg ->
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = if (isErrorMessage) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                            border = BorderStroke(1.dp, if (isErrorMessage) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    if (isErrorMessage) Icons.Default.Close else Icons.Default.CheckCircle,
-                                    null,
-                                    tint = if (isErrorMessage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    msg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isErrorMessage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                // Dismisses both kinds: the dialog's own note and the account's ("Signed in as …").
-                                IconButton(onClick = { localMessage = null; account.clearMessage() }, modifier = Modifier.size(18.dp)) {
-                                    Icon(Icons.Default.Close, desktopText("Dismiss"), tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
-
                     // ─────────────────────────────────────────────────────────────
                     // 1. TOP OPTION: SIGN IN WITH GOOGLE
                     // ─────────────────────────────────────────────────────────────
-                    if (selectedTab == SignInFilterTab.GOOGLE_EMAIL && accountState.profile == null) SectionHeading("Auralis account",
+                    if (tab == SignInFilterTab.GOOGLE_EMAIL && accountState.profile == null) SectionHeading("Auralis account",
                         "Sign in to bring your phone’s personalized feed to your desktop, with your playlists, likes and listening stats synced across devices.")
-                    if (selectedTab != SignInFilterTab.YOUTUBE && accountState.profile == null) {
+                    if (tab != SignInFilterTab.YOUTUBE && accountState.profile == null) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = Color.White,
@@ -501,7 +522,7 @@ internal fun DesktopSignInDialog(
                     // 3. THIRD OPTION: IMPORT YOUTUBE MUSIC FROM BROWSER
                     // 4. FOURTH OPTION (LAST): PASTE COOKIE MANUALLY
                     // ─────────────────────────────────────────────────────────────
-                    if (selectedTab != SignInFilterTab.GOOGLE_EMAIL) {
+                    if (tab != SignInFilterTab.GOOGLE_EMAIL) {
 
                         SectionHeading("YouTube Music",
                             "Sign in to play songs that require a YouTube account, including restricted songs your account is eligible to access. This also connects your YouTube Music mixes and library. Use the Google window Auralis opens or a browser where you're already signed in.")
@@ -561,8 +582,11 @@ internal fun DesktopSignInDialog(
                             onDisconnected = onDisconnected
                         )
                     }
+                        }
+                    }
                 }
             }
+        }
         }
     }
 }
@@ -635,6 +659,10 @@ internal fun GoogleLogo(modifier: Modifier = Modifier.size(24.dp)) {
 /** The app content beneath the modal is blurred in AuralisDesktopApp, leaving this content sharp. */
 @Composable
 internal fun SignInGlassSurface(content: @Composable () -> Unit) {
+    if (com.auralis.music.ui.glass.Vitro.enabled) {
+        com.auralis.music.windows.TitleGlassPanel(content)
+        return
+    }
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = Color(0xFF141318).copy(alpha = .60f),
@@ -713,18 +741,12 @@ internal fun GlassRow(
             }
         }
         if (trailingBadge != null) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = (trailingBadgeColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.20f),
-                border = BorderStroke(1.dp, (trailingBadgeColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.5f))
-            ) {
-                Text(
-                    trailingBadge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = trailingBadgeColor ?: MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
+            val tone = trailingBadgeColor ?: MaterialTheme.colorScheme.primary
+            com.auralis.music.windows.DesktopBadge(
+                trailingBadge, color = tone, background = tone.copy(alpha = .20f),
+                border = BorderStroke(1.dp, tone.copy(alpha = .5f)),
+                shape = MaterialTheme.shapes.small, style = MaterialTheme.typography.labelSmall,
+            )
         }
         if (trailingIcon != null) {
             Icon(

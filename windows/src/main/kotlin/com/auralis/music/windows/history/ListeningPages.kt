@@ -2,9 +2,12 @@ package com.auralis.music.windows.history
 
 import com.auralis.music.ui.i18n.desktopText
 
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.FilledIconButton
 import com.auralis.music.ui.components.TextButton
+import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.auralis.music.ui.components.clickable
@@ -17,7 +20,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.Album
@@ -149,17 +151,23 @@ fun ListeningStatsPage(
     val chips = remember(option, firstEvent, languageRevision) { ranges(option, firstEvent) }
     val range = if (wrapped) StatsRange("$year", LocalDate.of(year, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), Long.MAX_VALUE)
         else chips.getOrElse(chip) { chips.first() }
-    val selected = events.filter { it.startedAt >= range.from && it.startedAt < range.until }
-    val songs = selected.groupBy { DesktopListeningStats.songKey(it.track) }.values
-        // Ranked by time listened, like Top Artists; plays only break ties.
-        .sortedWith(compareByDescending<List<DesktopListeningStats.Listen>> { list -> list.sumOf { it.timeMs } }.thenByDescending { list -> list.count { it.countsAsPlay } })
+    val selected = remember(events, range.from, range.until) {
+        events.filter { it.startedAt >= range.from && it.startedAt < range.until }
+    }
+    val songs = remember(selected) {
+        selected.groupBy { DesktopListeningStats.songKey(it.track) }.values
+            // Ranked by time listened, like Top Artists; plays only break ties.
+            .sortedWith(compareByDescending<List<DesktopListeningStats.Listen>> { list -> list.sumOf { it.timeMs } }.thenByDescending { list -> list.count { it.countsAsPlay } })
+    }
     // A collab counts in full for each artist on it, not as one artist named after the credit line;
     // recounted when a label upload's real artists arrive.
     val artistRevision by com.auralis.music.data.network.OfficialArtistResolver.revision.collectAsState()
     val artists = remember(selected, events, artistRevision) { DesktopListeningStats.artistGroups(selected, stats.artistLists) }
-    val albumCount = selected.mapNotNull { it.track.album?.takeIf(String::isNotBlank)?.let { album -> "${artistName(it.track)}|$album" } }.distinct().size
+    val albumCount = remember(selected) {
+        selected.mapNotNull { it.track.album?.takeIf(String::isNotBlank)?.let { album -> "${artistName(it.track)}|$album" } }.distinct().size
+    }
     fun songTrack(list: List<DesktopListeningStats.Listen>) = list.groupBy { it.track.id }.values.maxBy { it.sumOf { e -> e.timeMs } }.first().track
-    val topTracks = songs.map(::songTrack)
+    val topTracks = remember(songs) { songs.map(::songTrack) }
 
     // Artist photos, as the phone shows them; looked up once per name.
     val photos = remember { mutableStateMapOf<String, String?>() }
@@ -174,110 +182,121 @@ fun ListeningStatsPage(
     val card = colours.surfaceContainer
     val accent = colours.primary
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    com.auralis.music.ui.components.PageHeader(if (wrapped) desktopText("Your %1\$s Wrapped", year) else desktopText("Stats"), onBack, Modifier.weight(1f))
-                    if (!wrapped) IconButton(onClick = onOpenWrapped) { Icon(Icons.Rounded.AutoAwesome, desktopText("Your Wrapped")) }
-                    Box {
-                        IconButton(onClick = { statsMenu = true }) { Icon(Icons.Default.MoreVert, desktopText("Stats options")) }
-                        com.auralis.music.windows.GlassDropdownMenu(statsMenu, onDismissRequest = { statsMenu = false }) {
-                            com.auralis.music.windows.GlassDropdownMenuItem(
-                                text = { Text(desktopText("Clear listening stats")) },
-                                enabled = events.isNotEmpty(),
-                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
-                                onClick = { statsMenu = false; confirmClear = true }
-                            )
-                        }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                com.auralis.music.ui.components.PageHeader(if (wrapped) desktopText("Your %1\$s Wrapped", year) else desktopText("Stats"), onBack, Modifier.weight(1f))
+                if (!wrapped) IconButton(onClick = onOpenWrapped) { Icon(Icons.Rounded.AutoAwesome, desktopText("Your Wrapped")) }
+                Box {
+                    IconButton(onClick = { statsMenu = true }) { Icon(Icons.Default.MoreVert, desktopText("Stats options")) }
+                    com.auralis.music.windows.GlassDropdownMenu(statsMenu, onDismissRequest = { statsMenu = false }) {
+                        com.auralis.music.windows.GlassDropdownMenuItem(
+                            text = { Text(desktopText("Clear listening stats")) },
+                            enabled = events.isNotEmpty(),
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
+                            onClick = { statsMenu = false; confirmClear = true }
+                        )
                     }
                 }
             }
-            if (!wrapped) item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        Box {
-                            StatsPill(selected = false, onClick = { optionMenu = true }) {
-                                Text(desktopText(option.label)); Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+            if (!wrapped) LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Box {
+                        StatsPill(selected = false, onClick = { optionMenu = true }) {
+                            Text(desktopText(option.label)); Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+                        }
+                        com.auralis.music.windows.GlassDropdownMenu(optionMenu, onDismissRequest = { optionMenu = false }) {
+                            StatsOption.entries.forEach { entry ->
+                                com.auralis.music.windows.GlassDropdownMenuItem(
+                                    text = { Text(desktopText(entry.label)) },
+                                    selected = option == entry,
+                                    onClick = { option = entry; chip = 0; optionMenu = false }
+                                )
                             }
-                            com.auralis.music.windows.GlassDropdownMenu(optionMenu, onDismissRequest = { optionMenu = false }) {
-                                StatsOption.entries.forEach { entry ->
-                                    com.auralis.music.windows.GlassDropdownMenuItem(
-                                        text = { Text(desktopText(entry.label)) },
-                                        selected = option == entry,
-                                        onClick = { option = entry; chip = 0; optionMenu = false }
-                                    )
+                        }
+                    }
+                }
+                itemsIndexed(chips) { index, entry ->
+                    StatsPill(selected = index == chip, onClick = { chip = index }) { Text(desktopText(entry.label)) }
+                }
+            }
+            PageHost(
+                target = StatsRangePaneKey(range.from, range.until, selected.isEmpty(), option.ordinal * 64 + chip),
+                motion = { from, to -> if (to.orderKey < from.orderKey) PageMotion.Back else PageMotion.Forward },
+                reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { (_, _, isEmpty, _) ->
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isEmpty) item {
+                        val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
+                        val emptyStatsText = if (isMac)
+                            "Play some music to build your stats. Only time you actually listen on this Mac is counted."
+                        else
+                            "Play some music to build your stats. Only time you actually listen on this PC is counted."
+                        Text(desktopText(emptyStatsText),
+                            color = colours.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+                    } else {
+                        item { SectionTitle("Your Highlights", Icons.Rounded.AutoAwesome) }
+                        artists.firstOrNull()?.let { (name, list) ->
+                            item {
+                                HighlightCard(label = "Top Artist", title = name,
+                                    subtitle = desktopText("%1\$s songs played", list.distinctBy { DesktopListeningStats.songKey(it.track) }.size) + " · " + clock(list.sumOf { it.timeMs }),
+                                    image = photos[name] ?: list.first().track.thumbnail, round = true, action = Icons.Rounded.Star,
+                                    onAction = { onOpenArtist(Artist(id = "", name = name)) }, onClick = { onOpenArtist(Artist(id = "", name = name)) })
+                            }
+                        }
+                        songs.firstOrNull()?.let { list ->
+                            val track = songTrack(list)
+                            item {
+                                HighlightCard(label = "Top Song", title = track.title,
+                                    subtitle = "${count(list.count { it.countsAsPlay }, "play")} · ${clock(list.sumOf { it.timeMs })}",
+                                    image = track.thumbnail, round = false, action = Icons.Rounded.PlayArrow, actionFilled = true,
+                                    onAction = { playback?.playFrom(track, topTracks) }, onClick = { playback?.playFrom(track, topTracks) })
+                            }
+                        }
+                        item { SectionTitle("Listening Overview") }
+                        item {
+                            Surface(shape = RoundedCornerShape(24.dp), color = card, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(76.dp).clip(CircleShape).background(colours.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Headphones, null, Modifier.size(36.dp))
+                                    }
+                                    Spacer(Modifier.width(18.dp))
+                                    Column {
+                                        Text(desktopText("Total time listened"), style = StatLabel, color = colours.onSurfaceVariant)
+                                        Text(clock(selected.sumOf { it.timeMs }), style = StatHero)
+                                    }
                                 }
                             }
                         }
-                    }
-                    itemsIndexed(chips) { index, entry ->
-                        StatsPill(selected = index == chip, onClick = { chip = index }) { Text(desktopText(entry.label)) }
-                    }
-                }
-            }
-            if (selected.isEmpty()) item {
-                val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
-                val emptyStatsText = if (isMac)
-                    "Play some music to build your stats. Only time you actually listen on this Mac is counted."
-                else
-                    "Play some music to build your stats. Only time you actually listen on this PC is counted."
-                Text(desktopText(emptyStatsText),
-                    color = colours.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
-            } else {
-                item { SectionTitle("Your Highlights", Icons.Rounded.AutoAwesome) }
-                artists.firstOrNull()?.let { (name, list) ->
-                    item {
-                        HighlightCard(label = "Top Artist", title = name,
-                            subtitle = desktopText("%1\$s songs played", list.distinctBy { DesktopListeningStats.songKey(it.track) }.size) + " · " + clock(list.sumOf { it.timeMs }),
-                            image = photos[name] ?: list.first().track.thumbnail, round = true, action = Icons.Rounded.Star,
-                            onAction = { onOpenArtist(Artist(id = "", name = name)) }, onClick = { onOpenArtist(Artist(id = "", name = name)) })
-                    }
-                }
-                songs.firstOrNull()?.let { list ->
-                    val track = songTrack(list)
-                    item {
-                        HighlightCard(label = "Top Song", title = track.title,
-                            subtitle = "${count(list.count { it.countsAsPlay }, "play")} · ${clock(list.sumOf { it.timeMs })}",
-                            image = track.thumbnail, round = false, action = Icons.Rounded.PlayArrow, actionFilled = true,
-                            onAction = { playback?.playFrom(track, topTracks) }, onClick = { playback?.playFrom(track, topTracks) })
-                    }
-                }
-                item { SectionTitle("Listening Overview") }
-                item {
-                    Surface(shape = RoundedCornerShape(24.dp), color = card, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(76.dp).clip(CircleShape).background(colours.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Headphones, null, Modifier.size(36.dp))
-                            }
-                            Spacer(Modifier.width(18.dp))
-                            Column {
-                                Text(desktopText("Total time listened"), style = StatLabel, color = colours.onSurfaceVariant)
-                                Text(clock(selected.sumOf { it.timeMs }), style = StatHero)
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MetricCard(Icons.Rounded.MusicNote, songs.size, "Songs", Modifier.weight(1f))
+                                MetricCard(Icons.Rounded.Headphones, artists.size, "Artists", Modifier.weight(1f))
+                                MetricCard(Icons.Rounded.Album, albumCount, "Albums", Modifier.weight(1f))
                             }
                         }
+                        item { SectionTitle("Top Songs") }
+                        itemsIndexed(songs.take(50)) { index, list ->
+                            val track = songTrack(list)
+                            StatLine(rank = index + 1, title = track.title,
+                                subtitle = "${count(list.count { it.countsAsPlay }, "time")} · ${clock(list.sumOf { it.timeMs })}",
+                                image = track.thumbnail, round = false, onClick = { playback?.playFrom(track, topTracks) },
+                                onMenu = { onTrackMenu(track) })
+                        }
+                        item { SectionTitle("Top Artists") }
+                        itemsIndexed(artists.take(30)) { index, (name, list) ->
+                            StatLine(rank = index + 1, title = name,
+                                subtitle = "${count(list.distinctBy { DesktopListeningStats.songKey(it.track) }.size, "song")} · ${clock(list.sumOf { it.timeMs })}",
+                                image = photos[name] ?: list.first().track.thumbnail, round = true, onClick = { onOpenArtist(Artist(id = "", name = name)) })
+                        }
                     }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(Icons.Rounded.MusicNote, songs.size, "Songs", Modifier.weight(1f))
-                        MetricCard(Icons.Rounded.Headphones, artists.size, "Artists", Modifier.weight(1f))
-                        MetricCard(Icons.Rounded.Album, albumCount, "Albums", Modifier.weight(1f))
-                    }
-                }
-                item { SectionTitle("Top Songs") }
-                itemsIndexed(songs.take(50)) { index, list ->
-                    val track = songTrack(list)
-                    StatLine(rank = index + 1, title = track.title,
-                        subtitle = "${count(list.count { it.countsAsPlay }, "time")} · ${clock(list.sumOf { it.timeMs })}",
-                        image = track.thumbnail, round = false, onClick = { playback?.playFrom(track, topTracks) },
-                        onMenu = { onTrackMenu(track) })
-                }
-                item { SectionTitle("Top Artists") }
-                itemsIndexed(artists.take(30)) { index, (name, list) ->
-                    StatLine(rank = index + 1, title = name,
-                        subtitle = "${count(list.distinctBy { DesktopListeningStats.songKey(it.track) }.size, "song")} · ${clock(list.sumOf { it.timeMs })}",
-                        image = photos[name] ?: list.first().track.thumbnail, round = true, onClick = { onOpenArtist(Artist(id = "", name = name)) })
                 }
             }
         }
@@ -421,3 +440,10 @@ private val StatLabel = androidx.compose.ui.text.TextStyle(fontFamily = com.aura
     fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp)
 private val StatSmall = androidx.compose.ui.text.TextStyle(fontFamily = com.auralis.music.ui.theme.PlusJakartaSansFontFamily,
     fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp)
+
+private data class StatsRangePaneKey(
+    val from: Long,
+    val until: Long,
+    val isEmpty: Boolean,
+    val orderKey: Int
+)

@@ -21,6 +21,7 @@ import coil3.toBitmap
 import com.auralis.music.ui.components.DesktopArtworkRenderer
 import com.auralis.music.ui.theme.ArtworkPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -124,19 +125,25 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
     val motion = remember { ArtworkMotionClock() }
     val auraOff = com.auralis.music.windows.dev.PerfFlags.off("aura")
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+    val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
     val analysis = produceState<ArtworkEnergy?>(null, spotifyTrackId, trackDurationSeconds, visualsActive, auraOff) {
         value = null
         if (visualsActive && !auraOff) value = DynamicArtworkAnalysis.find(spotifyTrackId, trackDurationSeconds)
     }
     val covered by com.auralis.music.windows.media.WindowOcclusion.covered
-    LaunchedEffect(visualsActive, auraOff, playbackClock, covered) {
+    LaunchedEffect(visualsActive, auraOff, playbackClock, covered, transientPaused) {
         if (auraOff || !visualsActive || covered) return@LaunchedEffect
         var previous = 0L
         while (true) {
+            if (transientPaused.value) {
+                previous = 0L
+                snapshotFlow { transientPaused.value }.first { !it }
+            }
             // Slow colour drift needs 30 updates/s, even on a 120 Hz display. Every aura wakes on the
             // same 33ms wall-clock grid, so all of them (sidebar, shortcuts, player) update in one
             // frame: each waking on its own 25ms timer drew ~40 frames a second between them.
             kotlinx.coroutines.delay(AURA_TICK_MS - System.currentTimeMillis() % AURA_TICK_MS)
+            if (transientPaused.value) continue
             withFrameNanos { now ->
                 if (previous != 0L) {
                     val elapsed = (now - previous) / 1_000_000_000f
@@ -206,7 +213,7 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
                     // The source is already blurred to 128px. Evaluate the noise on a smaller GPU
                     // layer and upscale it, rather than shading every Retina pixel on every frame.
                     // Video and sharp lyric glyphs remain at the window's native resolution.
-                    val renderScale = if (presentation == AuraPresentation.FULL_PLAYER) .25f else .5f
+                    val renderScale = if (presentation == AuraPresentation.SHORTCUT) .5f else .25f
                     Canvas(Modifier.fillMaxSize(renderScale).graphicsLayer {
                         scaleX = 1f / renderScale
                         scaleY = 1f / renderScale

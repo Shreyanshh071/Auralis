@@ -22,12 +22,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.domain.model.LyricsProvider
 import com.auralis.music.domain.model.SyncType
 import com.auralis.music.ui.theme.*
+import com.auralis.music.windows.AnimatedModalPopup
 import com.auralis.music.windows.LiquidPopupSurface
 
 private fun LyricsProvider.displayName(): String = when (this) {
@@ -49,7 +48,12 @@ private fun LyricsProvider.displayName(): String = when (this) {
 }
 
 @Composable
-internal fun LyricsProviderPicker(controller: DesktopLyricsController, onDismiss: () -> Unit) {
+internal fun LyricsProviderPicker(
+    controller: DesktopLyricsController,
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
     val state by controller.state.collectAsState()
     val initialTrack = remember { state.trackId }
     var pending by remember { mutableStateOf<LyricsProvider?>(null) }
@@ -57,13 +61,14 @@ internal fun LyricsProviderPicker(controller: DesktopLyricsController, onDismiss
         if (state.trackId != initialTrack || (pending != null && state.lyrics?.provider == pending &&
             state.providerStatus[pending] == DesktopLyricsController.ProviderStatus.FOUND)) onDismiss()
     }
-    LyricsProviderPickerContent(controller.selectableProviders(), state, onPick = {
+    LyricsProviderPickerContent(controller.selectableProviders(), state, visible = visible, onExitComplete = onExitComplete, onPick = {
         pending = it; controller.pickProvider(it)
     }, onDismiss = onDismiss)
 }
 
 @Composable
 internal fun LyricsProviderPickerContent(providers: List<LyricsProvider>, state: DesktopLyricsController.State,
+    visible: Boolean = true, onExitComplete: () -> Unit = {},
     onPick: (LyricsProvider) -> Unit, onDismiss: () -> Unit) {
     val glass = LocalAppearanceSettings.current.liquidGlass
     val surface = MaterialTheme.dynamicSurface
@@ -111,9 +116,22 @@ internal fun LyricsProviderPickerContent(providers: List<LyricsProvider>, state:
             }
         }
     }
-    com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
-    Popup(alignment = Alignment.Center, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        if (glass) LiquidPopupSurface(tint = lerp(surface, accent, .10f).copy(alpha = .66f), content = content)
+    AnimatedModalPopup(
+        onDismiss = onDismiss,
+        visible = visible,
+        onExitComplete = onExitComplete,
+        scrimAlpha = .36f,
+        enterDurationMs = 170,
+        exitDurationMs = 130,
+        minScale = .94f,
+        translationDp = 10.dp
+    ) { _, _ ->
+        if (glass) LiquidPopupSurface(
+            tint = lerp(surface, accent, .10f).copy(alpha = .44f),
+            blurDp = 10f,
+            captureBackdrop = visible,
+            content = content
+        )
         else Surface(shape = RoundedCornerShape(18.dp), color = surface, shadowElevation = 12.dp, content = content)
     }
 }

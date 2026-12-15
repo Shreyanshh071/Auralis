@@ -28,6 +28,42 @@ class DesktopArtistPhotosTest {
         override suspend fun clearSearchHistory() { }
     }
 
+    @Test fun savedPortraitIsVisibleBeforeAnyNetworkResponse() = runTest {
+        val network = CompletableDeferred<ArtistPage>()
+        val state = DesktopBrowseState(Repository { network.await() }, this, hasSavedPhoto = { true }) { "saved" }
+        state.openArtist(Artist("", artist.name))
+        runCurrent()
+        assertEquals("saved", (state.top as BrowsePage.Artist).page.bannerUrl)
+        assertTrue((state.top as BrowsePage.Artist).isLoading)
+        network.complete(preview)
+        runCurrent()
+        assertEquals("saved", (state.top as BrowsePage.Artist).page.bannerUrl)
+    }
+
+    @Test fun nameOnlyNavigationReusesHomeChannelAndKeepsLocalArtDuringNetworkLoad() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val local = artist.copy(thumbnail = "file:/local.png")
+            var requested: Artist? = null
+            val repository = object : SearchRepository by Repository({ preview }) {
+                override suspend fun getArtistPage(artist: Artist, onPreview: suspend (ArtistPage) -> Unit): ArtistPage {
+                    requested = artist
+                    onPreview(preview)
+                    return preview
+                }
+            }
+            val state = DesktopBrowseState(repository, this, knownArtist = { local }, hasSavedPhoto = { false }) { null }
+            state.openArtist(Artist("", artist.name))
+            assertEquals(local.thumbnail, (state.top as BrowsePage.Artist).page.bannerUrl)
+            runCurrent()
+            assertEquals(local, requested)
+            assertEquals(local.thumbnail, (state.top as BrowsePage.Artist).page.bannerUrl)
+            state.openArtist(Artist("UCother", artist.name))
+            runCurrent()
+            assertEquals("UCother", requested?.id)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun photoUpgradesDuringCatalogueLoadingAndSurvivesItsCompletionAndReopening() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -38,7 +74,7 @@ class DesktopArtistPhotosTest {
                 publish(preview)
                 catalogue.await()
                 preview.copy(description = "Full catalogue")
-            }, this) { requests++; photo.await() }
+            }, this, hasSavedPhoto = { false }) { requests++; photo.await() }
             state.openArtist(artist)
             runCurrent()
             assertEquals("original", (state.top as BrowsePage.Artist).page.bannerUrl)
@@ -64,7 +100,7 @@ class DesktopArtistPhotosTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             var attempts = 0
-            val state = DesktopBrowseState(Repository { preview }, this) {
+            val state = DesktopBrowseState(Repository { preview }, this, hasSavedPhoto = { false }) {
                 if (++attempts == 1) throw java.io.IOException("Offline")
                 "high-quality"
             }
@@ -85,7 +121,7 @@ class DesktopArtistPhotosTest {
         try {
             val photo = CompletableDeferred<String?>()
             var requests = 0
-            val state = DesktopBrowseState(Repository { preview }, this) { requests++; photo.await() }
+            val state = DesktopBrowseState(Repository { preview }, this, hasSavedPhoto = { false }) { requests++; photo.await() }
             state.openArtist(artist)
             state.openArtist(artist)
             runCurrent()

@@ -80,6 +80,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import com.auralis.music.ui.components.LocalDesktopListScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -957,7 +958,7 @@ fun LibraryScreen(
                         // ============================================================
                         LazyColumn(
                             state = listScrollState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().then(LocalDesktopListScroll.current(listScrollState)),
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1986,6 +1987,7 @@ private fun PlaylistDetailView(
     // the back / search buttons floating over it. Searching collapses the header and puts the
     // buttons and search field in a plain bar.
     val glassHero = com.auralis.music.ui.glass.LocalLiquidGlass.current != null
+    val desktopNavigation = LocalDesktopPlaylistNavigation.current?.takeIf { showBack }
     val heroMode = glassHero && !isSearchActive
     // The hero cover is recorded on its own, so the buttons over and under it can render it as
     // liquid glass (the page's own backdrop can't be used here: these buttons are part of it).
@@ -2011,7 +2013,8 @@ private fun PlaylistDetailView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
+            if (desktopNavigation != null) Spacer(Modifier.size(56.dp))
+            else IconButton(
                 onClick = onBack,
                 modifier = Modifier.tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
@@ -2054,6 +2057,7 @@ private fun PlaylistDetailView(
         }
     }
 
+    val page: @Composable () -> Unit = {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2090,6 +2094,7 @@ private fun PlaylistDetailView(
                 modifier = Modifier
                     .fillMaxSize()
                     .middleClickAutoScroll(autoScroll)
+                    .then(LocalDesktopListScroll.current(playlistListState))
                     .onGloballyPositioned { listTopInRoot = it.positionInRoot().y },
                 contentPadding = bottomChromePadding()
             ) {
@@ -2690,7 +2695,7 @@ private fun PlaylistDetailView(
     // The song-table layout: Back floats over the page (as on album and artist pages), so it
     // stays reachable however far down the songs are scrolled.
     BoxWithConstraints {
-        if (showBack && maxWidth >= PLAYLIST_TABLE_MIN_WIDTH) IconButton(onClick = onBack,
+        if (desktopNavigation == null && showBack && maxWidth >= PLAYLIST_TABLE_MIN_WIDTH) IconButton(onClick = onBack,
             modifier = Modifier.padding(start = 12.dp, top = 8.dp).size(40.dp).clip(CircleShape)
                 .background(Color(0xFF202024).copy(alpha = .72f))
                 .border(1.dp, Color.White.copy(alpha = .16f), CircleShape)) {
@@ -2698,6 +2703,10 @@ private fun PlaylistDetailView(
         }
     }
     }
+    }
+    if (desktopNavigation == null) page()
+    else desktopNavigation(playlist.title, playlistListState, 0, !isSearchActive, onBack,
+        { PlaylistCoverArt(playlist, savedAlbums, cornerRadius = 11.dp) }, page)
 
     if (showOptionsMenu) {
         PlaylistOptionsBottomSheet(
@@ -2775,7 +2784,7 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
             rowHovered -> MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)
             isCurrent -> MaterialTheme.colorScheme.onBackground.copy(alpha = .05f)
             else -> Color.Transparent
-        }, tween(110), label = "playlistRowFill"
+        }, tween(if (rowHovered) 90 else 0), label = "playlistRowFill"
     )
 
     com.auralis.music.ui.components.SwipeableTrackContainer(
@@ -2807,7 +2816,7 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                 .fillMaxWidth()
                 .then(if (!isCustomSort) Modifier.contextMenuAnchor { onPlayTrack(track) } else Modifier)
                 .clip(RoundedCornerShape(if (wide) 8.dp else 12.dp))
-                .background(rowFill)
+                .drawBehind { drawRect(rowFill) }
                 .hoverable(rowHover)
                 .combinedClickable(
                     onClick = {

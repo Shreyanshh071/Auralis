@@ -1,6 +1,14 @@
 package com.auralis.music.windows
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -46,22 +54,57 @@ internal object SidebarLayoutPreferences {
         "leftCollapsed" to layout.leftCollapsed.toString(), "rightCollapsed" to layout.rightCollapsed.toString()))
 }
 
-/**
- * A sidebar's shown width: animates when the user collapses, expands or shows it, but follows the
- * window at once when its size moves the limits. Animating then re-laid out both panels, the cover
- * and the lyrics on every frame of the 280ms after each maximise or restore.
- */
+/** Only layout reads the moving edge. Keep the page at its widest size while the edge moves. */
+internal class SidebarWidth(initial: Dp) {
+    val edge = Animatable(initial, Dp.VectorConverter)
+    private val minimum = mutableStateOf(initial)
+
+    fun settledAt(target: Dp) = edge.value == target && minimum.value == target
+
+    suspend fun moveTo(target: Dp) {
+        minimum.value = minOf(minimum.value, target)
+        // Apply the new grid constraints and prepare incoming artwork before the tween.
+        androidx.compose.runtime.withFrameNanos { }
+        // Limit peak travel so reversing a wide sidebar cannot jump a large
+        // fraction of the viewport on the last frame before cancellation.
+        edge.animateTo(target, tween(280, easing = androidx.compose.animation.core.CubicBezierEasing(.42f, 0f, .58f, 1f)))
+        minimum.value = target
+    }
+
+    fun clippedPixels(density: androidx.compose.ui.unit.Density): Int = with(density) {
+        (edge.value.roundToPx() - minimum.value.roundToPx()).coerceAtLeast(0)
+    }
+}
+
 @Composable
-internal fun animatedSidebarWidth(target: androidx.compose.ui.unit.Dp, windowSize: Any, immediate: Boolean): androidx.compose.ui.unit.Dp {
-    val lastSize = androidx.compose.runtime.remember { arrayOf(windowSize) }
-    val resized = lastSize[0] != windowSize
-    androidx.compose.runtime.SideEffect { lastSize[0] = windowSize }
-    val width = androidx.compose.runtime.remember {
-        androidx.compose.animation.core.Animatable(target, androidx.compose.ui.unit.Dp.VectorConverter)
+internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolean): SidebarWidth {
+    // Real window resizes and direct drags follow the pointer, including mid-transition.
+    val width = remember(windowSize, immediate, if (immediate) target else null) { SidebarWidth(target) }
+    val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
+    LaunchedEffect(width, target) {
+        if (!width.settledAt(target)) {
+            val started = System.nanoTime()
+            runDesktopTransition(highRefresh, limitFrameGaps = true) { width.moveTo(target) }
+            if (com.auralis.music.windows.dev.FrameLog.enabled) {
+                val stats = com.auralis.music.windows.dev.FrameLog.stats(started, System.nanoTime())
+                com.auralis.music.util.Log.i("StartupSampler", "[sidebar] $stats")
+            }
+        }
     }
-    val snap = immediate || resized
-    androidx.compose.runtime.LaunchedEffect(target) {
-        if (snap) width.snapTo(target) else width.animateTo(target, androidx.compose.animation.core.tween(280))
-    }
-    return if (snap) target else width.value
+    return width
+}
+
+internal fun Modifier.panelWidth(width: SidebarWidth) = layout { measurable, constraints ->
+    val pixels = constraints.constrainWidth(width.edge.value.roundToPx())
+    val panel = measurable.measure(constraints.copy(minWidth = pixels, maxWidth = pixels))
+    layout(panel.width, panel.height) { panel.placeRelative(0, 0) }
+}
+
+// The surrounding rounded clip reveals the page. Text and lazy grids reflow only at the
+// wider and narrower endpoints, even if both panels move or the user reverses direction.
+internal fun Modifier.pageViewport(left: SidebarWidth, right: SidebarWidth?) = layout { measurable, constraints ->
+    val extra = left.clippedPixels(this) + (right?.clippedPixels(this) ?: 0)
+    val width = constraints.maxWidth + extra
+    val page = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, page.height) { page.placeRelative(0, 0) }
 }

@@ -49,7 +49,7 @@ class GlassDialogRenderTest {
                 var frame=0L
                 repeat(3) {
                     opened.value=true
-                    repeat(5) { scene.render(frame++ * 16_666_667L).close() }
+                    repeat(14) { scene.render(frame++ * 16_666_667L).close() }
                     scene.render(frame++ * 16_666_667L).use { image ->
                         val output=File("build/screens/glass-dialogs").apply { mkdirs() }
                         File(output,"sidebar-new-playlist-$width.png").writeBytes(
@@ -86,7 +86,7 @@ class GlassDialogRenderTest {
         try {
             var frame = 0L
             fun render(): java.awt.image.BufferedImage {
-                repeat(6) { scene.render(frame++ * 16_666_667L).close() }
+                repeat(14) { scene.render(frame++ * 16_666_667L).close() }
                 val bytes = scene.render(frame++ * 16_666_667L).use {
                     it.encodeToData(EncodedImageFormat.PNG)!!.use { data -> data.bytes }
                 }

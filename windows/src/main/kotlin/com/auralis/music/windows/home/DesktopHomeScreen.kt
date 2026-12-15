@@ -21,7 +21,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -107,7 +107,7 @@ internal fun DesktopHomeScreen(
     val loadingScroll = rememberLazyListState()
     // Share the entrance between both login routes. Remember revealed rows so playback,
     // portrait updates and scrolling back to a shelf never restart its animation.
-    val revealedSections = remember(newcomer, youtubeConnected) { HomeFeedEntrance() }
+    val revealedSections = remember(newcomer, youtubeConnected) { HomeFeedEntrance(scroll) }
     val scrollHover = remember { MutableInteractionSource() }
     val scrollHovered by scrollHover.collectIsHoveredAsState()
     val scrollbarAlpha by animateFloatAsState(if (scrollHovered) 1f else 0f, tween(160))
@@ -119,8 +119,9 @@ internal fun DesktopHomeScreen(
         addAll(content.shelves)
         if (content.picks.isNotEmpty()) add(DesktopHomeShelf("quick-picks", "Quick picks", tracks = content.picks))
     }
-    // Every shelf's first covers load together, so scrolling down finds them ready.
+    // Let visible covers start first. Cancel obsolete prefetches when recommendations change.
     LaunchedEffect(shelves, recents) {
+        androidx.compose.runtime.withFrameNanos { }
         prefetchHomeArtwork(recents.take(24).map { it.thumbnail to it.id } + shelves.flatMap { shelf ->
             shelf.tracks.take(12).map { it.thumbnail to it.id } + shelf.albums.take(12).map { it.thumbnail to null }
         })
@@ -137,7 +138,7 @@ internal fun DesktopHomeScreen(
         // Four tracks per column; a partial next column invites horizontal scrolling.
         val columnWidth = ((maxWidth - 32.dp) / when { maxWidth >= 1300.dp -> 4; maxWidth >= 900.dp -> 3; maxWidth >= 600.dp -> 2; else -> 1 })
             .coerceIn(260.dp, 410.dp)
-        LazyColumn(Modifier.fillMaxSize(), state = scroll,
+        LazyColumn(Modifier.fillMaxSize().then(com.auralis.music.windows.player.desktopListScroll(scroll)), state = scroll,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item("greeting") { HomeGreeting(greetingName, greetingPalette) }
@@ -225,11 +226,11 @@ internal fun DesktopHomeScreen(
                 }
             }
         }
-        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).alpha(scrollbarAlpha))
+        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).graphicsLayer { alpha = scrollbarAlpha })
     }
 }
 
-private class HomeFeedEntrance {
+private class HomeFeedEntrance(val scroll: androidx.compose.foundation.lazy.LazyListState) {
     val revealed = mutableSetOf<String>()
 }
 
@@ -242,10 +243,19 @@ private fun HomeFeedReveal(
     order: Int = 0,
     content: @Composable () -> Unit
 ) {
-    val entrance = remember(session, id) { Animatable(if (id in session.revealed) 1f else 0f) }
+    val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
+    val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
+    // Rows arriving under a moving pointer should already be legible on their first frame.
+    val entrance = remember(session, id) {
+        val visible = reduced || session.scroll.isScrollInProgress || id in session.revealed
+        Animatable(if (visible) 1f else 0f)
+    }
     LaunchedEffect(session, id) {
-        if (session.revealed.add(id)) entrance.animateTo(1f,
-            tween(durationMillis = 360, delayMillis = order.coerceIn(0, 3) * 45, easing = FastOutSlowInEasing))
+        if (session.revealed.add(id) && entrance.value < 1f) {
+            com.auralis.music.windows.runDesktopTransition(highRefresh) {
+                entrance.animateTo(1f, tween(260, order.coerceIn(0, 3) * 24, FastOutSlowInEasing))
+            }
+        }
     }
     Box(modifier.fillMaxWidth().graphicsLayer {
         alpha = entrance.value
@@ -257,8 +267,11 @@ private fun HomeFeedReveal(
 private fun HomeCarousel(shelf: DesktopHomeShelf, currentTrackId: String?, playing: Boolean,
     onPlay: (Track, List<Track>) -> Unit, onAlbum: (PlaylistResult) -> Unit,
     onMenu: (Track) -> Unit, onAlbumMenu: (PlaylistResult) -> Unit, playlistCovers: Map<String, Playlist>) {
-    val order = shelf.order.ifEmpty { shelf.tracks.map { "track:${it.id}" } + shelf.albums.map { "album:${it.id}" } }
-    val tracks = shelf.tracks.associateBy { it.id }; val albums = shelf.albums.associateBy { it.id }
+    val order = remember(shelf) {
+        shelf.order.ifEmpty { shelf.tracks.map { "track:${it.id}" } + shelf.albums.map { "album:${it.id}" } }
+    }
+    val tracks = remember(shelf.tracks) { shelf.tracks.associateBy { it.id } }
+    val albums = remember(shelf.albums) { shelf.albums.associateBy { it.id } }
     val row = rememberLazyListState()
     val scope = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -310,7 +323,7 @@ private fun ShortcutCard(item: SpeedDialItem, currentTrackId: String?, playing: 
       // Right-click opens the song's or album's own options (they include unpinning from Home).
       Box(Modifier.secondaryClick(menu ?: unpin)) {
         Row(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(12.dp))
-            .background(background)
+            .drawBehind { drawRect(background) }
             .hoverable(interactions).clickable(onClick = click), verticalAlignment = Alignment.CenterVertically) {
             HomeArtwork(item.image ?: item.track?.thumbnail, Modifier.size(78.dp), item.track?.id)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -321,7 +334,7 @@ private fun ShortcutCard(item: SpeedDialItem, currentTrackId: String?, playing: 
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             Icon(if (active) Icons.Outlined.GraphicEq else Icons.Outlined.PlayArrow,
-                if (active) "Playing" else null, tint = colors.primary, modifier = Modifier.padding(end = 12.dp).size(20.dp).alpha(playAlpha))
+                if (active) "Playing" else null, tint = colors.primary, modifier = Modifier.padding(end = 12.dp).size(20.dp).graphicsLayer { alpha = playAlpha })
         }
       }
     }
@@ -406,10 +419,10 @@ internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu:
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val highlight by animateColorAsState(Color.White.copy(alpha = if (hovered) .08f else 0f),
-        tween(180), label = "recentSongHighlight")
+        tween(if (hovered) 90 else 0), label = "recentSongHighlight")
     Box(modifier) {
       Box(Modifier.secondaryClick(menu)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(highlight).hoverable(hover)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).drawBehind { drawRect(highlight) }.hoverable(hover)
             .clickable(interactionSource = hover, indication = null, onClick = click).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id)

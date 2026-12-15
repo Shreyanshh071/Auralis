@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DragIndicator
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -79,9 +80,9 @@ internal fun LyricsProviderOrder() {
     val revision by prefs.changes.collectAsState()
     val order = remember(revision) { lyricsProviderOrder(prefs.text("lyricsPriority")) }
     var open by remember { mutableStateOf(false) }
-    SettingsGroup("Lyrics providers") {
+    SettingsGroup("Lyrics providers", Icons.Outlined.Lyrics) {
         SettingsHoverSurface(
-            onClick = { open = true }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer,
+            onClick = { open = true }, shape = MaterialTheme.shapes.medium, color = androidx.compose.ui.graphics.Color.Transparent,
             modifier = Modifier.fillMaxWidth().settingJumpTarget("Provider order")
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -96,11 +97,17 @@ internal fun LyricsProviderOrder() {
             }
         }
     }
-    if (open) ProviderOrderSheet(onDismiss = { open = false })
+    com.auralis.music.windows.AnimatedModalSlot(visible = open) { targetVisible, onExitComplete ->
+        ProviderOrderSheet(visible = targetVisible, onExitComplete = onExitComplete, onDismiss = { open = false })
+    }
 }
 
 @Composable
-private fun ProviderOrderSheet(onDismiss: () -> Unit) {
+private fun ProviderOrderSheet(
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
     val prefs = DesktopPreferences.store
     val revision by prefs.changes.collectAsState()
     val savedText = remember(revision) { prefs.text("lyricsPriority") }
@@ -109,13 +116,20 @@ private fun ProviderOrderSheet(onDismiss: () -> Unit) {
         order = next
         prefs.set("lyricsPriority", next.joinToString(",") { it.name })
     }
-    GlassSheet(desktopText("Lyrics providers"), onDismiss, sheetWidth = 460.dp, maxSheetHeight = 640.dp, trailing = {
+    SettingsPickerSheet(
+        desktopText("Lyrics providers"),
+        onDismiss,
+        sheetWidth = 460.dp,
+        maxSheetHeight = 640.dp,
+        visible = visible,
+        onExitComplete = onExitComplete,
+        trailing = {
         if (savedText.isNotBlank()) TextButton({ prefs.set("lyricsPriority", "") }) {
-            Text(desktopText("Reset"), color = Color.White.copy(alpha = .85f))
+            Text(desktopText("Reset"), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .85f))
         }
     }) {
         Text(desktopText("Auralis asks providers from the top down. Drag a provider to change the order."),
-            Modifier.padding(horizontal = 8.dp), fontSize = 12.5.sp, color = Color.White.copy(alpha = .62f))
+            Modifier.padding(horizontal = 8.dp), fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
         Spacer(Modifier.height(12.dp))
         val step = with(LocalDensity.current) { (RowHeight + RowGap).toPx() }
         var dragging by remember { mutableStateOf<LyricsProvider?>(null) }
@@ -171,22 +185,22 @@ private fun ProviderRow(
     val shape = RoundedCornerShape(18.dp)
     val fill = .06f + (if (hovered) .03f else 0f) + .08f * lifted
     Row(
-        modifier.fillMaxWidth().height(RowHeight).clip(shape).background(Color.White.copy(alpha = fill), shape)
+        modifier.fillMaxWidth().height(RowHeight).clip(shape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = fill), shape)
             .hoverable(interaction).padding(start = 4.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(handle.size(34.dp, RowHeight).pointerHoverIcon(PointerIcon.Hand), contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.DragIndicator, desktopText("Drag to reorder %1\$s", provider.label()),
-                Modifier.size(20.dp), tint = Color.White.copy(alpha = .55f))
+                Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
         }
-        Box(Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
-            Text("$rank", style = RankStyle, color = Color.White)
+        Box(Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+            Text("$rank", style = RankStyle, color = MaterialTheme.colorScheme.onSurface)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(provider.label(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+            Text(provider.label(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             info?.description?.let {
-                Text(desktopText(it), fontSize = 12.sp, color = Color.White.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(desktopText(it), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         ArrowButton(Icons.Outlined.KeyboardArrowUp, desktopText("Move up"), canMoveUp, onMoveUp)
@@ -201,5 +215,5 @@ private fun ArrowButton(icon: androidx.compose.ui.graphics.vector.ImageVector, d
             .clickable(enabled = enabled, onClick = onClick)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, description, Modifier.size(20.dp), tint = Color.White.copy(alpha = if (enabled) .85f else .25f)) }
+    ) { Icon(icon, description, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) .85f else .25f)) }
 }

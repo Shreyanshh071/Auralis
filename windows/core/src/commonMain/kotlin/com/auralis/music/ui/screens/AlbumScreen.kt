@@ -20,6 +20,8 @@ import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,7 +103,8 @@ fun AlbumScreen(
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
     loadFailed: Boolean = false,
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
     var selectedTrackForMenu by remember { mutableStateOf<Track?>(null) }
@@ -163,6 +166,7 @@ fun AlbumScreen(
         // Wide windows: the hero stays a centred column while the track table spans the page.
         val wideTable = maxWidth >= 720.dp
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = bottomChromePadding(),
             horizontalAlignment = Alignment.CenterHorizontally

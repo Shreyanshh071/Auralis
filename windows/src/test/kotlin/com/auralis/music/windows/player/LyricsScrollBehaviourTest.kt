@@ -69,13 +69,14 @@ class LyricsScrollBehaviourTest {
         } finally { scene.close() }
     }
 
-    private class WheelScene(val rowHeight: Int) : AutoCloseable {
+    private class WheelScene(val rowHeight: Int, val songList: Boolean = false) : AutoCloseable {
         val list = LazyListState()
         var inputs = 0
         var frame = 0L
         val scene = ImageComposeScene(500,600,coroutineContext=Dispatchers.Unconfined) {
             MaterialTheme {
-                LazyColumn(state=list,modifier=Modifier.fillMaxSize().then(lyricsWheelScroll(list) { inputs++ })) {
+                val scroll = if (songList) desktopListScroll(list) else lyricsWheelScroll(list) { inputs++ }
+                LazyColumn(state=list,modifier=Modifier.fillMaxSize().then(scroll)) {
                     items(100) { Text("Lyric $it",Modifier.height(rowHeight.dp)) }
                 }
             }
@@ -106,6 +107,18 @@ class LyricsScrollBehaviourTest {
             return n - still
         }
         override fun close() = scene.close()
+    }
+
+    @Test fun songListEasesWheelStepsWithoutAcceleratingOrLosingTravel() {
+        WheelScene(60, songList = true).use { fixture ->
+            fixture.wheel(1f)
+            val frames = fixture.frames(30)
+            assertTrue(frames.distinct().size > 5)
+            assertTrue(frames.zipWithNext().all { (a, b) -> a <= b })
+            assertTrue(fixture.position() in 47..49)
+            assertTrue(fixture.gesture(1f, count = 4, gapFrames = 1) in 190..194)
+            assertTrue(fixture.gesture(-1f, count = 1, gapFrames = 1) in -49..-47)
+        }
     }
 
     @Test fun wheelTravelIsAnimatedAndIndependentOfLyricRowHeight() {

@@ -2,15 +2,18 @@ package com.auralis.music.windows
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -19,19 +22,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
-/** Retains page state and draws a clipped push for browse routes or a fade-through for tab changes. */
+internal val LocalPageTransition = staticCompositionLocalOf<State<Boolean>> { mutableStateOf(false) }
+private val LocalPageInactive = staticCompositionLocalOf<State<Boolean>> { mutableStateOf(false) }
+
+/** Retain page state and fade one complete page at a time against the persistent app background. */
 @Composable
 internal fun <T : Any> PageHost(
     target: T,
@@ -39,39 +40,62 @@ internal fun <T : Any> PageHost(
     reduced: Boolean,
     modifier: Modifier = Modifier,
     keyOf: (T) -> Any = { it },
+    animateInitial: Boolean = false,
     keepAlive: (T) -> Boolean = { false },
     onChange: () -> Unit = {},
+    onTransitioning: (Boolean) -> Unit = {},
     content: @Composable (T) -> Unit
 ) {
+    val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
+    val parentInactive = LocalPageInactive.current
+    val parentPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    // Exercise the same layer compositing path during the window reveal so
+    // the first sidebar click does not need to initialise it.
+    val entrance = remember { Animatable(if (animateInitial && !reduced) .85f else 1f) }
+    LaunchedEffect(reduced) {
+        if (reduced) entrance.snapTo(1f)
+        else if (entrance.value < 1f) entrance.animateTo(1f, tween(300))
+    }
     val slots = remember { LinkedHashMap<Any, PageSlot<T>>() }
     val targetKey = keyOf(target)
     var settled by remember { mutableStateOf(targetKey) }
     var change by remember { mutableStateOf<PageChange?>(null) }
     var retained by remember { mutableStateOf(listOf<Any>()) }
-    val progress = remember { Animatable(1f) }
-    val showingIncoming by remember { derivedStateOf { progress.value >= FadeHandoff } }
-    val slot = slots.getOrPut(targetKey) { PageSlot(target) }
+    val slot = slots.getOrPut(targetKey) { PageSlot(target, content) }
     slot.page = target
+    slot.content = content
     val currentKeepAlive by rememberUpdatedState(keepAlive)
     val currentOnChange by rememberUpdatedState(onChange)
+    val currentOnTransitioning by rememberUpdatedState(onTransitioning)
     // Read direction during composition, before navigation records the route and clears Back.
     val previousTarget = change?.to ?: settled
     val nextMotion = if (previousTarget == targetKey) PageMotion.Switch
         else motion(slots.getValue(previousTarget).page, target)
 
+    DisposableEffect(Unit) { onDispose { currentOnTransitioning(false) } }
+
     LaunchedEffect(targetKey, reduced) {
-        // When navigation interrupts a transition, start from the page that is most visible.
-        val from = change?.let {
-            val handoff = if (it.motion == PageMotion.Switch) FadeHandoff else .5f
-            if (progress.value < handoff) it.from else it.to
-        } ?: settled
+        val active = change
+        val from = active?.let { if (it.progress.value < Handoff) it.from else it.to } ?: settled
         if (from != targetKey) currentOnChange()
-        if (!reduced && from != targetKey) {
-            progress.snapTo(0f)
-            change = PageChange(from, targetKey, nextMotion)
-            val spec = if (nextMotion == PageMotion.Switch) tween<Float>(200, easing = LinearEasing)
-                else tween(280, easing = PushEasing)
-            progress.animateTo(1f, spec)
+        // A hidden child switching along with its parent must be ready at its final
+        // position when the parent appears. Never animate both levels at once.
+        if (!reduced && !parentInactive.value && (active != null || from != targetKey)) {
+            currentOnTransitioning(true)
+            try {
+                val resume = active != null && (targetKey == active.from || targetKey == active.to)
+                val transition = if (resume) checkNotNull(active) else PageChange(from, targetKey, nextMotion)
+                change = transition
+                val end = if (targetKey == transition.from) 0f else 1f
+                val remaining = kotlin.math.abs(end - transition.progress.value)
+                val duration = if (transition.motion == PageMotion.Switch) 290 else 320
+                val spec = tween<Float>((duration * remaining).roundToInt(), easing = LinearEasing)
+                runDesktopTransition(highRefresh, limitFrameGaps = true) {
+                    transition.progress.animateTo(end, spec)
+                }
+            } finally {
+                currentOnTransitioning(false)
+            }
         }
         settled = targetKey
         change = null
@@ -79,60 +103,44 @@ internal fun <T : Any> PageHost(
         retained = slots.keys.toList()
     }
 
-    val activeVisuals = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-    val shadowWidth = 28.dp
     Box(modifier.clipToBounds()) {
         val activeChange = change
         val outgoing = activeChange?.from
         val incoming = activeChange?.to ?: settled
-        val motionNow = activeChange?.motion
-        val pair = listOfNotNull(outgoing, incoming)
-        val base = (retained + targetKey).filter { it !in pair }.distinct()
-        val keys = base + if (motionNow == PageMotion.Back) pair.reversed() else pair
+        // An interrupted first visit may still be visible but not yet retained.
+        val keys = (retained + listOfNotNull(outgoing, incoming, targetKey)).distinct()
         for (k in keys) key(k) {
             val s = slots.getValue(k)
             val isIncoming = k == incoming
             val isOutgoing = k == outgoing
             val shown = isIncoming || isOutgoing
+            SideEffect {
+                s.paused.value = !isIncoming
+                s.transitioning.value = activeChange != null && shown
+            }
+            val visible = remember(activeChange, shown, isIncoming) {
+                derivedStateOf { shown && (activeChange == null || activeChange.opacity(isIncoming) > 0f) }
+            }
+            val slotPaused = remember(s, parentPaused) {
+                derivedStateOf { parentPaused.value || s.paused.value }
+            }
             Box(
                 Modifier.fillMaxSize()
+                    .zIndex(if (k == targetKey) 1f else 0f)
                     .graphicsLayer {
-                        val w = size.width
-                        val p = progress.value
-                        translationX = when (motionNow) {
-                            PageMotion.Forward -> if (isIncoming) w * (1 - p) else if (isOutgoing) -w * PARALLAX * p else 0f
-                            PageMotion.Back -> if (isIncoming) -w * PARALLAX * (1 - p) else if (isOutgoing) w * p else 0f
-                            else -> 0f
-                        }
+                        // Composite one whole page at a time. A single alpha for the layer
+                        // keeps overlapping text, artwork and translucent rows together.
+                        clip = true
                         alpha = when {
-                            motionNow != PageMotion.Switch -> 1f
-                            isIncoming -> LinearOutSlowInEasing.transform(((p - FadeHandoff) / (1 - FadeHandoff)).coerceIn(0f, 1f))
-                            else -> 1f - FastOutLinearInEasing.transform((p / FadeHandoff).coerceIn(0f, 1f))
+                            !shown -> 0f
+                            activeChange == null -> entrance.value
+                            else -> activeChange.opacity(isIncoming)
                         }
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
                     .drawWithContent {
-                        val w = size.width
-                        val p = progress.value
-                        val underneath = (motionNow == PageMotion.Forward && isOutgoing) || (motionNow == PageMotion.Back && isIncoming)
-                        val moving = (motionNow == PageMotion.Forward && isIncoming) || (motionNow == PageMotion.Back && isOutgoing)
-                        if (underneath) {
-                            // The page underneath shows only up to the moving page's edge, dimmed.
-                            val visible = if (motionNow == PageMotion.Forward) w * (1 - p) + w * PARALLAX * p
-                                else w * p + w * PARALLAX * (1 - p)
-                            clipRect(right = visible) { this@drawWithContent.drawContent() }
-                            val dim = if (motionNow == PageMotion.Forward) p else 1 - p
-                            drawRect(Color.Black, size = Size(visible.coerceAtMost(w), size.height), alpha = .18f * dim)
-                        } else {
-                            drawContent()
-                            if (moving) {
-                                // The moving page's shadow over the page underneath, fading as it settles.
-                                val sw = shadowWidth.toPx()
-                                val strength = .22f * (.4f + .6f * (1 - p))
-                                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = strength)),
-                                    startX = -sw, endX = 0f), topLeft = Offset(-sw, 0f), size = Size(sw, size.height))
-                            }
-                        }
+                        // Some desktop backends still traverse a zero-alpha display list.
+                        // Skip it without invalidating the cached page for each alpha step.
+                        if (visible.value) drawContent()
                     }
                     .layout { measurable, constraints ->
                         if (!shown && k != targetKey) {
@@ -140,35 +148,70 @@ internal fun <T : Any> PageHost(
                         } else {
                             val page = measurable.measure(constraints)
                             layout(page.width, page.height) {
-                                // Place only one page during a switch, including for hit testing.
-                                if (shown && (motionNow != PageMotion.Switch ||
-                                        isIncoming == showingIncoming)) {
+                                if (shown) {
                                     page.place(0, 0)
                                 }
                             }
                         }
                     }
             ) {
-                CompositionLocalProvider(
-                    com.auralis.music.ui.player.LocalPlaybackVisualsActive provides (activeVisuals && isIncoming)
-                ) { content(s.page) }
+                PageSlotBody(s.page, slotPaused, s.paused, s.transitioning, s.content)
             }
         }
     }
 }
 
-/** iOS's navigation curve: a quick start that settles gently. */
-private val PushEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+@Composable
+private fun <T : Any> PageSlotBody(
+    page: T,
+    slotPaused: State<Boolean>,
+    inactive: State<Boolean>,
+    transitioning: State<Boolean>,
+    content: @Composable (T) -> Unit
+) {
+    val parentTransition = LocalPageTransition.current
+    val moving = remember(parentTransition, transitioning) {
+        derivedStateOf { parentTransition.value || transitioning.value }
+    }
+    CompositionLocalProvider(
+        LocalPageTransition provides moving,
+        com.auralis.music.ui.player.LocalTransientVisualsPaused provides slotPaused,
+        LocalPageInactive provides inactive
+    ) {
+        PageSlotLeaf(page, content)
+    }
+}
 
-/** How far the page underneath drifts during a push, as a share of the panel's width. */
-private const val PARALLAX = 0.3f
+@Composable
+private fun <T : Any> PageSlotLeaf(
+    page: T,
+    content: @Composable (T) -> Unit
+) {
+    content(page)
+}
 
-private const val FadeHandoff = .35f
+private const val Handoff = .42f
+private val PageEasing = CubicBezierEasing(.35f, 0f, .65f, 1f)
 
-private data class PageChange(val from: Any, val to: Any, val motion: PageMotion)
+private class PageChange(val from: Any, val to: Any, val motion: PageMotion) {
+    // The previous layers can still draw until the next composition commits.
+    val progress = Animatable(0f)
+
+    fun opacity(incoming: Boolean): Float {
+        val phase = if (incoming) (progress.value - Handoff) / (1f - Handoff)
+            else 1f - progress.value / Handoff
+        return PageEasing.transform(phase.coerceIn(0f, 1f))
+    }
+}
 
 /**
  * One page in [PageHost]. The app once crashed on start in this file with ClassFormatError
  * "<anonymous>" (from a `return@key`); PageHostClassTest loads the classes to catch that.
  */
-private class PageSlot<T>(var page: T)
+@Stable
+private class PageSlot<T>(initialPage: T, initialContent: @Composable (T) -> Unit) {
+    var page by mutableStateOf(initialPage)
+    var content by mutableStateOf(initialContent)
+    val paused = mutableStateOf(false)
+    val transitioning = mutableStateOf(false)
+}

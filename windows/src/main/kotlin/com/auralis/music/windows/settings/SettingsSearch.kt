@@ -14,9 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.dp
+import com.auralis.music.ui.components.drawOptionHighlight
 import com.auralis.music.ui.i18n.desktopText
 import kotlinx.coroutines.delay
 
@@ -77,6 +75,9 @@ internal val settingEntries: List<SettingEntry> = buildList {
             row("Heading font", fontSubtitle, "typeface title")
             other("Load font file", "Use a TTF or OTF font", "typeface")
         }
+        group("Motion") {
+            row("High refresh rate", "Match display timing for transitions", "fps hz animations smooth")
+        }
         group("Player & seek bar") {
             other("Player background", keywords = "blur gradient")
             row("Seek bar style", "Visual appearance of the timeline slider", "progress slider")
@@ -126,7 +127,7 @@ internal val settingEntries: List<SettingEntry> = buildList {
     tab(SettingsTab.HOTKEYS) {
         group("Global hotkeys") {
             row("Enable global hotkeys", "Works outside Auralis. Conflicts are reported beside each binding.", "keyboard shortcuts media keys")
-            other("Reset bindings", keywords = "keyboard shortcuts")
+            row("Reset bindings", keywords = "keyboard shortcuts")
         }
     }
     tab(SettingsTab.DISCORD) {
@@ -178,6 +179,8 @@ internal val settingEntries: List<SettingEntry> = buildList {
         group("Content country & language") {
             row("Content country", "Sets YouTube Music regional charts and new releases", "region location")
             row("Content language", "Preferred language for music metadata and descriptions")
+        }
+        group("Artist pages") {
             row("Show artist subscriber count", "Displays channel subscribers on artist pages")
             row("Show monthly listeners", "Displays estimated monthly listeners on artist pages")
             row("Show artist description", "Displays Wikipedia and bio descriptions on artist pages")
@@ -249,9 +252,7 @@ internal fun Modifier.settingJumpTarget(title: String, group: Boolean = false): 
     bringIntoViewRequester(requester).drawWithContent {
         drawContent()
         if (glow.value > 0f) {
-            val radius = CornerRadius(12.dp.toPx())
-            drawRoundRect(accent.copy(alpha = .14f * glow.value), cornerRadius = radius)
-            drawRoundRect(accent.copy(alpha = .75f * glow.value), cornerRadius = radius, style = Stroke(1.5.dp.toPx()))
+            drawOptionHighlight(accent.copy(alpha = .14f * glow.value), accent.copy(alpha = .75f * glow.value))
         }
     }
 }

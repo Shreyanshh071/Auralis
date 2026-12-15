@@ -1,5 +1,6 @@
 package com.auralis.music.windows
 
+import com.auralis.music.ui.glass.Vitro
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
@@ -30,11 +31,12 @@ internal class PopupGlassSource(val layer: GraphicsLayer) {
     var origin = Offset.Zero
 }
 internal val LocalPopupGlassSource = staticCompositionLocalOf<PopupGlassSource?> { null }
+internal val LocalBackgroundGlassSource = staticCompositionLocalOf<PopupGlassSource?> { null }
 
 // BitChord's fixed liquid-glass recipe (LiquidGlass.kt, commit 04a4a83889bb8fa5bd6ee6f6097f0c6608671d68).
 // https://github.com/kushagrasinghx/BitChord (GPL-3.0); lens shader is Kyant's Apache-2.0 implementation.
 internal fun liquidGlassTint(light: Boolean): Color =
-    (if (light) Color(0xFFFAFAFA) else Color(0xFF121212)).copy(alpha = .4f)
+    (if (light) Color(0xFFFAFAFA) else Color(0xFF121212)).copy(alpha = if (light) .35f else .22f)
 private const val GLASS_SCALE = .33f
 
 @Composable internal fun rememberPopupGlassSource(): PopupGlassSource {
@@ -60,59 +62,188 @@ internal fun Modifier.recordPopupGlass(source: PopupGlassSource): Modifier = thi
         } else drawContent()
     }
 
+private class RecordedGlassKey {
+    var recorded = false
+    var sourceFrame = -1L
+    var underlayFrame = -1L
+    var relX = Float.NaN
+    var relY = Float.NaN
+    var uRelX = Float.NaN
+    var uRelY = Float.NaN
+    var width = -1
+    var height = -1
+    var frosted = false
+    var tintValue = 0UL
+    var backdropBaseValue = 0UL
+    var underlayTintValue = 0UL
+
+    fun matches(
+        sourceFrame: Long,
+        underlayFrame: Long,
+        relX: Float,
+        relY: Float,
+        uRelX: Float,
+        uRelY: Float,
+        width: Int,
+        height: Int,
+        frosted: Boolean,
+        tintValue: ULong,
+        backdropBaseValue: ULong,
+        underlayTintValue: ULong
+    ): Boolean = recorded &&
+        this.sourceFrame == sourceFrame &&
+        this.underlayFrame == underlayFrame &&
+        this.relX == relX &&
+        this.relY == relY &&
+        this.uRelX == uRelX &&
+        this.uRelY == uRelY &&
+        this.width == width &&
+        this.height == height &&
+        this.frosted == frosted &&
+        this.tintValue == tintValue &&
+        this.backdropBaseValue == backdropBaseValue &&
+        this.underlayTintValue == underlayTintValue
+
+    fun update(
+        sourceFrame: Long,
+        underlayFrame: Long,
+        relX: Float,
+        relY: Float,
+        uRelX: Float,
+        uRelY: Float,
+        width: Int,
+        height: Int,
+        frosted: Boolean,
+        tintValue: ULong,
+        backdropBaseValue: ULong,
+        underlayTintValue: ULong
+    ) {
+        this.recorded = true
+        this.sourceFrame = sourceFrame
+        this.underlayFrame = underlayFrame
+        this.relX = relX
+        this.relY = relY
+        this.uRelX = uRelX
+        this.uRelY = uRelY
+        this.width = width
+        this.height = height
+        this.frosted = frosted
+        this.tintValue = tintValue
+        this.backdropBaseValue = backdropBaseValue
+        this.underlayTintValue = underlayTintValue
+    }
+}
+
 /** Shared by options menus and search; popup coordinates are relative to the owner window. */
 @Composable
 internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     tint: Color = liquidGlassTint(false), frosted: Boolean = false,
-    cornerRadius: Dp = 18.dp, blurDp: Float = 8f, lensHeightDp: Float = 24f, lensAmountDp: Float = 24f,
-    lensBand: Float = .45f, chromaticAberration: Float = 1f,
-    shadowElevation: Dp = 6.dp, content: @Composable () -> Unit) {
+    cornerRadius: Dp = 18.dp, blurDp: Float = 6.5f, lensHeightDp: Float = 24f, lensAmountDp: Float = 36f,
+    lensBand: Float = .48f, chromaticAberration: Float = 0f,
+    shadowElevation: Dp = 6.dp, glassScale: Float = GLASS_SCALE,
+    backdropBase: Color = Color.Transparent,
+    underlay: PopupGlassSource? = null,
+    underlayTint: Color = Color.Transparent,
+    rimAlpha: Float = .55f,
+    rimFalloff: Float = 1.8f,
+    clipRimInside: Boolean = true,
+    captureBackdrop: Boolean = true,
+    content: @Composable () -> Unit) {
     val source = LocalPopupGlassSource.current
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
     val effect = remember { DockGlassEffect() }
     val rim = remember { LiquidGlassRim() }
+    val cache = remember { RecordedGlassKey() }
     var localOrigin by remember { mutableStateOf(Offset.Zero) }
-    DisposableEffect(source) {
-        source?.users?.let { it.intValue++ }
-        onDispose { source?.users?.let { it.intValue-- } }
+    DisposableEffect(source, underlay, captureBackdrop) {
+        if (!captureBackdrop) {
+            onDispose {}
+        } else {
+            // Force a fresh backdrop sample if an existing surface becomes active again.
+            cache.sourceFrame = -2L
+            source?.users?.let { it.intValue++ }
+            underlay?.users?.let { it.intValue++ }
+            onDispose {
+                source?.users?.let { it.intValue-- }
+                underlay?.users?.let { it.intValue-- }
+            }
+        }
     }
     DisposableEffect(effect) { onDispose { effect.close() } }
     DisposableEffect(rim) { onDispose { rim.close() } }
     Box(modifier.shadow(if (frosted) 0.dp else shadowElevation, shape,
-        ambientColor = Color.Black.copy(alpha = .1f), spotColor = Color.Black.copy(alpha = .1f)).clip(shape)
+        ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f)).clip(shape)
         .onGloballyPositioned { localOrigin = it.positionInWindow() }
         .drawWithCache {
-            val scale = if (frosted) 1f else GLASS_SCALE
+            val scale = if (Vitro.enabled && size.minDimension <= 64.dp.toPx()) 1f else if (frosted) .5f else glassScale
             val padding = 54.dp.toPx() * scale
             val copiedDensity = Density(density, fontScale)
-            layer.renderEffect = if (frosted) androidx.compose.ui.graphics.BlurEffect(24.dp.toPx(), 24.dp.toPx())
+            layer.renderEffect = if (frosted && !Vitro.enabled) androidx.compose.ui.graphics.BlurEffect(24.dp.toPx() * scale, 24.dp.toPx() * scale)
                 else effect.create(size.width * scale, size.height * scale, padding, density * scale,
                     cornerRadius.toPx() * scale, blurDp = blurDp, lensHeightDp = lensHeightDp, lensAmountDp = lensAmountDp,
                     lensBand = lensBand, chromaticAberration = chromaticAberration)
+            cache.recorded = false
             onDrawWithContent {
-                // Observing the capture frame repaints the popup scene when the page changes.
-                source?.frame?.longValue
+                val srcFrame = if (captureBackdrop) (source?.frame?.longValue ?: 0L) else cache.sourceFrame
+                val uFrame = if (captureBackdrop) (underlay?.frame?.longValue ?: 0L) else cache.underlayFrame
                 val captured = source?.ready?.value == true
-                if (captured) {
-                    val x = localOrigin.x - source!!.origin.x
-                    val y = localOrigin.y - source.origin.y
-                    layer.record(copiedDensity, layoutDirection,
-                        IntSize((size.width * scale + padding * 2).toInt(), (size.height * scale + padding * 2).toInt())) {
-                        drawContext.canvas.translate(padding, padding)
-                        drawContext.canvas.scale(scale, scale)
-                        drawContext.canvas.translate(-x, -y)
-                        drawLayer(source.layer)
+                val canReuseCached = !captureBackdrop && cache.recorded
+                val hasUnderlay = underlay?.ready?.value == true
+                if ((captured && captureBackdrop) || canReuseCached) {
+                    val targetW = (size.width * scale + padding * 2).toInt()
+                    val targetH = (size.height * scale + padding * 2).toInt()
+                    val x = if (captured) localOrigin.x - source!!.origin.x else cache.relX
+                    val y = if (captured) localOrigin.y - source.origin.y else cache.relY
+                    val ux = if (hasUnderlay) localOrigin.x - underlay!!.origin.x else cache.uRelX
+                    val uy = if (hasUnderlay) localOrigin.y - underlay.origin.y else cache.uRelY
+                    if (captureBackdrop && captured && !cache.matches(
+                            srcFrame, uFrame, x, y, ux, uy, targetW, targetH, frosted,
+                            tint.value, backdropBase.value, underlayTint.value
+                        )
+                    ) {
+                        layer.record(copiedDensity, layoutDirection, IntSize(targetW, targetH)) {
+                            if (hasUnderlay) {
+                                drawContext.canvas.save()
+                                drawContext.canvas.translate(padding, padding)
+                                drawContext.canvas.scale(scale, scale)
+                                drawContext.canvas.translate(-ux, -uy)
+                                drawLayer(underlay!!.layer)
+                                drawContext.canvas.restore()
+                                if (underlayTint.alpha > 0f) drawRect(underlayTint)
+                            } else if (backdropBase.alpha > 0f) {
+                                drawRect(backdropBase)
+                            }
+                            drawContext.canvas.translate(padding, padding)
+                            drawContext.canvas.scale(scale, scale)
+                            drawContext.canvas.translate(-x, -y)
+                            drawLayer(source!!.layer)
+                        }
+                        cache.update(
+                            srcFrame, uFrame, x, y, ux, uy, targetW, targetH, frosted,
+                            tint.value, backdropBase.value, underlayTint.value
+                        )
                     }
                     drawContext.canvas.save()
                     drawContext.canvas.scale(1f / scale, 1f / scale)
                     drawContext.canvas.translate(-padding, -padding)
                     drawLayer(layer)
                     drawContext.canvas.restore()
+                } else if (backdropBase.alpha > 0f) {
+                    drawRect(backdropBase)
                 }
-                drawRect(tint.copy(alpha = if (captured) tint.alpha else .68f))
+                drawRect(tint.copy(alpha = if ((captured && captureBackdrop) || canReuseCached) tint.alpha else .68f))
                 drawContent()
-                if (!frosted) rim.draw(drawContext.canvas.nativeCanvas, size.width, size.height, cornerRadius.toPx(), density)
+                if (!frosted) rim.draw(
+                    drawContext.canvas.nativeCanvas,
+                    size.width,
+                    size.height,
+                    cornerRadius.toPx(),
+                    density,
+                    alpha = rimAlpha,
+                    falloff = rimFalloff,
+                    clipInside = clipRimInside
+                )
             }
         }
         .then(if (frosted) Modifier.border(1.dp, Color.White.copy(alpha = .14f), shape) else Modifier)) {

@@ -17,6 +17,16 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+@Composable
+internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): Modifier =
+    wheelScroll(state, onUserScroll)
+
+@Composable
+internal fun desktopListScroll(state: LazyListState): Modifier {
+    if (com.auralis.music.ui.theme.LocalReducedMotion.current) return Modifier
+    return wheelScroll(state, null)
+}
+
 /**
  * Wheel and touchpad travel in display pixels, proportional to the input. Every delta adds its
  * full distance (no per-event or per-burst clamp) and the list eases toward the unspent total, so
@@ -25,11 +35,12 @@ import kotlin.math.sign
  * never accelerated. Notches from a fast-spun mouse wheel travel progressively farther each.
  */
 @Composable
-internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): Modifier {
+private fun wheelScroll(state: LazyListState, onUserScroll: (() -> Unit)?): Modifier {
     val density = LocalDensity.current
+    val lyrics = onUserScroll != null
     val unit = with(density) { 48.dp.toPx() }
     val callback by rememberUpdatedState(onUserScroll)
-    val motion = remember(state) { LyricsWheelMotion() }
+    val motion = remember(state) { WheelMotion() }
     val requests = remember(state) { Channel<Unit>(Channel.CONFLATED) }
     LaunchedEffect(state) {
         for (request in requests) {
@@ -41,7 +52,11 @@ internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): 
                             val seconds = if (lastFrame == 0L) 1f / 60f else
                                 ((frame - lastFrame) / 1_000_000_000f).coerceIn(1f / 480f, 1f / 20f)
                             lastFrame = frame
-                            val ease = if (motion.precise) PRECISE_EASE_SECONDS else NOTCH_EASE_SECONDS
+                            val ease = when {
+                                motion.precise -> PRECISE_EASE_SECONDS
+                                lyrics -> NOTCH_EASE_SECONDS
+                                else -> .055f
+                            }
                             var step = motion.pending * (1f - exp(-seconds / ease))
                             // Land the tail instead of creeping through sub-pixel frames.
                             if (abs(motion.pending - step) < .5f) step = motion.pending
@@ -70,7 +85,10 @@ internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): 
                 if (event.type != PointerEventType.Scroll || event.changes.any { it.isConsumed }) continue
                 val delta = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
                 if (!delta.isFinite() || delta == 0f) continue
-                callback()
+                val wheel = event.nativeEvent as? MouseWheelEvent
+                if (!lyrics && (wheel?.isShiftDown == true || wheel?.isControlDown == true ||
+                        event.changes.any { abs(it.scrollDelta.x) > abs(it.scrollDelta.y) })) continue
+                callback?.invoke()
                 val time = event.changes.first().uptimeMillis
                 val sinceLast = time - motion.lastInput
                 val sameGesture = motion.lastInput != 0L && sinceLast in 0..GESTURE_GAP_MS
@@ -83,12 +101,17 @@ internal fun lyricsWheelScroll(state: LazyListState, onUserScroll: () -> Unit): 
                 val fractional = abs(delta - delta.roundToInt()) > .001f
                 motion.precise = fractional || (sameGesture && !reversed && motion.precise)
                 if (reversed) motion.pending = 0f
-                motion.boost = if (motion.precise || !sameGesture || reversed) 1f else {
+                // Precision gestures already include OS inertia. Let Compose handle the original
+                // event and cancel any outstanding wheel tail, even on a change of input device.
+                if (!lyrics && motion.precise) {
+                    motion.pending = 0f
+                    continue
+                }
+                motion.boost = if (!lyrics || motion.precise || !sameGesture || reversed) 1f else {
                     val rate = ((ACCELERATION_SLOW_MS - sinceLast).toFloat() /
                         (ACCELERATION_SLOW_MS - ACCELERATION_FAST_MS)).coerceIn(0f, 1f)
                     (motion.boost + (1f + rate * (MAX_NOTCH_BOOST - 1f))) / 2f
                 }
-                val wheel = event.nativeEvent as? MouseWheelEvent
                 val travel = if (wheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL) {
                     delta * state.layoutInfo.viewportSize.height * .85f
                 } else {
@@ -113,7 +136,7 @@ private const val ACCELERATION_SLOW_MS = 110L
 private const val ACCELERATION_FAST_MS = 20L
 private const val MAX_NOTCH_BOOST = 2.5f
 
-private class LyricsWheelMotion(
+private class WheelMotion(
     var pending: Float = 0f,
     var precise: Boolean = false,
     var boost: Float = 1f,

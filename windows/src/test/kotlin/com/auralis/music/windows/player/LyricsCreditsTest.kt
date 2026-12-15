@@ -26,12 +26,15 @@ class LyricsCreditsTest {
         assertTrue("Written by Ravyn Lenae, Dacoury Natche, Spencer Eugene Stewart" in labels, labels.toString())
         assertTrue(labels.none { it.startsWith("Uploaded by") })
     }
-    @Test fun spicyProviderLeadsWhilePreservingAppleSourceAttribution() {
+    @Test fun appleMusicViaSpicyUsesOneCreditInBothLayouts() {
         val data = LyricsData(SyncType.PLAIN, emptyList(), provider = LyricsProvider.SPICY_LYRICS,
             credits = listOf(LyricsCredit("Apple Music", "https://music.apple.com")))
-        val credits = com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(data, compact = true)
-        assertEquals("Lyrics from Spicy Lyrics", credits.first().label)
-        assertTrue(credits.any { it.label == "Source: Apple Music" && it.url == "https://music.apple.com" })
+        for (compact in listOf(false, true)) {
+            assertEquals(
+                LyricsCredit("Lyrics by Apple Music via Spicy Lyrics", "https://music.apple.com"),
+                com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(data, compact).single()
+            )
+        }
     }
     @Test fun sidebarOmitsSongwritersButKeepsSourceAndSyncContributors() {
         val data = LyricsData(SyncType.PLAIN, emptyList(), provider = LyricsProvider.SPICY_LYRICS, credits = listOf(
@@ -174,12 +177,13 @@ class LyricsCreditsTest {
     @Test fun cachedProvidersWithoutCreditMetadataStillIdentifyTheirSource() {
         val unison = LyricsData(SyncType.LINE_SYNC, listOf(LyricLine(0, "Test")), provider = LyricsProvider.UNISON)
         assertEquals("Lyrics from Unison", com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison).single().label)
-        val supplied = listOf(LyricsCredit("Apple Music", "https://music.apple.com"))
-        assertEquals(listOf(LyricsCredit("Lyrics from Spicy Lyrics", "https://spicylyrics.org"),
-            LyricsCredit("Source: Apple Music", "https://music.apple.com")),
-            com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison.copy(provider = LyricsProvider.SPICY_LYRICS, credits = supplied)))
+        val spicy = unison.copy(provider = LyricsProvider.SPICY_LYRICS)
+        val viaSpicy = LyricsCredit("Lyrics via Spicy Lyrics", "https://spicylyrics.org")
+        assertEquals(viaSpicy, com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(spicy).single())
+        assertEquals(viaSpicy, com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(
+            spicy.copy(credits = listOf(LyricsCredit("Unknown lyrics source", "")))
+        ).single())
         assertTrue(com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(null).isEmpty())
-        assertTrue(com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison.copy(provider = LyricsProvider.SPICY_LYRICS)).single().label.contains("Unknown source"))
     }
     @Test fun communityCreditsKeepEverySuppliedContributorAndLink() {
         val credits = listOf(LyricsCredit("Spicy Lyrics", "https://spicylyrics.org"),

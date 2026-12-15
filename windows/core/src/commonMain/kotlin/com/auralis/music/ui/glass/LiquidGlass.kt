@@ -127,18 +127,17 @@ fun Modifier.liquidGlass(
         // RenderEffect every frame, and the first rebuild on touch-down froze the screen ~190ms
         // (measured on device), so the swell started late. The press only scales and glows.
         effects = {
-            vibrancy()
-            blur(blurPx)
+            if (Vitro.enabled) blur(2.5f * density.density) else { vibrancy(); blur(blurPx) }
             if (com.kyant.backdrop.isRuntimeShaderSupported()) {
                 lens(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
                     depthEffect = true,
-                    chromaticAberration = true
+                    chromaticAberration = true, dark = glass.isDark
                 )
             }
         },
-        highlight = { Highlight.Default },
+        highlight = if (Vitro.enabled) null else { { Highlight.Default } },
         // An outer shadow would be cut off by the clip above, so none is drawn.
         shadow = null,
         // Base translucent glass fill behind the live backdrop. Guarantees the element never degrades
@@ -149,7 +148,7 @@ fun Modifier.liquidGlass(
         // square around every glass circle and pill.
         onDrawSurface = {
             val outline = shape.createOutline(size, layoutDirection, this)
-            drawOutline(outline, tint)
+            drawOutline(outline, if (Vitro.enabled) tint.copy(alpha = tint.alpha * .55f) else tint)
             val pressed = press?.progress ?: 0f
             if (pressed > 0f) {
                 // A soft light pooled under the finger while held.

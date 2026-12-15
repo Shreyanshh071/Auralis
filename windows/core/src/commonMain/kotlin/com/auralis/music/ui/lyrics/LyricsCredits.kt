@@ -48,17 +48,22 @@ fun lyricsCreditsForDisplay(lyrics: LyricsData?, compact: Boolean = false): List
     if (lyrics == null) return emptyList()
     if (lyrics.credits.isNotEmpty()) {
         val source = lyrics.credits.first()
-        val providerCredit = if (lyrics.provider == LyricsProvider.SPICY_LYRICS)
-            LyricsCredit("Lyrics from Spicy Lyrics", "https://spicylyrics.org")
-        else source.copy(label = "Lyrics from ${source.label}")
-        val contributors = lyrics.credits.drop(1).filterNot { (compact && it.isSongwriterCredit()) || it.isEmptyUploaderCredit() }
+        val sourceCredit = when {
+            lyrics.provider != LyricsProvider.SPICY_LYRICS || source.label == "Spicy Lyrics" ->
+                source.copy(label = "Lyrics from ${source.label}")
+            source.label.isBlank() || source.label == "Unknown lyrics source" ->
+                LyricsCredit("Lyrics via Spicy Lyrics", "https://spicylyrics.org")
+            else -> source.copy(label = "Lyrics by ${source.label} via Spicy Lyrics")
+        }
+        val contributors = lyrics.credits.drop(1)
+            .filterNot { (compact && it.isSongwriterCredit()) || it.isEmptyUploaderCredit() }
             .map { mainWritersCredit(it, lyrics.artistName) }
-        val viaSpicy = if (lyrics.provider == LyricsProvider.SPICY_LYRICS && source.label != "Spicy Lyrics")
-            listOf(source.copy(label = "Source: ${source.label}")) else emptyList()
-        return listOf(providerCredit) + contributors + viaSpicy
+        return listOf(sourceCredit) + contributors
+    }
+    if (lyrics.provider == LyricsProvider.SPICY_LYRICS) {
+        return listOf(LyricsCredit("Lyrics via Spicy Lyrics", "https://spicylyrics.org"))
     }
     val name = when (lyrics.provider) {
-        LyricsProvider.SPICY_LYRICS -> "Unknown source (Spicy Lyrics API)"
         LyricsProvider.UNISON -> "Unison"
         LyricsProvider.AMLL -> "AMLL"
         LyricsProvider.LRCLIB -> "LRCLIB"

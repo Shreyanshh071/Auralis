@@ -1,5 +1,7 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.theme.DesktopDialogColors
+import com.auralis.music.ui.components.DialogTabBody
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.TextButton
@@ -95,10 +97,13 @@ fun ImportPlaylistsScreen(
             isLoadingPlaylists = true
             loadFailed = false
             val result = YouTubeMusicLibrary.fetchPlaylists()
+            if (result != null) selectedPlaylists.retainAll(result.map { it.id }.toSet())
             playlists = result
             loadFailed = result == null
             isLoadingPlaylists = false
         } else {
+            isLoadingPlaylists = false
+            showPlaylistPickerPopup = false
             playlists = null
             selectedPlaylists.clear()
         }
@@ -114,6 +119,7 @@ fun ImportPlaylistsScreen(
             isLoadingSpotifyPlaylists = false
             if (result != null) selectedSpotifyPlaylists.retainAll(result.map { it.id }.toSet())
         } else {
+            isLoadingSpotifyPlaylists = false
             spotifyPlaylists = null
             spotifyPlaylistLoadFailed = false
             showSpotifyPicker = false
@@ -136,88 +142,120 @@ fun ImportPlaylistsScreen(
 
     if (compact) {
         var byLink by remember { mutableStateOf(false) }
-        var spotifyLink by remember { mutableStateOf(false) }
-        CompositionLocalProvider(LocalImportGlass provides true) {
-        Column(modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PlaylistAdd, null, modifier = Modifier.size(20.dp))
-                Text("Import playlists", Modifier.weight(1f).padding(start = 10.dp), fontWeight = FontWeight.Bold)
-                IconButton(onDismiss, Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Close") }
-            }
-            com.auralis.music.ui.library.PlaylistImportSyncToggle()
-            Text("Bring your music into Auralis.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = .08f)).padding(4.dp)) {
-                listOf("Accounts", "By link").forEachIndexed { index, label ->
-                    val active = byLink == (index == 1)
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (active) Color.White.copy(alpha = .22f) else Color.Transparent)
-                        .clickable { byLink = index == 1; showPlaylistPickerPopup = false }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                        Text(label, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                    }
-                }
-            }
-            if (byLink) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !spotifyLink, onClick = { spotifyLink = false }, label = { Text("YouTube Music") }, colors = importChipColors())
-                    FilterChip(selected = spotifyLink, onClick = { spotifyLink = true }, label = { Text("Spotify") }, colors = importChipColors())
-                }
-                if (spotifyLink) SpotifyLinkCard(
-                    isImporting = isImportingSpotify && !spotifyImportFromAccount,
-                    importMessage = if (!spotifyImportFromAccount) spotifyImportMessage else null,
-                    onImport = { spotifyImportFromAccount = false; onImportSpotifyPlaylist(it) },
-                    onClearMessage = onClearSpotifyImportMessage
-                ) else YouTubeLinkCard(isImportingYouTube, youtubeImportMessage, onImportYouTubePlaylist, onClearYouTubeImportMessage)
-            } else if (showSpotifyPicker) {
-                SpotifyAccountPlaylistPicker(
-                    playlists = spotifyPlaylists,
-                    isLoading = isLoadingSpotifyPlaylists,
-                    loadFailed = spotifyPlaylistLoadFailed,
-                    selected = selectedSpotifyPlaylists,
-                    isImporting = isImportingSpotify,
-                    importMessage = if (spotifyImportFromAccount) spotifyImportMessage else null,
-                    onRefresh = { spotifyReloadKey++ },
-                    onSignInAgain = { showSpotifySignIn = true },
-                    onBack = { showSpotifyPicker = false },
-                    onImport = { spotifyImportFromAccount = true; onImportSpotifyLibraryPlaylists(it) }
-                )
-            } else if (showPlaylistPickerPopup) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Your YouTube Music playlists", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                    TextButton({ showPlaylistPickerPopup = false }) { Text("Back") }
-                }
-                when {
-                    isLoadingPlaylists -> CircularProgressIndicator(Modifier.size(24.dp))
-                    loadFailed -> {
-                        Text("Couldn't load your playlists.")
-                        TextButton({ reloadKey++ }) { Text("Try again") }
-                    }
-                    playlists.isNullOrEmpty() -> Text("No playlists found in this account.")
-                    else -> {
-                        val all = playlists.orEmpty()
-                        TextButton({ if (selectedPlaylists.size == all.size) selectedPlaylists.clear() else { selectedPlaylists.clear(); selectedPlaylists.addAll(all.map { it.id }) } }) {
-                            Text(if (selectedPlaylists.size == all.size) "Clear selection" else "Select all")
-                        }
-                        all.forEach { playlist ->
-                            ImportPlaylistSelectionRow(playlist, playlist.id in selectedPlaylists, !isImportingYouTube) {
-                                if (playlist.id in selectedPlaylists) selectedPlaylists.remove(playlist.id) else selectedPlaylists.add(playlist.id)
+        var service by remember { mutableStateOf(ImportService.YouTube) }
+        var youtubeLink by remember { mutableStateOf("") }
+        var spotifyLink by remember { mutableStateOf("") }
+        MaterialTheme(colorScheme = DesktopDialogColors.scheme) {
+            CompositionLocalProvider(LocalImportGlass provides true, LocalContentColor provides Color.White) {
+                Column(
+                    modifier.fillMaxWidth().background(DesktopDialogColors.backdrop).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    ImportHeaderTabs(byLink, {
+                        byLink = it
+                        showPlaylistPickerPopup = false
+                        showSpotifyPicker = false
+                    }, onDismiss)
+                    DialogTabBody(byLink) {
+                        if (byLink) {
+                            val spotify = service == ImportService.Spotify
+                            ImportLinkPanel(
+                                service = service, onService = { service = it },
+                                text = if (spotify) spotifyLink else youtubeLink,
+                                onText = {
+                                    if (spotify) {
+                                        spotifyLink = it
+                                        if (!spotifyImportFromAccount) onClearSpotifyImportMessage()
+                                    } else {
+                                        youtubeLink = it
+                                        onClearYouTubeImportMessage()
+                                    }
+                                },
+                                busy = if (spotify) isImportingSpotify else isImportingYouTube,
+                                message = if (spotify) spotifyImportMessage.takeUnless { spotifyImportFromAccount } else youtubeImportMessage,
+                                onImport = {
+                                    if (spotify) {
+                                        spotifyImportFromAccount = false
+                                        onImportSpotifyPlaylist(it)
+                                    } else onImportYouTubePlaylist(it)
+                                }
+                            )
+                        } else if (showSpotifyPicker) {
+                            SpotifyAccountPlaylistPicker(
+                                playlists = spotifyPlaylists,
+                                isLoading = isLoadingSpotifyPlaylists,
+                                loadFailed = spotifyPlaylistLoadFailed,
+                                selected = selectedSpotifyPlaylists,
+                                isImporting = isImportingSpotify,
+                                importMessage = if (spotifyImportFromAccount) spotifyImportMessage else null,
+                                onRefresh = { spotifyReloadKey++ },
+                                onSignInAgain = { showSpotifySignIn = true },
+                                onBack = { showSpotifyPicker = false },
+                                onImport = { spotifyImportFromAccount = true; onImportSpotifyLibraryPlaylists(it) }
+                            )
+                        } else if (showPlaylistPickerPopup) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Your YouTube Music playlists", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                TextButton({ showPlaylistPickerPopup = false }) { Text("Back") }
+                            }
+                            when {
+                                isLoadingPlaylists -> CircularProgressIndicator(Modifier.size(24.dp))
+                                loadFailed -> {
+                                    Text("Couldn't load your playlists.")
+                                    TextButton({ reloadKey++ }) { Text("Try again") }
+                                }
+                                playlists.isNullOrEmpty() -> Text("No playlists found in this account.")
+                                else -> {
+                                    val all = playlists.orEmpty()
+                                    TextButton({ if (selectedPlaylists.size == all.size) selectedPlaylists.clear() else { selectedPlaylists.clear(); selectedPlaylists.addAll(all.map { it.id }) } }) {
+                                        Text(if (selectedPlaylists.size == all.size) "Clear selection" else "Select all")
+                                    }
+                                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                                        items(all, key = { it.id }) { playlist ->
+                                            ImportPlaylistSelectionRow(playlist, playlist.id in selectedPlaylists, !isImportingYouTube) {
+                                                if (playlist.id in selectedPlaylists) selectedPlaylists.remove(playlist.id) else selectedPlaylists.add(playlist.id)
+                                            }
+                                        }
+                                    }
+                                    ImportActionButton({ onImportYouTubeLibraryPlaylists(all.filter { it.id in selectedPlaylists }) }, Modifier.fillMaxWidth(), enabled = selectedPlaylists.isNotEmpty() && !isImportingYouTube) {
+                                        Text(if (isImportingYouTube) "Importing…" else "Import selected (${selectedPlaylists.size})")
+                                    }
+                                }
+                            }
+                            youtubeImportMessage?.let { Text(it, fontSize = 13.sp) }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ImportServiceCard(
+                                    ImportService.YouTube, youTubeSignedIn, accountLabel, playlists?.size,
+                                    isLoadingPlaylists, isImportingYouTube, youtubeImportMessage,
+                                    onOpen = {
+                                        if (youTubeSignedIn) showPlaylistPickerPopup = true
+                                        else onNavigateToYouTubeAccount()
+                                    },
+                                    onRetry = { reloadKey++ }
+                                )
+                                ImportServiceCard(
+                                    ImportService.Spotify, spotifySignedIn, spotifyAccountLabel, spotifyPlaylists?.size,
+                                    isLoadingSpotifyPlaylists, isImportingSpotify, spotifyImportMessage.takeIf { spotifyImportFromAccount },
+                                    onOpen = {
+                                        when {
+                                            spotifySignedIn -> showSpotifyPicker = true
+                                            spotifySignIn != null -> showSpotifySignIn = true
+                                            else -> platformActions.showMessage(com.auralis.music.ui.settings.PlatformNotes.noWebSignIn)
+                                        }
+                                    },
+                                    onRetry = {
+                                        showSpotifyPicker = true
+                                        spotifyReloadKey++
+                                    },
+                                    onDisconnect = { SpotifySession.signOut() }
+                                )
                             }
                         }
-                        ImportActionButton({ onImportYouTubeLibraryPlaylists(all.filter { it.id in selectedPlaylists }) }, Modifier.fillMaxWidth(), enabled = selectedPlaylists.isNotEmpty() && !isImportingYouTube) {
-                            Text(if (isImportingYouTube) "Importing…" else "Import selected (${selectedPlaylists.size})")
-                        }
                     }
+                    ImportSyncFooter()
                 }
-                youtubeImportMessage?.let { Text(it, fontSize = 13.sp) }
-            } else {
-                YouTubeAccountCard(youTubeSignedIn, accountLabel, isLoadingPlaylists, playlists, isImportingYouTube, youtubeImportMessage,
-                    { showPlaylistPickerPopup = true }, onNavigateToYouTubeAccount)
-                SpotifyAccountCard(spotifySignedIn, spotifyAccountLabel, isLoadingSpotifyPlaylists,
-                    isImportingSpotify && spotifyImportFromAccount,
-                    if (spotifyPlaylistLoadFailed) "Couldn't load Spotify playlists. Try again." else if (spotifyImportFromAccount) spotifyImportMessage else null,
-                    { showSpotifyPicker = true; spotifyReloadKey++ },
-                    { if (spotifySignIn != null) showSpotifySignIn = true else platformActions.showMessage(com.auralis.music.ui.settings.PlatformNotes.noWebSignIn) },
-                    { SpotifySession.signOut() })
             }
-        }
         }
         return
     }
@@ -1527,13 +1565,6 @@ fun YouTubePlaylistPickerBottomSheet(
         }
     }
 }
-
-@Composable
-private fun importChipColors() = FilterChipDefaults.filterChipColors(
-    containerColor = Color.White.copy(alpha = .04f),
-    selectedContainerColor = Color.White.copy(alpha = .18f),
-    labelColor = Color.White.copy(alpha = .75f), selectedLabelColor = Color.White
-)
 
 @Composable
 private fun ImportActionButton(

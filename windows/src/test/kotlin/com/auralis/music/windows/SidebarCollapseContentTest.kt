@@ -1,7 +1,5 @@
 package com.auralis.music.windows
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -22,17 +20,23 @@ class SidebarCollapseContentTest {
             var collapsed by mutableStateOf(true)
             var viewportWidth = 0
             val widths = mutableMapOf<Boolean, Int>()
+            val pageWidths = mutableSetOf<Int>()
             val textHeights = mutableListOf<Int>()
             val scene = ImageComposeScene(500, 400, coroutineContext = Dispatchers.Unconfined) {
                 MaterialTheme {
-                    val width by animateDpAsState((if (collapsed) compact else expanded).dp, tween(280))
-                    Box(Modifier.width(width).fillMaxHeight().onGloballyPositioned { viewportWidth = it.size.width }) {
-                        SidebarCollapseContent(collapsed, expanded.dp, compact.dp) { compactMode ->
-                            Column(Modifier.fillMaxSize().background(Color(0xFF35303F))
-                                .onGloballyPositioned { widths[compactMode] = it.size.width }) {
-                                if (!compactMode) Text("Auralis navigation", onTextLayout = { textHeights += it.lineCount })
-                                repeat(5) { Text(if (compactMode) "•" else "Shortcut $it") }
+                    val width = animatedSidebarWidth((if (collapsed) compact else expanded).dp, 500, false)
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.panelWidth(width).fillMaxHeight().onGloballyPositioned { viewportWidth = it.size.width }) {
+                            SidebarCollapseContent(collapsed, expanded.dp, compact.dp) { compactMode ->
+                                Column(Modifier.fillMaxSize().background(Color(0xFF35303F))
+                                    .onGloballyPositioned { widths[compactMode] = it.size.width }) {
+                                    if (!compactMode) Text("Auralis navigation", onTextLayout = { textHeights += it.lineCount })
+                                    repeat(5) { Text(if (compactMode) "•" else "Shortcut $it") }
+                                }
                             }
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight().pageViewport(width, null)) {
+                            Box(Modifier.fillMaxSize().onGloballyPositioned { pageWidths += it.size.width })
                         }
                     }
                 }
@@ -67,6 +71,8 @@ class SidebarCollapseContentTest {
                 assertEquals(compact, viewportWidth)
                 assertTrue(closing.zipWithNext().all { (a, b) -> b <= a })
                 assertEquals(setOf(false, true), widths.keys)
+                assertEquals(setOf(500 - compact, 500 - expanded), pageWidths,
+                    "The song list should only reflow at the two endpoints")
             } finally { scene.close() }
         }
     }

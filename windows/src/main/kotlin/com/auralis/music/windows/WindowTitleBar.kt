@@ -257,3 +257,24 @@ private fun ChromeButton(icon: Painter, label: String, click: () -> Unit, enable
             tint = if (enabled) Color(0xFFBDB7C5) else Color(0xFF514C56))
     }
 }
+
+// Reading the popup source here would record the title bar into its own backdrop.
+@Composable
+internal fun TitleGlass(modifier: Modifier, radius: androidx.compose.ui.unit.Dp, active: Boolean) {
+    val background = LocalBackgroundGlassSource.current
+    androidx.compose.runtime.CompositionLocalProvider(LocalPopupGlassSource provides background) {
+        LiquidPopupSurface(modifier, cornerRadius = radius, shadowElevation = 0.dp,
+            backdropBase = Color(0xFF201F22), glassScale = 1f,
+            tint = Color(0xFF101014).copy(alpha = if (active) .34f else .55f)) {}
+    }
+}
+
+@Composable
+internal fun TitleGlassPanel(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalPopupGlassSource provides LocalBackgroundGlassSource.current,
+        androidx.compose.material3.LocalContentColor provides Color.White
+    ) {
+        LiquidPopupSurface(cornerRadius = 28.dp, tint = Color(0xFF141318).copy(alpha = .6f), content = content)
+    }
+}

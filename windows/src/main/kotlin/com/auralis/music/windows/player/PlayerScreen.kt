@@ -8,11 +8,11 @@ import com.kyant.backdrop.Backdrop
 import com.auralis.music.ui.i18n.desktopText
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.AnimatedContent
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,11 +61,12 @@ import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -74,7 +74,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -90,14 +89,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import coil3.compose.AsyncImage
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.desktop.playback.DesktopPlaybackController
 import com.auralis.music.desktop.playback.VlcAudioPlayer
@@ -287,16 +284,16 @@ internal fun PlayerScreen(
                                 Box(Modifier.weight(.65f)) {LyricsPanel(playback,lyrics)}
                                 HorizontalDivider()
                                 Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
-                            } else AnimatedContent(
-                                targetState = panel,
-                                modifier = Modifier.fillMaxSize(),
-                                transitionSpec = { fadeIn(tween(145)) togetherWith fadeOut(tween(95)) },
-                                label = "Player panel"
+                            } else PageHost(
+                                target = panel,
+                                motion = { _, _ -> PageMotion.Switch },
+                                reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                                modifier = Modifier.fillMaxSize()
                             ) { visiblePanel ->
                                 when (visiblePanel) {
                                     PlayerPanel.LYRICS -> LyricsPanel(playback, lyrics)
                                     PlayerPanel.QUEUE -> QueueView(playback, Modifier.padding(horizontal = 16.dp),
-                                        animateEntrance = true, songMenu = queueSongMenu)
+                                        animateEntrance = false, songMenu = queueSongMenu)
                                 }
                             }
                         }

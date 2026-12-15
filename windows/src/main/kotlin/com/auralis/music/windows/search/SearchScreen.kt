@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.hoverable
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,20 +21,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.animateContentSize
+import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,12 +43,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.auralis.music.ui.components.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +68,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.ui.search.LocalSearchUi
@@ -322,42 +320,56 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val results = state.results
-            when {
-                state.isSearching && results.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-                }
-                state.hasSubmitted && results.isNotEmpty() -> CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
-                    SearchResultsList(
-                        results = results,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                        query = state.query,
-                        searchFailed = state.searchFailed,
-                        onRetry = { state.search() },
+            val searchPhase = when {
+                state.isSearching && results.isEmpty() -> "loading"
+                state.hasSubmitted && results.isNotEmpty() -> "results"
+                state.hasSubmitted && state.searchFailed -> "error"
+                state.hasSubmitted -> "empty"
+                else -> "recent"
+            }
+            PageHost(
+                target = searchPhase,
+                motion = { _, _ -> PageMotion.Switch },
+                reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                modifier = Modifier.fillMaxSize()
+            ) { phase ->
+                when (phase) {
+                    "loading" -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                    }
+                    "results" -> CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
+                        SearchResultsList(
+                            results = results,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                            query = state.query,
+                            searchFailed = state.searchFailed,
+                            onRetry = { state.search() },
+                            currentTrackId = currentTrackId,
+                            isPlaying = isPlaying,
+                            onTrackClick = { track, list ->
+                                if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
+                            },
+                            onPlayNext = onPlayNext,
+                            onAddToQueue = onAddToQueue,
+                            onMenuClick = onMenuClick,
+                            onArtistClick = onOpenArtist,
+                            onPlaylistClick = onOpenAlbum
+                        )
+                    }
+                    "error" -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") { state.search() }
+                    "empty" -> CenteredMessage("No results for “${state.query}”")
+                    else -> SuggestionsOrRecent(
+                        state = state,
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
-                        onTrackClick = { track, list ->
+                        onPlay = { track, list ->
                             if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
                         },
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
-                        onMenuClick = onMenuClick,
-                        onArtistClick = onOpenArtist,
-                        onPlaylistClick = onOpenAlbum
+                        onMenuClick = onMenuClick
                     )
                 }
-                state.hasSubmitted && state.searchFailed -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") { state.search() }
-                state.hasSubmitted -> CenteredMessage("No results for “${state.query}”")
-                else -> SuggestionsOrRecent(
-                    state = state,
-                    currentTrackId = currentTrackId,
-                    isPlaying = isPlaying,
-                    onPlay = { track, list ->
-                        if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
-                    },
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onMenuClick = onMenuClick
-                )
             }
         }
     }

@@ -6,6 +6,8 @@ import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.OutlinedButton
 import com.auralis.music.ui.components.Switch
 
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -16,7 +18,6 @@ import com.auralis.music.data.datastore.LocalSettingsStores
 import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.PlayerSettings
-import com.auralis.music.ui.theme.CuratedPalettes
 import com.auralis.music.ui.theme.dynamicPrimary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -31,11 +32,16 @@ fun DesktopAudioSettings(onDismiss: () -> Unit) {
     val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
     val scope = rememberCoroutineScope()
     var showLossless by remember { mutableStateOf(false) }
-    if (showLossless) {
-        DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
-        return
-    }
-    SettingsPage("Player & audio", onDismiss) {
+    PageHost(
+        target = showLossless,
+        motion = { _, to -> if (to) PageMotion.Forward else PageMotion.Back },
+        reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+        modifier = Modifier.fillMaxWidth()
+    ) { inLossless ->
+        if (inLossless) {
+            DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
+        } else {
+            SettingsPage("Player & audio", onDismiss) {
         item { Choice("Streaming quality (next song)", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { choice -> scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(choice)) } } }
         item {
             val activeCount = lossless.sources.count { it.enabled }
@@ -84,6 +90,8 @@ fun DesktopAudioSettings(onDismiss: () -> Unit) {
         val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
         item { Text(desktopText(if (isMac) "Not implemented on macOS yet" else "Not implemented on Windows yet"), style = MaterialTheme.typography.titleMedium) }
         item { Text(desktopText("Skip silence, Android spatial audio, Bluetooth reconnection, system-mute detection and keeping the screen awake are not connected.")) }
+            }
+        }
     }
 }
 
@@ -274,8 +282,17 @@ private fun Choice(title: String, selected: String, options: List<String>, selec
             Text(desktopText("Choose ›"))
         }
     }
-    if (expanded) GlassPickerDialog(desktopText(title), options.map { it to desktopText(it) }, selected,
-        onDismiss = { expanded = false }, onSelect = { select(it) })
+    com.auralis.music.windows.AnimatedModalSlot(visible = expanded) { targetVisible, onExitComplete ->
+        GlassPickerDialog(
+            desktopText(title),
+            options.map { it to desktopText(it) },
+            selected,
+            visible = targetVisible,
+            onExitComplete = onExitComplete,
+            onDismiss = { expanded = false },
+            onSelect = { select(it) }
+        )
+    }
 }
 
 /** Pointer movement updates only this control; persist one value when the gesture ends. */

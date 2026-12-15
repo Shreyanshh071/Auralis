@@ -102,7 +102,7 @@ fun Modifier.combinedClickable(
     val source = remember { MutableInteractionSource() }
     TrackHover(source, enabled)
     secondaryClick(if (enabled) onLongClick else null)
-        .foundationCombinedClickable(source, androidx.compose.foundation.LocalIndication.current, enabled, onClickLabel, role, onLongClickLabel, onLongClick, onDoubleClick, onClick)
+        .foundationCombinedClickable(source, SmoothHoverIndication, enabled, onClickLabel, role, onLongClickLabel, onLongClick, onDoubleClick, onClick)
 }
 
 /** Runs [onClick] on a right-click (secondary button press). */

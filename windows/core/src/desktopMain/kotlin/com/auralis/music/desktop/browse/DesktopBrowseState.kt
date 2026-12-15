@@ -31,6 +31,8 @@ sealed interface BrowsePage {
 class DesktopBrowseState(
     private val repository: SearchRepository,
     private val scope: CoroutineScope,
+    private val knownArtist: (String) -> Artist? = { null },
+    private val hasSavedPhoto: suspend (String) -> Boolean = DesktopArtistPhotos::hasSavedPhoto,
     private val resolveArtistPhoto: suspend (ArtistPage) -> String? = DesktopArtistPhotos::resolve
 ) {
     val stack = mutableStateListOf<BrowsePage>()
@@ -89,15 +91,26 @@ class DesktopBrowseState(
     }
 
     fun openArtist(artist: Artist) {
-        val cached = artistPages[artist.name.lowercase()]
-        var current = BrowsePage.Artist((cached ?: ArtistPage(artist = artist)).withKnownPhoto(), isLoading = cached == null)
+        // Track menus often supply just a name. Reuse Home's verified channel and local portrait.
+        val known = knownArtist(artist.name)?.takeIf {
+            it.id.startsWith("UC") && (!artist.id.startsWith("UC") || artist.id == it.id)
+        }
+        val seed = known?.let { artist.copy(id = it.id, thumbnail = it.thumbnail ?: artist.thumbnail) } ?: artist
+        val cached = artistPages[artist.name.lowercase()]?.takeIf {
+            !seed.id.startsWith("UC") || seed.id == it.artist.id
+        }
+        fun ArtistPage.forDisplay(): ArtistPage {
+            val local = seed.thumbnail?.takeIf { it.startsWith("file:") && seed.id == this.artist.id }
+            return (if (local != null) copy(bannerUrl = local) else this).withKnownPhoto()
+        }
+        var current = BrowsePage.Artist((cached ?: ArtistPage(artist = seed)).forDisplay(), isLoading = cached == null)
         stack += current
         var upgradeStarted = false
-        fun upgradePhoto(page: ArtistPage) {
+        fun upgradePhoto(page: ArtistPage, verified: Boolean = false) {
             val key = page.artist.name.lowercase()
             // An overview with no catalogue cannot establish the identity of a same-named artist.
             if (upgradeStarted || artistPhotos.containsKey(key) ||
-                (page.topSongs.isEmpty() && page.albums.isEmpty() && page.singles.isEmpty())) return
+                (!verified && page.topSongs.isEmpty() && page.albums.isEmpty() && page.singles.isEmpty())) return
             upgradeStarted = true
             val request = photoRequests.getOrPut(key) { scope.async {
                 try { resolveArtistPhoto(page) }
@@ -122,18 +135,26 @@ class DesktopBrowseState(
             upgradePhoto(cached)
             return
         }
+        // A previously verified portrait can be decoded from Coil's disk cache while the
+        // channel search is still running. First-time matching still needs catalogue evidence.
         scope.launch {
-            val page = runCatching { LocalizedContent.run { repository.getArtistPage(artist) { preview ->
+            if (!upgradeStarted && runCatching { hasSavedPhoto(seed.name) }.getOrDefault(false) &&
+                stack.any { it === current }) {
+                upgradePhoto(current.page, verified = true)
+            }
+        }
+        scope.launch {
+            val page = runCatching { LocalizedContent.run { repository.getArtistPage(seed) { preview ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     replace({ it === current }) {
-                        BrowsePage.Artist(preview.withKnownPhoto(), isLoading = true).also { current = it }
+                        BrowsePage.Artist(preview.forDisplay(), isLoading = true).also { current = it }
                     }
                     upgradePhoto(preview)
                 }
             } } }.getOrNull()
             if (page != null && page.topSongs.isNotEmpty() && !page.isFallback && !page.catalogueIncomplete) artistPages[artist.name.lowercase()] = page
             replace({ it === current }) {
-                BrowsePage.Artist((page ?: current.page).withKnownPhoto(), isLoading = false,
+                BrowsePage.Artist((page ?: current.page).forDisplay(), isLoading = false,
                     loadFailed = page == null || page.topSongs.isEmpty() || page.isFallback).also { current = it }
             }
             if (page != null) upgradePhoto(page)

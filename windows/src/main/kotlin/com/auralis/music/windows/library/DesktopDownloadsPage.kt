@@ -2,13 +2,15 @@ package com.auralis.music.windows.library
 
 import com.auralis.music.ui.i18n.desktopText
 
-import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.FilledTonalButton
 import com.auralis.music.windows.frostedListSurface
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +19,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.Icons
@@ -293,10 +294,22 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                 }
             }
         }
-        if (entries.isEmpty()) {
+        val downloadView = when {
+            entries.isEmpty() -> "empty"
+            selected == null -> "folders"
+            else -> "folder:${selected}"
+        }
+        PageHost(
+            target = downloadView,
+            motion = { from, to -> if (from.startsWith("folder:") && to == "folders") PageMotion.Back else PageMotion.Forward },
+            reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { viewKey ->
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (viewKey == "empty") {
             Text(desktopText("No downloads yet"), style = MaterialTheme.typography.titleLarge)
             Text(desktopText("Download a song from its menu, or download a playlist from Playlist options."))
-        } else if (selected == null) {
+        } else if (viewKey == "folders") {
             Text(
                 "Downloaded Folders (${groups.size})",
                 style = MaterialTheme.typography.titleMedium,
@@ -339,8 +352,9 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                 }
             }
         } else {
-            val values = groups[selected].orEmpty().sortedBy { it.index }
-            val selectedGroupExternalCount = remember(values, directory) { downloads.countGroupFilesOutsideCurrentRoot(selected ?: "") }
+            val activeGroupId = viewKey.removePrefix("folder:")
+            val values = groups[activeGroupId].orEmpty().sortedBy { it.index }
+            val selectedGroupExternalCount = remember(values, directory, activeGroupId) { downloads.countGroupFilesOutsideCurrentRoot(activeGroupId) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     enabled = values.any(downloads::available),
@@ -358,7 +372,7 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                     FilledTonalButton(
                         enabled = !isTransferring,
                         onClick = {
-                            val gid = selected ?: return@FilledTonalButton
+                            val gid = activeGroupId
                             scope.launch {
                                 isTransferring = true
                                 try {
@@ -391,7 +405,7 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                     }
                 }
                 TextButton(
-                    onClick = { runCatching { selected?.let(downloads::removeGroup); selected = null }.onFailure { directoryMessage = it.message } }
+                    onClick = { runCatching { downloads.removeGroup(activeGroupId); selected = null }.onFailure { directoryMessage = it.message } }
                 ) {
                     Text(desktopText("Remove folder downloads"))
                 }
@@ -413,6 +427,8 @@ internal fun DesktopDownloadsPage(playback: DesktopPlaybackController?, back: ()
                         }
                     )
                 }
+            }
+        }
             }
         }
     }
@@ -619,9 +635,10 @@ private fun DownloadSongCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f, fill = false).alignByBaseline()
                         )
                         Text(
+                            modifier = Modifier.alignByBaseline(),
                             text = if (available) "· Saved" else "· ${entry.error ?: entry.status.lowercase().replaceFirstChar { it.titlecase() }}",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,

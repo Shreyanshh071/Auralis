@@ -2,18 +2,16 @@ package com.auralis.music.windows.settings
 
 import com.auralis.music.ui.components.reportTypingFocus
 
-import com.auralis.music.windows.player.BlurredArtworkBackground
-import com.auralis.music.windows.player.LocalArtworkBackdrop
-import com.auralis.music.windows.player.withArtworkSurfaces
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.ui.graphics.lerp
 
 import com.auralis.music.ui.i18n.desktopText
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
+import com.auralis.music.windows.notifyFirstOverlayDraw
+import com.auralis.music.windows.rememberOverlayMotion
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -21,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,14 +30,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
@@ -50,9 +48,13 @@ import com.auralis.music.domain.repository.HistoryRepository
 import com.auralis.music.domain.repository.SearchRepository
 import com.auralis.music.windows.discord.*
 import com.auralis.music.windows.recordPopupGlass
-import com.auralis.music.windows.update.DesktopReleases
-import com.auralis.music.windows.update.DesktopUpdater
-import com.auralis.music.windows.update.updateStatusText
+import com.auralis.music.windows.LocalBackgroundGlassSource
+import com.auralis.music.windows.player.LocalArtworkBackdrop
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import kotlinx.coroutines.*
 
 private val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
@@ -86,7 +88,8 @@ internal fun matchingSettingsTabs(query: String): List<SettingsTab> {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun DesktopSettingsDialog(stores: SettingsStores, history: HistoryRepository? = null, search: SearchRepository? = null,
-    hasActiveTrack: Boolean = false, discordControl: Any? = null, onDismiss: () -> Unit) {
+    hasActiveTrack: Boolean = false, discordControl: Any? = null,
+    visible: Boolean = true, onExitComplete: () -> Unit = {}, onDismiss: () -> Unit) {
     val size = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val position = remember {
@@ -95,68 +98,79 @@ fun DesktopSettingsDialog(stores: SettingsStores, history: HistoryRepository? = 
                 layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
         }
     }
-    Popup(popupPositionProvider = position, onDismissRequest = onDismiss,
+    Popup(popupPositionProvider = position, onDismissRequest = { if (visible) onDismiss() },
         properties = PopupProperties(focusable = true)) {
-        SettingsPopupOverlay(Modifier.size(with(density) { size.width.toDp() }, with(density) { size.height.toDp() }), onDismiss) {
+        SettingsPopupOverlay(
+            Modifier.size(with(density) { size.width.toDp() }, with(density) { size.height.toDp() }),
+            onDismiss = { if (visible) onDismiss() },
+            visible = visible,
+            onExitComplete = onExitComplete
+        ) {
             SettingsWindowContent(stores, history, search, discordControl, onDismiss)
         }
     }
 }
 
-/** Wait for a rendered popup frame before starting the entrance transition. */
+/** Wait for a rendered popup frame before starting the entrance transition, and fade/scale smoothly out on close. */
 @Composable
-internal fun SettingsPopupOverlay(modifier: Modifier = Modifier, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun SettingsPopupOverlay(
+    modifier: Modifier = Modifier,
+    onDismiss: () -> Unit,
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
+    content: @Composable () -> Unit
+) {
     com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
     val focus = remember { FocusRequester() }
-    val opening = remember { Animatable(0f) }
-    val firstDraw = remember { CompletableDeferred<Unit>() }
+    val opening = rememberOverlayMotion(
+        visible = visible,
+        enterDurationMs = 260,
+        exitDurationMs = 150,
+        waitForFirstDraw = true,
+        onExitComplete = onExitComplete
+    )
     val settingsGlass = com.auralis.music.windows.rememberPopupGlassSource()
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(Unit) {
-        firstDraw.await()
-        withFrameNanos { }
-        opening.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
-    }
+    LaunchedEffect(visible) { if (visible) runCatching { focus.requestFocus() } }
     BoxWithConstraints(modifier.onPreviewKeyEvent {
         if (it.key == Key.Escape) {
-            if (it.type == KeyEventType.KeyUp) onDismiss()
+            if (visible && it.type == KeyEventType.KeyUp) onDismiss()
             true
         } else false
-    }.focusRequester(focus).focusable().drawWithContent {
-        drawContent()
-        firstDraw.complete(Unit)
+    }.focusRequester(focus).focusable().notifyFirstOverlayDraw(opening)
     // Glass popups opened from Settings sample Settings itself, not the page behind the overlay.
-    }.recordPopupGlass(settingsGlass), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = opening.value }
-            .background(Color.Black.copy(alpha = .58f))
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss))
+    .recordPopupGlass(settingsGlass), contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = .58f * opening.value) }
+            .clickable(remember { MutableInteractionSource() }, indication = null) { if (visible) onDismiss() })
         val scheme = MaterialTheme.colorScheme
         val dark = scheme.surface.luminance() < .5f
-        val opaqueScheme = scheme.copy(
-            surface = if (dark) Color(0xFF1C1B20) else Color(0xFFFAF9FC),
-            surfaceContainerLow = if (dark) Color(0xFF17161B) else Color(0xFFF1F0F5),
-            surfaceContainer = if (dark) Color(0xFF27262D) else Color(0xFFEFEDF3),
-            surfaceContainerHigh = if (dark) Color(0xFF302F37) else Color(0xFFE6E3ED),
-            surfaceContainerHighest = if (dark) Color(0xFF393740) else Color(0xFFDED9E5)
+        val artwork = LocalArtworkBackdrop.current
+        val source = LocalBackgroundGlassSource.current?.takeIf { artwork != null }
+        val wash = if (dark) Color.Black.copy(alpha = .37f) else Color.White.copy(alpha = .76f)
+        val sidebar = if (dark) Color.Black.copy(alpha = .18f) else Color.White.copy(alpha = .32f)
+        DisposableEffect(source) {
+            source?.users?.let { it.intValue++ }
+            onDispose { source?.users?.let { it.intValue-- } }
+        }
+        val popupScheme = scheme.copy(
+            surface = if (dark) Color(0xFF232528) else Color(0xFFF5F6F7),
+            surfaceContainerLow = if (artwork != null) sidebar else if (dark) Color(0xFF1C1E21) else Color(0xFFECEEF1),
+            surfaceContainer = scheme.onSurface.copy(alpha = .09f),
+            surfaceContainerHigh = if (dark) Color(0xFF34373C) else Color(0xFFE9EBEE),
+            surfaceContainerHighest = if (dark) Color(0xFF3D4045) else Color(0xFFE0E3E7),
+            onSurface = if (dark) Color(0xFFF1F2F4) else Color(0xFF25282D),
+            onSurfaceVariant = if (dark) Color(0xFFBCC0C6) else Color(0xFF555C66),
+            outlineVariant = if (dark) Color(0xFF50555D) else Color(0xFFBFC5CD)
         )
-        // With an artwork background the panel shows the same song-synced field as the app.
-        // Dialog containers (High/Highest) stay opaque, only washed with the song's colour.
-        val backdrop = LocalArtworkBackdrop.current
-        val artworkTint = if (dark) Color(0xFF101010) else Color(0xFFF6F6F6)
-        val songWash by animateColorAsState(backdrop?.palette?.primary ?: scheme.primary, tween(600))
-        val popupScheme = if (backdrop == null) opaqueScheme else scheme.withArtworkSurfaces(artworkTint).copy(
-            surfaceContainerHigh = lerp(opaqueScheme.surfaceContainerHigh, songWash, .10f),
-            surfaceContainerHighest = lerp(opaqueScheme.surfaceContainerHighest, songWash, .12f))
         val panelWidth = minOf(1080.dp, (maxWidth - 48.dp).coerceAtLeast(1.dp))
         val panelHeight = minOf(760.dp, (maxHeight - 48.dp).coerceAtLeast(1.dp))
         MaterialTheme(colorScheme = popupScheme) {
         CompositionLocalProvider(
-            com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, dialog -> SettingsOptionPopup(dismiss, dialog) },
+            com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, dialog -> SettingsOptionPopup(dismiss, content = dialog) },
             com.auralis.music.windows.LocalPopupGlassSource provides settingsGlass,
             LocalScrollbarStyle provides LocalScrollbarStyle.current.copy(
             thickness = 4.dp,
-            unhoverColor = scheme.onSurface.copy(alpha = .20f),
-            hoverColor = scheme.onSurface.copy(alpha = .40f)
+            unhoverColor = popupScheme.onSurface.copy(alpha = .20f),
+            hoverColor = popupScheme.onSurface.copy(alpha = .40f)
         )) {
         Surface(
             Modifier.size(panelWidth, panelHeight)
@@ -168,16 +182,26 @@ internal fun SettingsPopupOverlay(modifier: Modifier = Modifier, onDismiss: () -
                 }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
             shape = MaterialTheme.shapes.large,
-            color = if (backdrop == null) popupScheme.surface else artworkTint,
+            color = popupScheme.surface,
             contentColor = popupScheme.onSurface,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = .55f)),
+            border = BorderStroke(1.dp, popupScheme.outlineVariant.copy(alpha = .55f)),
             shadowElevation = 24.dp
         ) {
-            if (backdrop == null) content() else Box(Modifier.fillMaxSize()) {
-                BlurredArtworkBackground(backdrop.artwork, blurRadius = 48.dp, brightness = .68f, artworkScale = 1.10f)
-                val tintAmount = DesktopPreferences.store.number("backgroundTint", 0.0).toFloat().coerceIn(0f, .4f)
-                Box(Modifier.matchParentSize().background(scheme.primary.copy(alpha = tintAmount)))
-                Box(Modifier.fillMaxSize().background(popupScheme.surface)) { content() }
+            if (artwork == null) content() else {
+                var origin by remember { mutableStateOf(Offset.Zero) }
+                // Sample only the app background at the panel's window coordinates.
+                Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }
+                    .drawBehind {
+                        if (source != null && source.ready.value && source.frame.longValue > 0L) {
+                            val offset = source.origin - origin
+                            translate(offset.x, offset.y) { drawLayer(source.layer) }
+                        } else {
+                            val palette = artwork.palette
+                            drawRect(androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(palette.primary, palette.secondary, palette.tertiary)))
+                        }
+                        drawRect(wash)
+                    }) { content() }
             }
         }
         }
@@ -223,12 +247,27 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
             Column(Modifier.fillMaxWidth().verticalScroll(navScroll), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 matches.forEach { tab ->
                     val active = selected == tab
+                    val rowBg by animateColorAsState(
+                        if (active) MaterialTheme.colorScheme.primary.copy(alpha = .13f) else Color.Transparent,
+                        tween(160),
+                        label = "settingsTabBg"
+                    )
+                    val rowTint by animateColorAsState(
+                        if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tween(160),
+                        label = "settingsTabIcon"
+                    )
+                    val rowLabel by animateColorAsState(
+                        if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tween(160),
+                        label = "settingsTabLabel"
+                    )
                     SettingsHoverSurface(onClick = { selected = tab; jump = null; filter = "" }, shape = RoundedCornerShape(10.dp),
-                        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = .13f) else Color.Transparent,
-                        contentColor = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) {
+                        color = rowBg,
+                        contentColor = rowLabel) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(tab.icon, null, Modifier.size(18.dp), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(tab.icon, null, Modifier.size(18.dp), tint = rowTint)
                             Text(tab.label, style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
@@ -256,35 +295,49 @@ internal fun SettingsWindowContent(stores: SettingsStores, history: HistoryRepos
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
-            if (searching) SettingsSearchResults(results, ::open)
-            else CompositionLocalProvider(LocalSettingJump provides jump) { if (displayed == SettingsTab.DISCORD) {
-                val config by DiscordCardPreferences.store.settings.collectAsState()
-                val presence = discordControl as? WindowsDiscordPresence
-                val now = presence?.now?.collectAsState()?.value ?: DiscordNow()
-                val status = presence?.status?.collectAsState()?.value ?: "Open Discord desktop to connect."
-                DiscordSettingsContent(config, now, status, DiscordCardPreferences.store::update, DiscordCardPreferences.store::reset, onDismiss, embedded = true)
-            } else key(displayed) {
-                val scroll = rememberScrollState()
-                val entrance = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { entrance.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
-                Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = entrance.value }) {
-                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    when (displayed) {
-                        SettingsTab.GENERAL -> GeneralPane(stores)
-                        SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
-                        SettingsTab.PLAYBACK -> PlaybackPane(stores)
-                        SettingsTab.HOTKEYS -> HotkeysPane()
-                        SettingsTab.DATA -> DataPane(stores)
-                        SettingsTab.UPDATES -> UpdatesPane()
-                        SettingsTab.ABOUT -> AboutPane(onCheckForUpdates = { selected = SettingsTab.UPDATES; jump = null })
-                        SettingsTab.CONTENT -> ContentSettingsPane(stores.content)
-                        SettingsTab.PRIVACY -> PrivacySettingsPane(stores.privacy, history, search)
-                        else -> Unit
+            val reducedSettingsMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
+            PageHost(
+                target = if (searching) "search" else "tab:${displayed.name}",
+                motion = { _, _ -> PageMotion.Switch },
+                reduced = reducedSettingsMotion,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { pane ->
+                if (pane == "search") {
+                    Column(Modifier.fillMaxSize()) { SettingsSearchResults(results, ::open) }
+                } else {
+                    val tab = SettingsTab.valueOf(pane.removePrefix("tab:"))
+                    CompositionLocalProvider(LocalSettingJump provides jump) {
+                        if (tab == SettingsTab.DISCORD) {
+                            val config by DiscordCardPreferences.store.settings.collectAsState()
+                            val presence = discordControl as? WindowsDiscordPresence
+                            val now = presence?.now?.collectAsState()?.value ?: DiscordNow()
+                            val status = presence?.status?.collectAsState()?.value ?: "Open Discord desktop to connect."
+                            Column(Modifier.fillMaxSize()) {
+                                DiscordSettingsContent(config, now, status, DiscordCardPreferences.store::update, DiscordCardPreferences.store::reset, onDismiss, embedded = true)
+                            }
+                        } else {
+                            val scroll = rememberScrollState()
+                            Box(Modifier.fillMaxSize()) {
+                                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                                    when (tab) {
+                                        SettingsTab.GENERAL -> GeneralPane(stores)
+                                        SettingsTab.APPEARANCE -> { DesktopAppearanceExtras(); AppearanceSettingsPane(stores.appearance) }
+                                        SettingsTab.PLAYBACK -> PlaybackPane(stores)
+                                        SettingsTab.HOTKEYS -> HotkeysPane()
+                                        SettingsTab.DATA -> DataPane(stores)
+                                        SettingsTab.UPDATES -> UpdatesPane()
+                                        SettingsTab.ABOUT -> AboutPane(onCheckForUpdates = { selected = SettingsTab.UPDATES; jump = null })
+                                        SettingsTab.CONTENT -> ContentSettingsPane(stores.content)
+                                        SettingsTab.PRIVACY -> PrivacySettingsPane(stores.privacy, history, search)
+                                        else -> Unit
+                                    }
+                                }
+                                VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).padding(vertical = 8.dp).fillMaxHeight())
+                            }
+                        }
                     }
                 }
-                VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).padding(vertical = 8.dp).fillMaxHeight())
-                }
-            } }
+            }
         }
     }
     }
@@ -325,28 +378,33 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val scheme = MaterialTheme.colorScheme
-    BasicTextField(value, onValueChange, singleLine = true, interactionSource = interactions,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        modifier = Modifier.fillMaxWidth().height(40.dp)
-            .reportTypingFocus()
-            // Enter opens the first result.
-            .onPreviewKeyEvent { if (it.key == Key.Enter && it.type == KeyEventType.KeyDown) { onSubmit(); true } else false }
-            .background(scheme.surfaceContainer, RoundedCornerShape(10.dp))
-            .border(1.dp, if (focused) scheme.primary.copy(alpha = .65f) else scheme.outlineVariant.copy(alpha = .5f), RoundedCornerShape(10.dp)),
-        decorationBox = { input ->
-            Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(desktopText("Search settings"), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    input()
+    Box {
+        if (com.auralis.music.ui.glass.Vitro.enabled) {
+            com.auralis.music.windows.TitleGlass(Modifier.matchParentSize(), 10.dp, focused)
+        }
+        BasicTextField(value, onValueChange, singleLine = true, interactionSource = interactions,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            modifier = Modifier.fillMaxWidth().height(40.dp)
+                .reportTypingFocus()
+                // Enter opens the first result.
+                .onPreviewKeyEvent { if (it.key == Key.Enter && it.type == KeyEventType.KeyDown) { onSubmit(); true } else false }
+                .background(if (com.auralis.music.ui.glass.Vitro.enabled) scheme.surfaceContainer.copy(alpha = .23f) else scheme.surfaceContainer, RoundedCornerShape(10.dp))
+                .border(1.dp, if (focused) scheme.primary.copy(alpha = .65f) else scheme.outlineVariant.copy(alpha = .5f), RoundedCornerShape(10.dp)),
+            decorationBox = { input ->
+                Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f)) {
+                        if (value.isEmpty()) Text(desktopText("Search settings"), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        input()
+                    }
+                    if (value.isNotEmpty()) Box(Modifier.size(24.dp).clickable { onValueChange("") }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Close, desktopText("Clear search"), Modifier.size(14.dp))
+                    }
                 }
-                if (value.isNotEmpty()) Box(Modifier.size(24.dp).clickable { onValueChange("") }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Close, desktopText("Clear search"), Modifier.size(14.dp))
-                }
-            }
-        })
+            })
+    }
 }
 
 @Composable private fun GeneralPane(stores: SettingsStores) {
@@ -367,23 +425,23 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     val languages = remember { listOf("" to "System default") + DesktopAppLanguage.available().map {
         it to java.util.Locale.forLanguageTag(it).getDisplayName(java.util.Locale.forLanguageTag(it))
     } }
-    SettingsGroup("Language") {
+    SettingsGroup("Language", Icons.Outlined.Translate) {
         SettingSearchableChoice("App language", "Applies to translated app text", language, DesktopAppLanguage.currentLabel(),
             languages) {
             DesktopAppLanguage.apply(it)
         }
     }
-    SettingsGroup("Activity") {
+    SettingsGroup("Activity", Icons.Outlined.History) {
         com.auralis.music.windows.connect.DesktopConnect.current?.takeIf { it.deviceSyncAvailable }?.let { connect ->
             val enabled = connect.deviceSyncEnabled.collectAsState().value
             SettingToggle("Device Sync", "Control playback across your devices", checked = enabled, onChecked = connect::setDeviceSyncEnabled)
         }
         SettingToggle("Play history", if (isMac) "Record songs played on this Mac" else "Record songs played on this PC", !privacy.pauseListenHistory) { scope.launch { stores.privacy.setPauseListenHistory(!it) } }
     }
-    SettingsGroup("System") {
+    SettingsGroup("System", Icons.Outlined.DesktopWindows) {
         SettingToggle("Close to system tray", "Keep playing when the window is closed", system.closeToTray) { DesktopSystemPreferences.store.update { s -> s.copy(closeToTray = it) } }
         SettingToggle("Song notifications", "Show the next song while Auralis is in the background", system.songNotifications) { DesktopSystemPreferences.store.update { s -> s.copy(songNotifications = it) } }
-        if (system.songNotifications) TextButton(enabled = !testingNotification, onClick = {
+        if (system.songNotifications) TextButton(modifier = Modifier.padding(start = 6.dp), enabled = !testingNotification, onClick = {
             testingNotification = true
             scope.launch {
                 try {
@@ -402,25 +460,26 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
             if (autostart) SettingToggle("Start minimized", "Only for automatic startup; opening Auralis normally shows its window", prefs.bool("startMinimized")) { prefs.set("startMinimized", it) }
             SettingToggle("System title bar", "Use Windows window decorations", prefs.bool("systemTitlebar")) { prefs.set("systemTitlebar", it) }
         }
-        if (error.isNotEmpty()) Text(desktopText(error), color = MaterialTheme.colorScheme.error)
+        if (error.isNotEmpty()) Text(desktopText(error), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
     }
 }
 
 @Composable private fun DesktopAppearanceExtras() {
     val pickerScope = rememberCoroutineScope()
     val prefs = DesktopPreferences.store; val revision by prefs.changes.collectAsState()
-    SettingsGroup("Interface") {
+    SettingsGroup("Interface", Icons.Outlined.Tune) {
         SettingSlider("Interface zoom", prefs.number("zoom", 1.0).toFloat(), .75f..1.5f, { "${(it*100).toInt()}%" }) { prefs.set("zoom", it.toDouble()) }
         SettingSlider("Corner roundness", prefs.number("roundness",12.0).toFloat(), 0f..28f, { "${it.toInt()} dp" }) { prefs.set("roundness",it.toDouble()) }
-        SettingToggle("Open player on play", "Expand the main player when a new playback session starts", prefs.bool("openPlayer")) { prefs.set("openPlayer", it) }
         SettingSlider("Background tint",prefs.number("backgroundTint",0.0).toFloat(),0f..0.4f,{"${(it*100).toInt()}%"}) {prefs.set("backgroundTint",it.toDouble())}
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+        SettingToggle("Open player on play", "Expand the main player when a new playback session starts", prefs.bool("openPlayer")) { prefs.set("openPlayer", it) }
         SettingToggle("Stage player", "Show cover and lyrics side by side in the main player",prefs.bool("stagePlayer",true)) {prefs.set("stagePlayer",it)}
         SettingToggle("Tabbed player", "Switch between lyrics and queue; turn off to show both",prefs.bool("tabbedPlayer",true)) {prefs.set("tabbedPlayer",it)}
     }
-    SettingsGroup("Immersive mode") {
+    SettingsGroup("Immersive mode", Icons.Outlined.Fullscreen) {
         com.auralis.music.windows.immersive.ImmersiveSettings()
     }
-    SettingsGroup("Typography") {
+    SettingsGroup("Typography", Icons.Outlined.TextFields) {
         val fonts by produceState(listOf("Default"), revision.optInt("fontRevision")) {
             value = withContext(Dispatchers.IO) {
                 listOf("Default") + java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toList()
@@ -440,7 +499,6 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
                 prefs.set("fontRevision",revision.optInt("fontRevision")+1);message="Loaded ${font.family}. Choose it from Body or Heading font."
             }
         }.onFailure {message=it.message.orEmpty()}}}
-        Text(desktopText("Fonts apply throughout the app. Theme and player controls below preserve your current choices."), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -449,94 +507,169 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     val prefs = DesktopPreferences.store; val revision by prefs.changes.collectAsState()
     val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
     var showLossless by remember { mutableStateOf(false) }
-    if (showLossless) {
-        Box(Modifier.fillMaxWidth().height(540.dp)) {
-            DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
-        }
-        return
-    }
-    SettingsGroup("Audio") {
-        SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
-        val activeCount = lossless.sources.count { it.enabled }
-        SettingAction(
-            "Lossless Audio (FLAC)",
-            if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
-            else "Connect your own source or server • Setup Guide",
-            if (lossless.enabled && activeCount > 0) "Manage" else "Setup"
-        ) { showLossless = true }
-        SettingToggle("Normalize volume", "VLC volume normalization, applied when the next song starts", prefs.bool("normalize")) { prefs.set("normalize", it) }
-        SettingToggle("Autoplay", "Continue with recommendations when the queue ends", settings.autoLoadMore) { scope.launch { stores.settings.setAutoLoadMore(it) } }
-        SettingToggle("Preload next song", "Resolve the upcoming audio stream in advance", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } }
-        SettingSlider("Crossfade (experimental)",prefs.number("crossfadeSeconds",0.0).toFloat(),0f..12f,{if(it<.1f) desktopText("Off") else "%.1f".format(it) + " " + desktopText("Seconds")}) {prefs.set("crossfadeSeconds",it.toDouble())}
-        Text(desktopText("Crossfade is suspended in Listen Together rooms. Preloading helps the next stream start before the outgoing song ends."),style=MaterialTheme.typography.bodySmall)
-        SettingSlider("Playback speed", settings.playbackRate, .5f..2f, { "%.2f×".format(it) }) { scope.launch { stores.settings.setPlaybackRate(it) } }
-    }
-    SettingsGroup("Queue") {
-        SettingToggle("Prevent duplicates", "Do not add the same song twice to the upcoming queue", prefs.bool("preventDuplicates",true)) { prefs.set("preventDuplicates",it) }
-        SettingToggle("Shuffle whole queue", "When shuffling, include earlier songs while retaining the current track", prefs.bool("shuffleWholeQueue")) { prefs.set("shuffleWholeQueue",it) }
-    }
-    SettingsGroup("Search") {
-        SettingToggle("Hide music videos in search", "Show audio recordings instead of video results on your next search",prefs.bool("hideVideos")) {prefs.set("hideVideos",it)}
-    }
-    SettingsBlockedArtistsSection()
+    PageHost(
+        target = showLossless,
+        motion = { _, to -> if (to) PageMotion.Forward else PageMotion.Back },
+        reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+        modifier = Modifier.fillMaxWidth()
+    ) { inLossless ->
+        if (inLossless) {
+            Box(Modifier.fillMaxWidth().height(540.dp)) {
+                DesktopLosslessSourcesPage(onDismiss = { showLossless = false })
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                SettingsGroup("Audio", Icons.Outlined.Headphones) {
+                    SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
+                    val activeCount = lossless.sources.count { it.enabled }
+                    SettingAction(
+                        "Lossless Audio (FLAC)",
+                        if (lossless.enabled && activeCount > 0) "Active • $activeCount source${if (activeCount == 1) "" else "s"} connected"
+                        else "Connect your own source or server • Setup Guide",
+                        if (lossless.enabled && activeCount > 0) "Manage" else "Setup"
+                    ) { showLossless = true }
+                    SettingToggle("Normalize volume", "VLC volume normalization, applied when the next song starts", prefs.bool("normalize")) { prefs.set("normalize", it) }
+                    SettingToggle("Autoplay", "Continue with recommendations when the queue ends", settings.autoLoadMore) { scope.launch { stores.settings.setAutoLoadMore(it) } }
+                    SettingToggle("Preload next song", "Resolve the upcoming audio stream in advance", settings.gaplessPlayback) { scope.launch { stores.settings.setGaplessPlayback(it) } }
+                    SettingSlider("Crossfade (experimental)",prefs.number("crossfadeSeconds",0.0).toFloat(),0f..12f,{if(it<.1f) desktopText("Off") else "%.1f".format(it) + " " + desktopText("Seconds")}) {prefs.set("crossfadeSeconds",it.toDouble())}
+                    SettingsNote("Crossfade is suspended in Listen Together rooms. Preloading helps the next stream start before the outgoing song ends.")
+                    SettingSlider("Playback speed", settings.playbackRate, .5f..2f, { "%.2f×".format(it) }) { scope.launch { stores.settings.setPlaybackRate(it) } }
+                }
+                SettingsGroup("Queue", Icons.AutoMirrored.Outlined.QueueMusic) {
+                    SettingToggle("Prevent duplicates", "Do not add the same song twice to the upcoming queue", prefs.bool("preventDuplicates",true)) { prefs.set("preventDuplicates",it) }
+                    SettingToggle("Shuffle whole queue", "When shuffling, include earlier songs while retaining the current track", prefs.bool("shuffleWholeQueue")) { prefs.set("shuffleWholeQueue",it) }
+                }
+                SettingsGroup("Search", Icons.Outlined.Search) {
+                    SettingToggle("Hide music videos in search", "Show audio recordings instead of video results on your next search",prefs.bool("hideVideos")) {prefs.set("hideVideos",it)}
+                }
+                SettingsBlockedArtistsSection()
 
-    LyricsProviderOrder()
-    ContentSettingsPane(stores.content)
+                LyricsProviderOrder()
+                ContentSettingsPane(stores.content)
+            }
+        }
+    }
 }
 
 @Composable private fun HotkeysPane() {
     val prefs = DesktopPreferences.store; val revision by prefs.changes.collectAsState()
     val errors by DesktopGlobalHotkeys.errors.collectAsState()
-    SettingToggle("Enable global hotkeys", "Works outside Auralis. Conflicts are reported beside each binding.", prefs.bool("hotkeysEnabled")) { prefs.set("hotkeysEnabled",it) }
-    if (prefs.bool("hotkeysEnabled")) hotkeyActions.forEach { action ->
-        var draft by remember(action.id) { mutableStateOf(prefs.text("hotkey.${action.id}",action.default)) }
-        var error by remember { mutableStateOf("") }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) { Text(desktopText(action.title)); Text(desktopText(error.ifBlank { errors[action.id].orEmpty() }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            OutlinedTextField(draft, { draft=it }, Modifier.width(220.dp).reportTypingFocus(), singleLine=true)
-            TextButton({ runCatching {
-                if (draft.isNotBlank()) { val parsed = parseHotkey(draft); require(hotkeyActions.filter { it.id != action.id }.none { other ->
-                    runCatching { parseHotkey(prefs.text("hotkey.${other.id}",other.default)) == parsed }.getOrDefault(false) }) { "Binding already assigned." } }
-                prefs.set("hotkey.${action.id}", draft); error=""
-            }.onFailure { error=it.message.orEmpty() } }) { Text(desktopText("Apply")) }
+    val enabled = remember(revision) { prefs.bool("hotkeysEnabled") }
+    SettingsGroup("Global hotkeys", Icons.Outlined.Keyboard) {
+        SettingToggle("Enable global hotkeys", "Works outside Auralis. Conflicts are reported beside each binding.", enabled) {
+            prefs.set("hotkeysEnabled", it)
+        }
+        if (enabled) SettingsNote(if (isMac) "Examples: ⌥+⌘+P, ⇧+⌘+F9. Clear a field and Apply to remove a binding."
+            else "Examples: Ctrl+Alt+P, Ctrl+Shift+F9. Clear a field and Apply to remove a binding.")
+    }
+    SettingsGroup("Shortcuts", Icons.Outlined.KeyboardCommandKey) {
+        hotkeyActions.forEach { action ->
+            val saved = remember(revision, action.id) { prefs.text("hotkey.${action.id}", action.default) }
+            if (!enabled) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(desktopText(action.title), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    com.auralis.music.windows.DesktopBadge(
+                        saved.ifBlank { desktopText("Off") },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        background = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                return@forEach
+            }
+            var draft by remember(action.id, saved) { mutableStateOf(saved) }
+            var error by remember(action.id, saved) { mutableStateOf("") }
+            val issue = error.ifBlank { errors[action.id].orEmpty() }
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                val label: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier) {
+                        Text(desktopText(action.title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        if (issue.isNotBlank()) Text(desktopText(issue), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                val controls: @Composable (Modifier) -> Unit = { modifier ->
+                    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingsInput(draft, { draft = it; error = "" }, Modifier.weight(1f))
+                        SettingPillButton(desktopText("Apply"), enabled = draft != saved) {
+                            runCatching {
+                                if (draft.isNotBlank()) {
+                                    val parsed = parseHotkey(draft)
+                                    require(hotkeyActions.none { other ->
+                                        other.id != action.id && runCatching {
+                                            parseHotkey(prefs.text("hotkey.${other.id}", other.default)) == parsed
+                                        }.getOrDefault(false)
+                                    }) { "Binding already assigned." }
+                                }
+                                prefs.set("hotkey.${action.id}", draft)
+                                error = ""
+                            }.onFailure { error = it.message.orEmpty() }
+                        }
+                    }
+                }
+                if (maxWidth < 500.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        label(Modifier.fillMaxWidth())
+                        controls(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        label(Modifier.weight(1f))
+                        controls(Modifier.width(320.dp))
+                    }
+                }
+            }
         }
     }
-    val hotkeyExamples = if (isMac) "Examples: ⌥+⌘+P, ⇧+⌘+F9. Clear a field and Apply to remove a binding."
-        else "Examples: Ctrl+Alt+P, Ctrl+Shift+F9. Clear a field and Apply to remove a binding."
-    Text(desktopText(hotkeyExamples), style=MaterialTheme.typography.bodySmall)
-    TextButton({ hotkeyActions.forEach { prefs.set("hotkey.${it.id}",it.default) } }) { Text(desktopText("Reset bindings")) }
+    Row(Modifier.fillMaxWidth().settingJumpTarget("Reset bindings"), horizontalArrangement = Arrangement.End) {
+        SettingPillButton(desktopText("Reset bindings")) {
+            hotkeyActions.forEach { prefs.set("hotkey.${it.id}", it.default) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsInput(value: String, onChange: (String) -> Unit, modifier: Modifier, placeholder: String = "") {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(10.dp)
+    BasicTextField(value, onChange, modifier.reportTypingFocus(), singleLine = true,
+        interactionSource = interactions, textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink),
+        cursorBrush = SolidColor(ink), decorationBox = { input ->
+            Box(Modifier.fillMaxWidth().background(ink.copy(alpha = .07f), shape)
+                .border(1.dp, ink.copy(alpha = if (focused) .55f else .09f), shape)
+                .padding(horizontal = 12.dp, vertical = 10.dp)) {
+                if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = ink.copy(alpha = .65f))
+                input()
+            }
+        })
 }
 
 @Composable private fun DataPane(stores:SettingsStores) {
     val content by stores.content.settingsFlow.collectAsState(ContentSettings()); val scope=rememberCoroutineScope()
     var proxy by remember(content.proxyUrl) { mutableStateOf(content.proxyUrl) }
     var proxyMessage by remember { mutableStateOf<String?>(null) }
-    SettingsGroup("Network") {
+    SettingsGroup("Network", Icons.Outlined.Public) {
         SettingToggle("Use proxy", "New connections use this proxy", content.proxyEnabled) { scope.launch { stores.content.update { s -> s.copy(proxyEnabled = it) } } }
         SettingChoice("Proxy type", selected = content.proxyType.name, options = ProxyType.entries.map { it.name }) { scope.launch { stores.content.update { s -> s.copy(proxyType = ProxyType.valueOf(it)) } } }
-        // The address and its Save share one card, like the rows above.
-        DataCard {
-            Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(desktopText("Proxy address"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .06f))
-                    .border(1.dp, Color.White.copy(alpha = .10f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    if (proxy.isEmpty()) Text("host:port", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f))
-                    BasicTextField(proxy, { proxy = it; proxyMessage = null }, Modifier.fillMaxWidth().reportTypingFocus(), singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(desktopText("Proxy address"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsInput(proxy, { proxy = it; proxyMessage = null }, Modifier.weight(1f), "host:port")
+                SettingPillButton(desktopText("Save")) {
+                    if (com.auralis.music.data.network.ContentProxy.parseHostPort(proxy) != null) {
+                        scope.launch { stores.content.update { it.copy(proxyUrl = proxy) }; proxyMessage = "Proxy saved." }
+                    } else proxyMessage = "Enter a valid host and port."
                 }
-                proxyMessage?.let { Text(desktopText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             }
-            OutlinedButton({
-                if (com.auralis.music.data.network.ContentProxy.parseHostPort(proxy) != null) {
-                    scope.launch { stores.content.update { it.copy(proxyUrl = proxy) }; proxyMessage = "Proxy saved." }
-                } else proxyMessage = "Enter a valid host and port."
-            }) { Text(desktopText("Save")) }
+            proxyMessage?.let { Text(desktopText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         }
     }
     val downloads=com.auralis.music.desktop.library.DesktopDownloads.instance; val root by downloads.rootDirectory.collectAsState()
     var folderMessage by remember { mutableStateOf<String?>(null) }
-    SettingsGroup("Downloads") {
+    SettingsGroup("Downloads", Icons.Outlined.FolderOpen) {
         DataCard {
             DataIcon(Icons.Outlined.FolderOpen)
             Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -556,7 +689,7 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
             }
         }
     }
-    SettingsGroup("Caches") {
+    SettingsGroup("Caches", Icons.Outlined.Storage) {
         var refresh by remember { mutableStateOf(0) }; var cacheMessage by remember { mutableStateOf<String?>(null) }
         val bytes by produceState<Long?>(null, refresh) {
             value = withContext(Dispatchers.IO) { DesktopCaches.imageBytes() + DesktopCaches.lyricsBytes() }
@@ -579,6 +712,7 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     DesktopSettingsBackupSection(stores)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DesktopSettingsBackupSection(stores: SettingsStores) {
     val scope = rememberCoroutineScope()
@@ -588,7 +722,7 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
     var statusError by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<com.auralis.music.domain.model.SettingsBackupPayload?>(null) }
 
-    SettingsGroup("Settings backup & restore") {
+    SettingsGroup("Settings backup & restore", Icons.Outlined.SaveAlt) {
         SettingToggle(
             "Include API keys & sources",
             if (includeSecrets) "Includes AI keys, Spicy Lyrics key, proxy logins, and Lossless sources. Keep the file private."
@@ -609,61 +743,63 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
                     }
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            runCatching {
-                                val file = com.auralis.music.ui.components.WindowsFilePicker.choose(
-                                    title = "Export Auralis settings backup",
-                                    save = true,
-                                    filterName = "Auralis Settings Backup (*.json)",
-                                    pattern = "*.json",
-                                    defaultName = DesktopSettingsBackupManager.defaultBackupFilename(),
-                                    defaultExtension = "json"
-                                ) ?: return@runCatching null
-                                DesktopSettingsBackupManager.writeToFile(stores, file, includeSecrets).getOrThrow() to file.name
-                            }.onSuccess { result ->
-                                if (result != null) {
-                                    val (summary, name) = result
-                                    statusError = false
-                                    statusMessage = "Backed up ${summary.totalEntries} settings across ${summary.sectionLabels.size} sections to $name."
-                                }
-                            }.onFailure { err ->
-                                statusError = true
-                                statusMessage = err.message ?: "Export failed."
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        runCatching {
+                            val file = com.auralis.music.ui.components.WindowsFilePicker.choose(
+                                title = "Export Auralis settings backup",
+                                save = true,
+                                filterName = "Auralis Settings Backup (*.json)",
+                                pattern = "*.json",
+                                defaultName = DesktopSettingsBackupManager.defaultBackupFilename(),
+                                defaultExtension = "json"
+                            ) ?: return@runCatching null
+                            DesktopSettingsBackupManager.writeToFile(stores, file, includeSecrets).getOrThrow() to file.name
+                        }.onSuccess { result ->
+                            if (result != null) {
+                                val (summary, name) = result
+                                statusError = false
+                                statusMessage = "Backed up ${summary.totalEntries} settings across ${summary.sectionLabels.size} sections to $name."
                             }
-                            busy = false
+                        }.onFailure { err ->
+                            statusError = true
+                            statusMessage = err.message ?: "Export failed."
                         }
+                        busy = false
                     }
-                ) { Text(desktopText("Export backup")) }
+                }
+            ) { Text(desktopText("Export backup")) }
 
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            runCatching {
-                                val file = com.auralis.music.ui.components.WindowsFilePicker.choose(
-                                    title = "Restore Auralis settings backup",
-                                    save = false,
-                                    filterName = "Auralis Settings Backup (*.json)",
-                                    pattern = "*.json"
-                                ) ?: return@runCatching null
-                                DesktopSettingsBackupManager.readFromFile(file).getOrThrow()
-                            }.onSuccess { payload ->
-                                if (payload != null) pendingRestore = payload
-                            }.onFailure { err ->
-                                statusError = true
-                                statusMessage = err.message ?: "Could not read backup file."
-                            }
-                            busy = false
+            Button(
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        runCatching {
+                            val file = com.auralis.music.ui.components.WindowsFilePicker.choose(
+                                title = "Restore Auralis settings backup",
+                                save = false,
+                                filterName = "Auralis Settings Backup (*.json)",
+                                pattern = "*.json"
+                            ) ?: return@runCatching null
+                            DesktopSettingsBackupManager.readFromFile(file).getOrThrow()
+                        }.onSuccess { payload ->
+                            if (payload != null) pendingRestore = payload
+                        }.onFailure { err ->
+                            statusError = true
+                            statusMessage = err.message ?: "Could not read backup file."
                         }
+                        busy = false
                     }
-                ) { Text(desktopText("Restore backup")) }
-            }
+                }
+            ) { Text(desktopText("Restore backup")) }
         }
     }
 
@@ -736,10 +872,8 @@ private fun DesktopSettingsBackupSection(stores: SettingsStores) {
 
 /** One settings card holding a row of content, the same surface as the toggle and choice rows. */
 @Composable private fun DataCard(content: @Composable RowScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, content = content)
-    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
 @Composable private fun DataIcon(icon: ImageVector) {

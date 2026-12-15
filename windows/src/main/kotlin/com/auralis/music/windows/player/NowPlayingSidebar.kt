@@ -9,9 +9,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.border
@@ -159,24 +159,24 @@ internal fun SidebarLyricsCard(
 ) {
     BoxWithConstraints(modifier) {
         val expandedHeight = if (maxHeight.isSpecified && maxHeight > 48.dp) minOf(320.dp, maxHeight) else 320.dp
-        val targetHeight = if (collapsed) 48.dp else expandedHeight
-        val height by animateDpAsState(
-            targetValue = targetHeight,
-            animationSpec = tween(300, easing = FastOutSlowInEasing),
-            label = "lyricsCardHeight"
-        )
-        val opacity by animateFloatAsState(
-            targetValue = if (collapsed) 0f else 1f,
-            animationSpec = tween(if (collapsed) 200 else 240, easing = FastOutSlowInEasing),
-            label = "lyricsCardOpacity"
-        )
-        val arrowRotation by animateFloatAsState(
-            targetValue = if (collapsed) 180f else 0f,
-            animationSpec = tween(300, easing = FastOutSlowInEasing),
-            label = "lyricsCardArrow"
-        )
+        val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
+        val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
+        val reveal = remember { androidx.compose.animation.core.Animatable(if (collapsed) 0f else 1f) }
+        LaunchedEffect(collapsed, reduced) {
+            val target = if (collapsed) 0f else 1f
+            if (reduced || reveal.value == target) reveal.snapTo(target)
+            else com.auralis.music.windows.runDesktopTransition(highRefresh) {
+                reveal.animateTo(target, tween(240, easing = FastOutSlowInEasing))
+            }
+        }
+        val visible by remember { derivedStateOf { reveal.value > 0f } }
         val contentHeight = maxOf(0.dp, expandedHeight - 48.dp)
-        Column(Modifier.width(maxWidth).height(height).clip(RoundedCornerShape(16.dp))
+        // Measure lyrics at their final height. Only the viewport and the cards below it move.
+        Column(Modifier.width(maxWidth).clip(RoundedCornerShape(16.dp)).layout { measurable, constraints ->
+            val full = measurable.measure(constraints.copy(minHeight = 0, maxHeight = expandedHeight.roundToPx()))
+            val height = constraints.constrainHeight((48.dp + contentHeight * reveal.value).roundToPx())
+            layout(full.width, height) { full.place(0, 0) }
+        }
             .background(Color.White.copy(alpha = .07f))) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 14.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -184,10 +184,10 @@ internal fun SidebarLyricsCard(
                 LyricsCardButton(onOpenWindow, Icons.Outlined.PictureInPictureAlt, "Open lyrics mini-player")
                 LyricsCardButton(onExpand, Icons.Rounded.OpenInFull, "Expand lyrics")
                 LyricsCardButton(onToggle, Icons.Default.KeyboardArrowUp,
-                    if (collapsed) "Show lyrics" else "Collapse lyrics", arrowRotation)
+                    if (collapsed) "Show lyrics" else "Collapse lyrics") { 180f * (1f - reveal.value) }
             }
-            if (!collapsed || height > 48.dp) {
-                Box(Modifier.fillMaxWidth().height(contentHeight).clipToBounds().then(com.auralis.music.windows.dev.perfSkip("lyrics")).graphicsLayer { alpha = opacity }) {
+            if (!collapsed || visible) {
+                Box(Modifier.fillMaxWidth().height(contentHeight).clipToBounds().then(com.auralis.music.windows.dev.perfSkip("lyrics")).graphicsLayer { alpha = reveal.value }) {
                     lyricContent()
                 }
             }
@@ -196,11 +196,11 @@ internal fun SidebarLyricsCard(
 }
 
 @Composable
-private fun LyricsCardButton(onClick: () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, rotation: Float = 0f) {
+private fun LyricsCardButton(onClick: () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, rotation: () -> Float = { 0f }) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
     IconButton(onClick = onClick, modifier = Modifier.size(32.dp)
         .border(1.dp, Color.White.copy(alpha = .25f), androidx.compose.foundation.shape.CircleShape)) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation })
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation() })
     }
     }
 }
