@@ -931,6 +931,7 @@ fun AuralisDesktopApp(
                             onAddToQueue = { playback?.addToQueue(it) },
                             onMenuClick = { menuTrack = it },
                             onTypingChange = { typing = it },
+                            onOpenArtist = { showPlayer = false; browse.openArtist(it) },
                             liquidify = true,
                             artwork = queue?.current?.thumbnail
                         )
@@ -975,7 +976,7 @@ fun AuralisDesktopApp(
                         shape = SidebarNotchShape(12.dp, notchW.value, notchH.value)
                         clip = true
                     }.then(com.auralis.music.windows.dev.timedLayout("left")).then(com.auralis.music.windows.dev.perfSkip("left"))) {
-                        SidebarCollapseContent(leftCollapsed, sidebarWidth(leftSidebarWidth, 180f, leftLimit).dp) { compact ->
+                        SidebarCollapseContent(leftCollapsed, sidebarWidth(leftSidebarWidth, 180f, leftLimit).dp, leftDisplay) { compact ->
                         NavigationSidebar(
                             selected = if (browse.top != null) null else when (destination) {
                                 DesktopDestination.HOME -> SidebarPage.HOME
@@ -1239,13 +1240,14 @@ fun AuralisDesktopApp(
                           onDrag = { rightSidebarWidth = sidebarWidth(rightSidebarWidth - it, 280f, rightLimit) },
                           onDragging = { resizingRight = it })
                       else Spacer(Modifier.width(8.dp))
-                      Box(Modifier.panelWidth(rightDisplay).fillMaxHeight().clip(panelShape).then(com.auralis.music.windows.dev.timedLayout("right")).then(com.auralis.music.windows.dev.perfSkip("right"))
-                          .then(if (rightIsCollapsed) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier)) {
-                        SidebarCollapseContent(rightIsCollapsed, sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp, compactWidth = 40.dp) { compact ->
+                      Box(Modifier.panelWidth(rightDisplay).fillMaxHeight().clip(panelShape).then(com.auralis.music.windows.dev.timedLayout("right")).then(com.auralis.music.windows.dev.perfSkip("right"))) {
+                        SidebarCollapseContent(rightIsCollapsed, sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp,
+                            rightDisplay, compactWidth = 40.dp, anchorRight = true) { compact ->
                         if (compact) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                         com.auralis.music.ui.components.IconButton(onClick = { rightCollapsed = !rightCollapsed }, modifier = Modifier.width(40.dp), enabled = rightLimit >= 280f) {
-                            Icon(if (rightIsCollapsed) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
-                                if (rightIsCollapsed) "Expand now playing" else "Collapse now playing")
+                            Icon(Icons.Default.ChevronLeft, "Expand now playing")
+                        }
                         }
                         }
                         else {

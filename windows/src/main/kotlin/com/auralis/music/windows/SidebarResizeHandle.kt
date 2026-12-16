@@ -1,6 +1,7 @@
 package com.auralis.music.windows
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
@@ -65,9 +66,10 @@ internal class SidebarWidth(initial: Dp) {
         minimum.value = minOf(minimum.value, target)
         // Apply the new grid constraints and prepare incoming artwork before the tween.
         androidx.compose.runtime.withFrameNanos { }
-        // Limit peak travel so reversing a wide sidebar cannot jump a large
-        // fraction of the viewport on the last frame before cancellation.
-        edge.animateTo(target, tween(280, easing = androidx.compose.animation.core.CubicBezierEasing(.42f, 0f, .58f, 1f)))
+        // Start promptly and ease into the stop. Shorten a reversal from partway across.
+        val distance = kotlin.math.abs(target.value - edge.value.value)
+        val duration = (320f * kotlin.math.sqrt(distance / 168f)).toInt().coerceIn(100, 320)
+        edge.animateTo(target, tween(duration, easing = CubicBezierEasing(.24f, .58f, .30f, 1f)))
         minimum.value = target
     }
 

@@ -971,6 +971,9 @@ class SearchRepositoryImpl(
         com.auralis.music.domain.search.SearchQueryMatcher.rankAlbums(candidates, trimmed)
     }
 
+    override suspend fun searchLiveArtists(query: String): List<Artist> =
+        innerTubeClient.searchLive(query, InnerTubeClient.FILTER_ARTISTS).artists
+
     override suspend fun searchArtists(query: String): List<Artist> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()

@@ -393,11 +393,8 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                 .hoverable(hover, enabled = onAddToQueue != null)
                                 .clickable { onPlay(track, tracks) }.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onSurfaceVariant)
-                                    if (onAddToQueue != null) TrackQueueShortcut(hovered) { onAddToQueue(track) }
-                                }
+                                Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant)
                                 HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id)
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
@@ -410,8 +407,11 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                         if (liked) "Remove from liked songs" else "Add to liked songs", Modifier.size(18.dp),
                                         tint = if (liked) colors.primary else colors.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { onMenu(track) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (onAddToQueue != null) TrackQueueShortcut(hovered) { onAddToQueue(track) }
+                                    IconButton(onClick = { onMenu(track) }, modifier = Modifier.size(30.dp)) {
+                                        Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -436,7 +436,6 @@ internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu:
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).drawBehind { drawRect(highlight) }.hoverable(hover)
             .clickable(interactionSource = hover, indication = null, onClick = click).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
@@ -444,6 +443,7 @@ internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu:
                 Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             IconButton(onClick = menu, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp)) }
         }
       }

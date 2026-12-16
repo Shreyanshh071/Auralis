@@ -58,4 +58,28 @@ class RecentSongHoverTest {
             click(446f); assertEquals(1, menus); assertEquals(1, plays)
         } finally { scene.close() }
     }
+
+    @Test fun trailingQueueShortcutAddsTheSongWithoutPlayingOrOpeningOptions() {
+        var plays = 0
+        var menus = 0
+        var queued = 0
+        val scene = ImageComposeScene(460, 112, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                CompactSong(Track("track", "A song", "Artist"), false,
+                    { plays++ }, { menus++ }, Modifier.fillMaxWidth(), onAddToQueue = { queued++ })
+            }
+        }
+        try {
+            scene.render(0L).close()
+            val queuePosition = Offset(404f, 28f)
+            scene.sendPointerEvent(PointerEventType.Move, queuePosition, type = PointerType.Mouse)
+            scene.render(16_666_667L).close()
+            scene.sendPointerEvent(PointerEventType.Press, queuePosition, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, queuePosition, type = PointerType.Mouse)
+            assertEquals(1, queued)
+            assertEquals(0, plays)
+            assertEquals(0, menus)
+        } finally { scene.close() }
+    }
+
 }

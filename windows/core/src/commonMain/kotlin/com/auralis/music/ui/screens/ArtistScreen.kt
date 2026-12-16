@@ -587,7 +587,6 @@ fun ArtistScreen(
                                 .padding(horizontal = 18.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             ArtworkCard(
                                 sizeToConstraints = true,
                                 url = track.thumbnail,
@@ -625,6 +624,7 @@ fun ArtistScreen(
                                 )
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             IconButton(onClick = { selectedTrackForMenu = track }) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,

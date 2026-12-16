@@ -27,7 +27,7 @@ class SidebarCollapseContentTest {
                     val width = animatedSidebarWidth((if (collapsed) compact else expanded).dp, 500, false)
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.panelWidth(width).fillMaxHeight().onGloballyPositioned { viewportWidth = it.size.width }) {
-                            SidebarCollapseContent(collapsed, expanded.dp, compact.dp) { compactMode ->
+                            SidebarCollapseContent(collapsed, expanded.dp, width, compact.dp, anchorRight = compact == 40) { compactMode ->
                                 Column(Modifier.fillMaxSize().background(Color(0xFF35303F))
                                     .onGloballyPositioned { widths[compactMode] = it.size.width }) {
                                     if (!compactMode) Text("Auralis navigation", onTextLayout = { textHeights += it.lineCount })

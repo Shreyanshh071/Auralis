@@ -3,7 +3,8 @@ package com.auralis.music.windows
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -72,10 +74,11 @@ class WindowTitleBarSearchSelectionTest {
         var captionRect by mutableStateOf(Rect.Zero)
         var brandRect by mutableStateOf(Rect.Zero)
         var backClicks = 0
+        var windowWidth by mutableStateOf(1280.dp)
 
         val scene = ImageComposeScene(1280, 120, coroutineContext = Dispatchers.Unconfined) {
             MaterialTheme {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.width(windowWidth).fillMaxHeight()) {
                     WindowTitleBar(
                         actions = TitleBarActions(
                             canGoBack = true,
@@ -193,6 +196,9 @@ class WindowTitleBarSearchSelectionTest {
 
             pumpFrames(5)
             assertTrue(searchRect.width > 140f, "Expected search box to be laid out, got $searchRect")
+            assertEquals(640f, searchRect.center.x, "Search stays centred in the 1280px window")
+            assertTrue(searchRect.top > 0f && searchRect.bottom < captionRect.bottom)
+            assertTrue(searchRect.left > captionRect.left && searchRect.right < captionRect.right)
             assertTrue(brandRect.width > 40f, "Expected brand area to be laid out, got $brandRect")
             assertTrue(captionRect.width > searchRect.width, "Expected caption area to be laid out, got $captionRect")
 
@@ -207,7 +213,7 @@ class WindowTitleBarSearchSelectionTest {
             pressKey(Key.Backspace)
             assertEquals("", searchState.query, "Dragging across query + Backspace must delete selected text")
 
-            // 2) Dragging near the vertical top edge of the 34dp search box still selects rather than dragging window.
+            // 2) Dragging near the vertical top edge of the floating search box still selects rather than dragging window.
             searchState.onQueryChange("late night")
             pumpFrames()
             drag(
@@ -256,6 +262,11 @@ class WindowTitleBarSearchSelectionTest {
             val emptyCaptionX = (captionRect.left + searchRect.left) / 2f
             drag(Offset(emptyCaptionX, captionRect.center.y), Offset(emptyCaptionX + 25f, captionRect.center.y))
             assertEquals(2, dragAreaTouches, "Dragging empty titlebar gap must engage window drag")
+            windowWidth = minWindowWidth(isMac).dp
+            pumpFrames(5)
+            assertTrue(searchRect.width > 0f, "Search stays visible at the minimum window width")
+            assertEquals(windowWidth.value / 2f, searchRect.center.x, absoluteTolerance = 0.5f)
+            assertTrue(searchRect.left > captionRect.left && searchRect.right < captionRect.right)
         } finally {
             scene.close()
             scope.cancel()
