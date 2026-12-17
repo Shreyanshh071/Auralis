@@ -98,7 +98,12 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.collectAsState
+import com.auralis.music.data.datastore.SettingsDataStore
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -2545,14 +2550,18 @@ private fun ClassicQueueActionTile(
     description: String,
     active: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isToggle: Boolean = false
 ) {
     Box(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(alpha = if (active) 0.22f else 0.12f))
-            .clickable(onClick = onClick),
+            .then(
+                if (isToggle) Modifier.toggleable(value = active, role = Role.Switch) { onClick() }
+                else Modifier.clickable(onClick = onClick)
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -2745,12 +2754,19 @@ internal fun ClassicQueueContent(
                 onClick = onShowOutputPicker,
                 modifier = Modifier.weight(1f)
             )
+            val settings = remember(queueContext) { SettingsDataStore(queueContext) }
+            val automixEnabledFlow = remember(settings) {
+                settings.settingsFlow.map { it.automixEnabled }.distinctUntilChanged()
+            }
+            val automixEnabled by automixEnabledFlow.collectAsState(initial = false)
+            val scope = rememberCoroutineScope()
             ClassicQueueActionTile(
-                icon = Icons.Default.Bedtime,
-                description = str(R.string.sleep_timer_2),
-                active = uiState.sleepTimerSeconds > 0 || uiState.isSleepTimerEndOfSong,
-                onClick = onShowSleepDialog,
-                modifier = Modifier.weight(1f)
+                icon = Icons.Default.GraphicEq,
+                description = str(R.string.audio_automix),
+                active = automixEnabled,
+                onClick = { scope.launch { settings.setAutomixEnabled(!automixEnabled) } },
+                modifier = Modifier.weight(1f),
+                isToggle = true
             )
         }
 
