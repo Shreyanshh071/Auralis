@@ -59,7 +59,8 @@ internal fun GlassSeekTrack(
     compact: Boolean,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fractionProvider: (() -> Float)? = null
 ) {
     var hovered by remember { mutableStateOf(false) }
     var lastPreview by remember { mutableStateOf(0f) }
@@ -78,6 +79,7 @@ internal fun GlassSeekTrack(
     ) {
         AuralisSlider(
             value = fraction,
+            valueProvider = fractionProvider,
             onValueChange = {
                 lastPreview = it
                 onValueChange(it)

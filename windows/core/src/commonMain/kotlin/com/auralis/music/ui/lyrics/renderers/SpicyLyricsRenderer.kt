@@ -492,10 +492,36 @@ fun SpicyLyricsLine(
     val letterSprings = remember(geometry) { geometry.map { SpicySprings() } }
     val clock = remember(geometry) { SpicyClock() }
     val animateWords = isActive && com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalWindowCovered.current &&
         !com.auralis.music.ui.player.LocalTransientVisualsPaused.current.value
-    LaunchedEffect(animateWords, clock) {
+    val playbackActive = com.auralis.music.ui.player.LocalPlaybackActive.current
+    LaunchedEffect(animateWords, playbackActive, clock) {
         clock.lastFrame = -1L
-        if (animateWords) while (true) withFrameNanos { frameNanos = it }
+        if (!animateWords) return@LaunchedEffect
+        var observedPos = positionMs.value
+        var settledFrames = 0
+        var lastChangeNs = System.nanoTime()
+        while (true) {
+            withFrameNanos { frameNanos = it }
+            val curPos = positionMs.value
+            if (curPos != observedPos) {
+                observedPos = curPos
+                settledFrames = 0
+                lastChangeNs = System.nanoTime()
+            } else if (!playbackActive) {
+                settledFrames++
+                if (settledFrames >= 35 && (System.nanoTime() - lastChangeNs) >= 500_000_000L) {
+                    androidx.compose.runtime.snapshotFlow { positionMs.value }.collect { latest ->
+                        if (latest != observedPos) {
+                            observedPos = latest
+                            settledFrames = 0
+                            lastChangeNs = System.nanoTime()
+                            return@collect
+                        }
+                    }
+                }
+            }
+        }
     }
     // onTextLayout supplies the mask for the following draw. Until it is available,
     // drawContent must stay unsung: white text here flashed the entire new line.
@@ -657,10 +683,36 @@ private fun SpicyLineSyncedText(line: LyricLine, positionMs: State<Long>, style:
     val clock = remember(line.time, line.text) { SpicyClock() }
     val glow = remember(line.time, line.text) { SpicySpring(1f, .5f) }
     val animateLine = active && com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalWindowCovered.current &&
         !com.auralis.music.ui.player.LocalTransientVisualsPaused.current.value
-    LaunchedEffect(animateLine, clock) {
+    val playbackActive = com.auralis.music.ui.player.LocalPlaybackActive.current
+    LaunchedEffect(animateLine, playbackActive, clock) {
         clock.lastFrame = -1L
-        if (animateLine) while (true) withFrameNanos { frame = it }
+        if (!animateLine) return@LaunchedEffect
+        var observedPos = positionMs.value
+        var settledFrames = 0
+        var lastChangeNs = System.nanoTime()
+        while (true) {
+            withFrameNanos { frame = it }
+            val curPos = positionMs.value
+            if (curPos != observedPos) {
+                observedPos = curPos
+                settledFrames = 0
+                lastChangeNs = System.nanoTime()
+            } else if (!playbackActive) {
+                settledFrames++
+                if (settledFrames >= 35 && (System.nanoTime() - lastChangeNs) >= 500_000_000L) {
+                    androidx.compose.runtime.snapshotFlow { positionMs.value }.collect { latest ->
+                        if (latest != observedPos) {
+                            observedPos = latest
+                            settledFrames = 0
+                            lastChangeNs = System.nanoTime()
+                            return@collect
+                        }
+                    }
+                }
+            }
+        }
     }
     val end = line.effectiveEndTime?.takeIf { it > line.time }
         ?: nextLineTime?.takeIf { it > line.time }

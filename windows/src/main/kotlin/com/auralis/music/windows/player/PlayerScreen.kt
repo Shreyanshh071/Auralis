@@ -681,8 +681,8 @@ private fun PlayerSeekBar(
     val state by playback.state.collectAsState()
     val remote by playback.connectRemote.collectAsState()
     val playing = remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING)
-    // The same per-frame clock as the lyrics, so the bar glides instead of jumping ~4 times a second.
-    val position by com.auralis.music.ui.lyrics.rememberLyricsClock(
+    // The same per-frame clock as the lyrics, read in Draw/1Hz timestamp leaves so PlayerSeekBar doesn't recompose at 144Hz.
+    val positionState = com.auralis.music.ui.lyrics.rememberLyricsClock(
         source = playback.clock,
         enabled = playing,
         fallbackPositionMs = rememberShownPosition(playback, remote)
@@ -690,21 +690,24 @@ private fun PlayerSeekBar(
     val queue by playback.queue.collectAsState()
     val duration = remote?.durationMs?.takeIf { it > 0 } ?: length.takeIf { it > 0 } ?: ((queue.current?.duration ?: 0L) * 1000L)
     var dragFraction by remember(queue.current?.id) { mutableStateOf<Float?>(null) }
-    val fraction = dragFraction ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val shown = dragFraction?.let { (it * duration).toLong() } ?: position
+    val fractionProvider: () -> Float = remember(positionState, dragFraction, duration) {
+        {
+            dragFraction ?: if (duration > 0) (positionState.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        }
+    }
     val updateSeek: (Float) -> Unit = { if (duration > 0) dragFraction = it }
     val finishSeek: () -> Unit = {
         dragFraction?.let { playback.seekTo((it * duration).toLong()) }
         dragFraction = null
     }
     val seekTrack: @Composable (Modifier) -> Unit = { trackModifier ->
-        GlassSeekTrack(fraction, dragFraction, duration, backdrop, compact, updateSeek, finishSeek, trackModifier)
+        GlassSeekTrack(0f, dragFraction, duration, backdrop, compact, updateSeek, finishSeek, trackModifier, fractionProvider)
     }
     if (compact) {
         Column(modifier) {
             seekTrack(Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                PlayerTime(shown, 10)
+                PlayerElapsedTime(positionState, dragFraction, duration, fontSize = 10)
                 PlayerTime(duration, 10)
             }
         }
@@ -715,11 +718,42 @@ private fun PlayerSeekBar(
         val timestampWidthPx = rememberTextMeasurer().measure(durationText, style = timestampStyle).size.width
         val timestampWidth = with(LocalDensity.current) { timestampWidthPx.toDp() }
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            Text(playerTimeText(shown), modifier = Modifier.width(timestampWidth),
-                style = timestampStyle, color = timestampColor, maxLines = 1, softWrap = false)
+            PlayerElapsedTime(
+                positionState = positionState,
+                dragFraction = dragFraction,
+                duration = duration,
+                modifier = Modifier.width(timestampWidth),
+                style = timestampStyle,
+                color = timestampColor
+            )
             seekTrack(Modifier.weight(1f).padding(horizontal = 12.dp))
             Text(durationText, style = timestampStyle, color = timestampColor, maxLines = 1, softWrap = false)
         }
+    }
+}
+
+@Composable
+private fun PlayerElapsedTime(
+    positionState: androidx.compose.runtime.State<Long>,
+    dragFraction: Float?,
+    duration: Long,
+    fontSize: Int = 17,
+    modifier: Modifier = Modifier,
+    style: androidx.compose.ui.text.TextStyle? = null,
+    color: Color = Color.White.copy(alpha = .8f)
+) {
+    // Recompose only once per whole second rather than on every 144 Hz clock tick.
+    val seconds by remember(positionState, dragFraction, duration) {
+        derivedStateOf {
+            val ms = dragFraction?.let { (it * duration).toLong() } ?: positionState.value
+            (ms / 1000L).coerceAtLeast(0L)
+        }
+    }
+    val text = remember(seconds) { "%d:%02d".format(seconds / 60, seconds % 60) }
+    if (style != null) {
+        Text(text, modifier = modifier, style = style, color = color, maxLines = 1, softWrap = false)
+    } else {
+        Text(text, modifier = modifier, fontSize = fontSize.sp, color = color)
     }
 }
 

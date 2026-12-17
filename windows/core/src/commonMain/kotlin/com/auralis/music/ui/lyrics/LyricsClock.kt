@@ -115,8 +115,9 @@ fun rememberLyricsClock(
     val clock = remember { mutableLongStateOf(fallbackPositionMs.value) }
 
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-    LaunchedEffect(source, enabled, fallbackPositionMs, visualsActive) {
-        if (!visualsActive) return@LaunchedEffect
+    val windowCovered = com.auralis.music.ui.player.LocalWindowCovered.current
+    LaunchedEffect(source, enabled, fallbackPositionMs, visualsActive, windowCovered) {
+        if (!visualsActive || windowCovered) return@LaunchedEffect
         if (source == null || !enabled) {
             // Track the coarse mirror so seeks and ticker updates still land.
             snapshotFlow { fallbackPositionMs.value }.collect { clock.longValue = it }

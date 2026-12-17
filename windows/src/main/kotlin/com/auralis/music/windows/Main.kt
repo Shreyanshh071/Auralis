@@ -1218,7 +1218,9 @@ fun main(args: Array<String>) {
                 }) {
                 CompositionLocalProvider(
                     com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                        (windowVisible && !windowState.isMinimized && !embeddedCoverActive && immersive.trigger == null)
+                        (windowVisible && !windowState.isMinimized && !embeddedCoverActive && immersive.trigger == null),
+                    com.auralis.music.ui.player.LocalWindowCovered provides
+                        com.auralis.music.windows.media.WindowOcclusion.covered.value
                 ) {
                 AuralisDesktopApp(
                     searchRepository = ready.searchRepository,

@@ -88,7 +88,9 @@ fun AuralisSlider(
     /** The glass (Slim) capsule's thickness at rest and while hovered or dragged. */
     slimThicknessRest: androidx.compose.ui.unit.Dp = 12.dp,
     slimThicknessHover: androidx.compose.ui.unit.Dp = 18.dp,
-    slimTrackSurface: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null
+    slimTrackSurface: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null,
+    /** Optional per-frame value reader evaluated only in the Draw phase (zero recompositions). */
+    valueProvider: (() -> Float)? = null
 ) {
     val density = LocalDensity.current
     var isDragging by remember { mutableStateOf(false) }
@@ -104,7 +106,7 @@ fun AuralisSlider(
     val finishChange by rememberUpdatedState(onValueChangeFinished)
     val tick by rememberUpdatedState(onTick)
 
-    val effectiveProgress = if (isDragging) dragProgress else value.coerceIn(0f, 1f)
+    fun currentProgress(): Float = if (isDragging) dragProgress else (valueProvider?.invoke() ?: value).coerceIn(0f, 1f)
 
     val normalizedStyle = remember(sliderStyle) {
         when (sliderStyle) {
@@ -256,7 +258,7 @@ fun AuralisSlider(
                         val startX = r
                         val endX = width - r
                         val trackWidth = (endX - startX).coerceAtLeast(1f)
-                        val thumbX = (startX + trackWidth * effectiveProgress).coerceIn(startX, endX)
+                        val thumbX = (startX + trackWidth * currentProgress()).coerceIn(startX, endX)
 
                         // Inactive Track (Right) with straight cut on left and rounded right cap
                         val inactiveLeft = (thumbX + gapPx).coerceAtMost(endX + r)
@@ -324,7 +326,7 @@ fun AuralisSlider(
                         val startX = r
                         val endX = width - r
                         val trackWidth = (endX - startX).coerceAtLeast(1f)
-                        val thumbX = (startX + trackWidth * effectiveProgress).coerceIn(startX, endX)
+                        val thumbX = (startX + trackWidth * currentProgress()).coerceIn(startX, endX)
                         val ampPx = with(density) { animatedAmplitude.toPx() }
                         val waveLengthPx = with(density) { 40.dp.toPx() }
                         val radiusPx = with(density) { animatedThumbRadius.toPx() }
@@ -418,17 +420,18 @@ fun AuralisSlider(
                         val radius = heightPx / 2f
                         val top = centerY - radius
                         val trackWidth = width.coerceAtLeast(1f)
-                        val playedX = (trackWidth * effectiveProgress).coerceIn(0f, trackWidth)
+                        val playedX = (trackWidth * currentProgress()).coerceIn(0f, trackWidth)
                         val capsule = androidx.compose.ui.geometry.RoundRect(0f, top, trackWidth, top + heightPx,
                             androidx.compose.ui.geometry.CornerRadius(radius))
-                        val clip = Path().apply { addRoundRect(capsule) }
+                        cachedInactiveDefaultPath.reset()
+                        cachedInactiveDefaultPath.addRoundRect(capsule)
                         // Frosted track: an even light white (the reference's look), whatever the theme's inactive colour.
-                        if (slimTrackSurface == null) drawPath(clip, color = Color.White.copy(alpha = 0.24f))
-                        if (playedX > 0f) clipPath(clip) {
+                        if (slimTrackSurface == null) drawPath(cachedInactiveDefaultPath, color = Color.White.copy(alpha = 0.24f))
+                        if (playedX > 0f) clipPath(cachedInactiveDefaultPath) {
                             drawRect(activeTrackColor, topLeft = Offset(0f, top),
                                 size = androidx.compose.ui.geometry.Size(playedX, heightPx))
                         }
-                        if (slimTrackSurface == null) drawPath(clip, color = Color.White.copy(alpha = 0.16f),
+                        if (slimTrackSurface == null) drawPath(cachedInactiveDefaultPath, color = Color.White.copy(alpha = 0.16f),
                             style = androidx.compose.ui.graphics.drawscope.Stroke(width = with(density) { 1.dp.toPx() }))
                     }
 
@@ -442,7 +445,7 @@ fun AuralisSlider(
                         val startX = r
                         val endX = width - r
                         val trackWidth = (endX - startX).coerceAtLeast(1f)
-                        val thumbX = (startX + trackWidth * effectiveProgress).coerceIn(startX, endX)
+                        val thumbX = (startX + trackWidth * currentProgress()).coerceIn(startX, endX)
 
                         val waveLength = with(density) { 48.dp.toPx() }
                         val lineAmplitude = SQUIGGLY_AMPLITUDE_PX

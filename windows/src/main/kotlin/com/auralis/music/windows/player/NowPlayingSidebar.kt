@@ -64,14 +64,17 @@ internal fun NowPlayingSidebar(playback: DesktopPlaybackController, lyrics: Desk
             val state by lyrics.state.collectAsState()
             val playerState by playback.state.collectAsState()
             val remote by playback.connectRemote.collectAsState()
+            val playbackRunning = remote?.playing ?: (playerState == VlcAudioPlayer.State.PLAYING || playerState == VlcAudioPlayer.State.BUFFERING)
             val position = com.auralis.music.ui.lyrics.rememberLyricsClock(playback.clock,
-                enabled = remote?.playing ?: (playerState == VlcAudioPlayer.State.PLAYING),
+                enabled = playbackRunning,
                 fallbackPositionMs = rememberShownPosition(playback, remote))
+            CompositionLocalProvider(com.auralis.music.ui.player.LocalPlaybackActive provides playbackRunning) {
             key(track.id) {
                 if (state.lyrics == null && state.isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color.White.copy(alpha = .7f), modifier = Modifier.size(24.dp))
                 } else SidebarLyricsView(state.lyrics, position, playback::seekTo, track.duration * 1000L,
                     lineGap = 4.dp, followAnchorFraction = .50f, introAnchorFraction = .12f)
+            }
             }
         }
     }

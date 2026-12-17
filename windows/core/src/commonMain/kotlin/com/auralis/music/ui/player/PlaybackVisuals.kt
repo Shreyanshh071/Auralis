@@ -10,6 +10,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
  */
 val LocalPlaybackVisualsActive = compositionLocalOf { true }
 
+/** True when the desktop window is completely occluded behind another window.
+ * Used to pause visual tickers/shaders without tearing down Canvas video decoders.
+ */
+val LocalWindowCovered = compositionLocalOf { false }
+
+/** True when audio is actively playing or buffering. Paused lyrics settle briefly and then idle. */
+val LocalPlaybackActive = compositionLocalOf { true }
+
 /**
  * Transient pause flag read inside visual clock coroutines (`snapshotFlow`) rather than composition,
  * so pausing background effects during page switches or modals triggers zero recompositions.
