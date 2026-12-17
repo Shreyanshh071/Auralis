@@ -51,8 +51,10 @@ internal fun MiniPopupControls(track: Track, scale: Float, playing: Boolean?, on
         @Composable fun PlaybackButtons(modifier: Modifier) {
             Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((6 * scale).dp)) {
                 IconButton(onPrevious, Modifier.size((32 * scale).dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size((21 * scale).dp)) }
-                IconButton(onToggle, Modifier.size(playSize)) { Icon(if (playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    "Play or pause", tint = Color.White, modifier = Modifier.size((28 * scale).dp)) }
+                IconButton(onToggle, Modifier.size(playSize)) {
+                    com.auralis.music.ui.player.MorphingPlayPauseGlyph(playing == true, Color.White,
+                        Modifier.size(width = (18 * scale).dp, height = (22 * scale).dp))
+                }
                 IconButton(onNext, Modifier.size((32 * scale).dp)) { Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size((21 * scale).dp)) }
             }
         }

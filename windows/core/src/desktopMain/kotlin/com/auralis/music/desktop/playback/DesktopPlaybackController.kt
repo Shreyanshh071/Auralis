@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -920,6 +921,9 @@ class DesktopPlaybackController(
         _queue.value = q.copy(tracks = tracks, listenedIndices = q.listenedIndices.map { if (it > q.index) it + 1 else it }.toSet())
     }
 
+    private val _queueAdditions = MutableSharedFlow<Track>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val queueAdditions = _queueAdditions.asSharedFlow()
+
     /** Adds [track] to the end of the queue (or plays it when nothing is queued). */
     fun addToQueue(track: Track) {
         scope.launch(admissionContext(), start = CoroutineStart.UNDISPATCHED) { queueEdits.withLock {
@@ -934,6 +938,7 @@ class DesktopPlaybackController(
         if (q.current == null) return playFrom(track, listOf(track))
         if (preventDuplicates && q.tracks.drop(q.index + 1).any { it.id == track.id }) return
         _queue.value = q.copy(tracks = q.tracks + track)
+        _queueAdditions.tryEmit(track)
     }
 
     /** Plays the song at [index] in the queue (the queue itself stays as it is). */

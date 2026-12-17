@@ -1,6 +1,7 @@
 ﻿package com.auralis.music.windows.home
 
 import androidx.compose.foundation.*
+import com.auralis.music.windows.expandingCardClick
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
@@ -75,6 +76,8 @@ internal fun LibraryArch(
                 itemsIndexed(library, key = { _, item -> item.id }) { index, item ->
                     val interaction = remember { MutableInteractionSource() }
                     val hovered by interaction.collectIsHoveredAsState()
+                    val playlist = covers[item.id]
+                    val expansion = com.auralis.music.windows.LocalCardExpansion.current
                     val shape = RoundedCornerShape(16.dp)
                     Column(Modifier.size(card, height).graphicsLayer {
                         // Read the scroll position in the layer, keeping artwork out of recomposition.
@@ -83,10 +86,11 @@ internal fun LibraryArch(
                         translationY = rise.toPx() * archDrop(x / widthPx)
                     }.clip(shape).background(ink.copy(alpha = if (hovered) .14f else .065f))
                         .border(1.dp, ink.copy(alpha = if (hovered) .28f else .13f), shape)
-                        .hoverable(interaction).secondaryClick { menu(item) }.clickable { open(item) }
+                        .hoverable(interaction).secondaryClick { menu(item) }.expandingCardClick(playlist) { open(item) }
                         .padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp))) {
-                            val playlist = covers[item.id]
+                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).graphicsLayer {
+                            alpha = if (playlist != null && expansion?.movingCover == playlist.id) 0f else 1f
+                        }) {
                             if (playlist != null) com.auralis.music.ui.library.PlaylistCoverArt(playlist, emptyList(), 9.dp)
                             else HomeArtwork(item.thumbnail, Modifier.fillMaxSize())
                         }

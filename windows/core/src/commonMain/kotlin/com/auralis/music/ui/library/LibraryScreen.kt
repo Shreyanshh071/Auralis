@@ -2133,10 +2133,10 @@ private fun PlaylistDetailView(
                 },
                 modifier = Modifier.tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
-                Icon(
-                    imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
-                    contentDescription = str(Strings.search),
-                    tint = if (isSearchActive) LIME_TEXT else Color.White,
+                com.auralis.music.ui.components.MorphingSearchGlyph(
+                    open = isSearchActive,
+                    label = str(Strings.search),
+                    color = if (isSearchActive) LIME_TEXT else Color.White,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -2279,8 +2279,8 @@ private fun PlaylistDetailView(
                             },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(
-                                imageVector = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                            com.auralis.music.ui.components.SoftSwapIcon(
+                                icon = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
                                 contentDescription = if (orderUnlocked) str(Strings.lock_playlist_order) else str(Strings.unlock_playlist_order),
                                 tint = if (orderUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                 modifier = Modifier.size(20.dp)

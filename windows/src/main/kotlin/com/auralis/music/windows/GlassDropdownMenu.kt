@@ -1,10 +1,7 @@
 package com.auralis.music.windows
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -25,6 +23,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
+import com.auralis.music.ui.components.clickable
 
 /** Anchored dropdown with the same live page blur and smooth open/close motion as the app's other glass popups. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -90,32 +89,18 @@ internal fun GlassDropdownMenuItem(
     enabled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val hovered by interactionSource.collectIsHoveredAsState()
     val shape = RoundedCornerShape(8.dp)
 
-    val bgAlpha by animateFloatAsState(
-        targetValue = when {
-            !enabled -> 0f
-            selected && hovered -> 0.16f
-            selected -> 0.12f
-            hovered -> 0.08f
-            else -> 0f
-        },
-        animationSpec = tween(120),
-        label = "itemBgAlpha"
-    )
-
     Surface(
-        onClick = onClick,
-        enabled = enabled,
         shape = shape,
-        color = Color.White.copy(alpha = bgAlpha),
+        color = Color.White.copy(alpha = if (selected && enabled) .12f else 0f),
         border = null,
-        interactionSource = interactionSource,
         modifier = modifier
             .padding(horizontal = 6.dp, vertical = 1.dp)
             .fillMaxWidth()
             .heightIn(min = 36.dp)
+            .clip(shape)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
     ) {
         Row(
             Modifier

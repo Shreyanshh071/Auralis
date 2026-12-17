@@ -58,7 +58,7 @@ internal fun DesktopHome(
     val savedArtistIds = remember(savedArtists) { savedArtists.map { it.id }.toSet() }
     val blocked by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
     val subscriptions = remember { ArtistSubscriptions() }
-    val favorites by remember(library) { library.getFavoriteTracks() }.collectAsState(emptyList())
+    val favorites by com.auralis.music.windows.library.desktopFavorites(library)
     val favoriteIds = remember(favorites) { favorites.map { it.id }.toSet() }
     val rawState by produceState(com.auralis.music.ui.viewmodel.HomeUiState(speedDialPages = emptyList()), viewModel) {
         viewModel.uiState.collect { state -> value = com.auralis.music.desktop.home.musicHomeState(state) }
@@ -70,10 +70,10 @@ internal fun DesktopHome(
     val clockArtwork = (remotePlayback?.track ?: queue?.current?.takeIf { playbackSession > 0L })
         ?.thumbnail?.takeIf { it.isNotBlank() }
     val playing = playback?.state?.collectAsState()?.value == VlcAudioPlayer.State.PLAYING
-    var menuTrack by remember { mutableStateOf<Track?>(null) }
-    var menuPlaylist by remember { mutableStateOf<Playlist?>(null) }
-    var menuAlbum by remember { mutableStateOf<PlaylistResult?>(null) }
-    val playlists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
+    val menuTrack = remember { mutableStateOf<Track?>(null) }
+    val menuPlaylist = remember { mutableStateOf<Playlist?>(null) }
+    val menuAlbum = remember { mutableStateOf<PlaylistResult?>(null) }
+    val playlists by com.auralis.music.windows.library.desktopPlaylists(library)
     val state = remember(rawState, playlists, playlistLinks) {
         rawState.copy(
             pinnedItems = rawState.pinnedItems.filter { isShortcutAvailable(it, playlists, playlistLinks) },
@@ -106,6 +106,8 @@ internal fun DesktopHome(
     LaunchedEffect(remoteState.loading) { onRefreshingChange(remoteState.loading) }
     LaunchedEffect(youtubeSignedIn, youtubeAccount, familiarArtists.map { it.id }) { subscriptions.load(familiarArtists.map { it.id }) }
     val platform = LocalPlatformActions.current
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current
+    val ratings = com.auralis.music.ui.components.LocalSongRatings.current
     val preferences = remember { com.auralis.music.util.PropertiesFileKeyValueStore(
         java.io.File(com.auralis.music.util.desktopAppDataDir(), "desktop-home.properties")) }
     var recentsGrid by remember { mutableStateOf(preferences.getString("recentsGrid", "false") == "true") }
@@ -182,11 +184,10 @@ internal fun DesktopHome(
                 onYouTubePlaylist(if (album.id.startsWith("VL")) album else album.copy(id = "VL" + album.id))
             else -> browse.openAlbum(historyAlbumIdentity(album))
         } },
-        onMenu = { menuTrack = it },
+        onMenu = { menuTrack.value = it },
         onAddToQueue = playback?.let { player ->
             { track ->
                 player.addToQueue(track)
-                showMessage(str(Strings.added_to_queue_x, track.title))
             }
         },
         onSearch = onNavigateToSearch,
@@ -194,17 +195,19 @@ internal fun DesktopHome(
         onChip = viewModel::toggleChip,
         onAlbumMenu = { album ->
             val local = playlists.firstOrNull { "local:${it.id}" == album.id }
-            if (local != null) menuPlaylist = local else menuAlbum = album
+            if (local != null) menuPlaylist.value = local else menuAlbum.value = album
         },
-        playlistCovers = buildMap { playlists.forEach { put("local:${it.id}", it); put(it.id, it) } },
+        playlistCovers = remember(playlists) {
+            buildMap { playlists.forEach { put("local:${it.id}", it); put(it.id, it) } }
+        },
         onShortcutMenu = { item ->
             when (item.type) {
-                SpeedDialType.TRACK -> menuTrack = item.track
-                SpeedDialType.PLAYLIST -> menuPlaylist = resolveShortcutPlaylist(item, playlists, playlistLinks)
+                SpeedDialType.TRACK -> menuTrack.value = item.track
+                SpeedDialType.PLAYLIST -> menuPlaylist.value = resolveShortcutPlaylist(item, playlists, playlistLinks)
                 SpeedDialType.ALBUM -> {
                     val album = item.album ?: PlaylistResult(item.id.removePrefix("album-"), item.name, item.image)
                     val local = resolveShortcutPlaylist(item, playlists, playlistLinks)
-                    if (local != null) menuPlaylist = local else menuAlbum = album
+                    if (local != null) menuPlaylist.value = local else menuAlbum.value = album
                 }
                 else -> Unit
             }
@@ -238,7 +241,7 @@ internal fun DesktopHome(
         familiarActions = FamiliarArtistActions(
             subscribed = { subscriptions.subscribed(it.id) },
             subscribeBusy = { subscriptions.busy(it.id) },
-            toggleSubscribe = { a -> scope.launch { subscriptions.toggle(a.id, a.name).takeIf { it.isNotBlank() }?.let(showMessage) } },
+            toggleSubscribe = { a -> scope.launch { subscriptions.toggle(a.id, a.name, success).takeIf { it.isNotBlank() }?.let(showMessage) } },
             startRadio = { a -> scope.launch {
                 showMessage("Starting ${a.name} radio")
                 val tracks = artistRadioTracks(searchRepository, Artist(id = a.id, name = a.name, thumbnail = a.photo))
@@ -268,7 +271,10 @@ internal fun DesktopHome(
             }
         ),
         favoriteIds = favoriteIds,
-        onToggleFavorite = { track -> scope.launch { library.toggleFavorite(track) } },
+        onToggleFavorite = { track ->
+            if (ratings != null) ratings.like(track, track.id !in favoriteIds)
+            else scope.launch { library.toggleFavorite(track) }
+        },
         tasteShelf = cleanTasteShelf,
         serviceShelves = run {
             val waitingForHistory = personal && accountFeed.recents.isEmpty() && familiarArtists.isEmpty() && quickPicks.isEmpty()
@@ -310,17 +316,17 @@ internal fun DesktopHome(
             }
         }
     )
-    menuTrack?.let { track ->
-        DesktopTrackMenu(track, library, playback, browse, viewModel, showMessage, { menuTrack = null })
+    HomeOptions(menuTrack) { track ->
+        DesktopTrackMenu(track, library, playback, browse, viewModel, showMessage, { menuTrack.value = null })
     }
-    menuPlaylist?.let { playlist ->
+    HomeOptions(menuPlaylist) { playlist ->
         com.auralis.music.ui.library.PlaylistOptionsBottomSheet(playlist = playlist,
-            onDismiss = { menuPlaylist = null },
+            onDismiss = { menuPlaylist.value = null },
             onEditPlaylist = { id, title, desc, cover -> scope.launch { library.updatePlaylist(id, title, desc, cover) } },
             onAddToQueue = { tracks -> tracks.forEach { playback?.addToQueue(it) } },
-            onDeletePlaylist = { scope.launch { library.deletePlaylist(playlist.id) }; menuPlaylist = null })
+            onDeletePlaylist = { scope.launch { library.deletePlaylist(playlist.id) }; menuPlaylist.value = null })
     }
-    menuAlbum?.let { album ->
+    HomeOptions(menuAlbum) { album ->
         AlbumOptionsMenu(
             album = album,
             isSingleOrEp = album.releaseType in listOf("single", "ep"),
@@ -343,7 +349,13 @@ internal fun DesktopHome(
             onPinToSpeedDial = { viewModel.togglePinAlbum(album) },
             onDownload = { withAlbumTracks(album) { tracks -> platform.downloadPlaylist(album.id.removePrefix("local:"), album.title, tracks, album.thumbnail) } },
             onViewArtist = { album.author?.let { browse.openArtist(Artist(id = "", name = it)) } },
-            onDismiss = { menuAlbum = null }
+            onDismiss = { menuAlbum.value = null }
         )
     }
+}
+
+// Read the selection here so opening a menu does not recompose the Home feed.
+@Composable
+private fun <T : Any> HomeOptions(selection: State<T?>, content: @Composable (T) -> Unit) {
+    selection.value?.let { content(it) }
 }

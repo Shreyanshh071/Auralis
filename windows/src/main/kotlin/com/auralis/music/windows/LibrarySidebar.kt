@@ -8,9 +8,7 @@ import com.auralis.music.ui.components.IconButton
 
 import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -85,10 +83,9 @@ internal fun LibrarySidebar(entries: List<LibraryEntry>, selectedKey: String?, c
 private fun LibraryRow(entry: LibraryEntry, selected: Boolean, collapsed: Boolean) {
     val colors = MaterialTheme.colorScheme
     val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-        .background(when { selected -> colors.surfaceContainerHigh; hovered -> colors.surfaceContainer; else -> Color.Transparent })
-        .hoverable(hover).secondaryClick(entry.menu).clickable(interactionSource = hover, indication = null, onClick = entry.open)
+        .background(if (selected) colors.surfaceContainerHigh else Color.Transparent)
+        .secondaryClick(entry.menu).clickable(interactionSource = hover, indication = null, onClick = entry.open)
         .padding(if (collapsed) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.spacedBy(12.dp)) {

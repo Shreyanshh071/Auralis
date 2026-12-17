@@ -172,6 +172,10 @@ fun main(args: Array<String>) {
 
     // Launch heavy I/O concurrently on background thread pool
     val initScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    initScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        DesktopGlassPrograms.prepare()
+        com.auralis.music.windows.library.prepareOptionsIcons()
+    }
     initScope.launch {
         refreshPackagedWindowsIcon()
         if (!dev && !syncPilot && !allowMultiple) {

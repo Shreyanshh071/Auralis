@@ -3,6 +3,7 @@ package com.auralis.music.windows
 import com.auralis.music.windows.player.PlayerPull
 import com.auralis.music.windows.player.PlayerFrameLimitNanos
 import com.auralis.music.windows.player.PlayerOpenSpec
+import com.auralis.music.windows.player.PlayerReopenSpec
 import com.auralis.music.windows.player.PlayerCloseSpec
 import com.auralis.music.windows.player.playerExpansion
 import com.auralis.music.windows.player.playerPullGesture
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -35,8 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
@@ -190,47 +190,24 @@ fun AuralisDesktopApp(
             searchState.clearCache()
         }
     }
-    val navigation = remember { DesktopNavigation() }
-    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
-    val browsePages = browse.stack.toList()
-    androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery) {
-        navigation.record(DesktopRoute(destination, browsePages, if (destination == DesktopDestination.SEARCH) searchState.submittedQuery else null))
+    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val successSnackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val showSuccess: (String) -> Unit = remember(scope, successSnackbar) {
+        { message -> scope.launch {
+            successSnackbar.currentSnackbarData?.dismiss()
+            successSnackbar.showSnackbar(SuccessSnackbar(message))
+        } }
     }
-    fun restoreRoute(route: DesktopRoute?) {
-        if (route == null) return
-        showPlayer = false
-        destination = route.destination
-        if (route.destination == DesktopDestination.SEARCH && route.searchQuery != null &&
-            (!searchState.hasSubmitted || searchState.query != route.searchQuery)) {
-            searchState.search(route.searchQuery, recordHistory = false)
-        }
-        browse.stack.clear()
-        val last = route.pages.lastOrNull()
-        when {
-            last is com.auralis.music.desktop.browse.BrowsePage.Album && last.isLoading -> {
-                browse.stack.addAll(route.pages.dropLast(1))
-                browse.openAlbum(last.album)
-            }
-            last is com.auralis.music.desktop.browse.BrowsePage.Artist && last.isLoading -> {
-                browse.stack.addAll(route.pages.dropLast(1))
-                browse.openArtist(last.page.artist, last.navigationKey)
-            }
-            else -> browse.stack.addAll(route.pages)
+    androidx.compose.runtime.LaunchedEffect(playback) {
+        playback?.queueAdditions?.collect { track ->
+            showSuccess(com.auralis.music.ui.i18n.str(com.auralis.music.ui.i18n.Strings.added_to_queue_x, track.title))
         }
     }
-    fun previousPage() {
-        val previous = navigation.back()
-        if (previous != null) restoreRoute(previous)
-        else {
-            browse.clear()
-            destination = DesktopDestination.HOME
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.auralis.music.desktop.library.DesktopDownloads.instance.completedTracks.collect { track ->
+            showSuccess(com.auralis.music.ui.i18n.desktopText("Downloaded %1\$s", track.title))
         }
     }
-    // Register before page handlers: nested pages and dialogs get the first chance to go back.
-    com.auralis.music.ui.components.PlatformBackHandler(
-        enabled = navigation.canGoBack || destination != DesktopDestination.HOME,
-        onBack = ::previousPage
-    )
     val accountState by account.state.collectAsState()
     val feedbackStore = remember {
         com.auralis.music.util.PropertiesFileKeyValueStore(
@@ -240,7 +217,15 @@ fun AuralisDesktopApp(
         com.auralis.music.ui.components.SongRatings(feedbackStore, accountState.profile?.uid) { track, liked ->
             // The account library watcher below syncs additions and removals with Android and desktop.
             // Use the app scope so dismissing a menu cannot cancel the write.
-            scope.launch { library.setFavorite(track, liked) }
+            scope.launch {
+                library.setFavorite(track, liked)
+                if (liked) {
+                    successSnackbar.currentSnackbarData?.dismiss()
+                    successSnackbar.showSnackbar(SuccessSnackbar(
+                        com.auralis.music.ui.i18n.desktopText("Liked %1\$s", track.title),
+                        Color(0xFFFF80A0)))
+                }
+            }
         }
     }
     androidx.compose.runtime.LaunchedEffect(ratings) {
@@ -304,39 +289,14 @@ fun AuralisDesktopApp(
             }
         }
     }
-    val tasteReleases = remember { com.auralis.music.windows.home.TasteReleases(listeningStats, backgroundSearch, scope).also { it.start() } }
+    val tasteReleases = remember { com.auralis.music.windows.home.TasteReleases(listeningStats, backgroundSearch) }
+    androidx.compose.runtime.LaunchedEffect(tasteReleases) { tasteReleases.collect() }
     val tasteShelf by tasteReleases.shelf.collectAsState()
     // Quick picks: most played in the last 30 days (all time when that's too few), by plays then time.
     val allListens by com.auralis.music.windows.library.musicListens(listeningStats)
-    val listenedTimeBySong = remember(allListens) {
-        val totals = mutableMapOf<String, Long>()
-        for (listen in allListens) {
-            val key = com.auralis.music.desktop.library.DesktopListeningStats.songKey(listen.track)
-            totals[key] = totals.getOrDefault(key, 0L) + listen.timeMs
-        }
-        totals.toMap()
-    }
-    val quickPicks = remember(allListens) {
-        fun ranked(listens: List<com.auralis.music.desktop.library.DesktopListeningStats.Listen>) =
-            listens.groupBy { com.auralis.music.desktop.library.DesktopListeningStats.songKey(it.track) }.values
-                .sortedWith(compareByDescending<List<com.auralis.music.desktop.library.DesktopListeningStats.Listen>> { l -> l.count { it.countsAsPlay } }
-                    .thenByDescending { l -> l.sumOf { it.timeMs } })
-                .map { l -> l.groupBy { it.track.id }.values.maxBy { v -> v.sumOf { it.timeMs } }.first().track }
-        val recent = ranked(allListens.filter { it.startedAt >= System.currentTimeMillis() - 30L * 86_400_000L })
-        (if (recent.size >= 12) recent else (recent + ranked(allListens)).distinctBy { it.id }).take(12)
-    }
-    // Familiar Artists (Li Music): top artists by the listener's own play count, with their photo
-    // and channel. Portraits load independently of YouTube and successful lookups survive restarts.
     val blockedArtists by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
-    val topArtistCandidates = remember(allListens, blockedArtists) {
-        val stats = com.auralis.music.windows.home.eligibleFamiliarArtistStats(com.auralis.music.windows.home.computeFamiliarArtistStats(
-            listens = allListens,
-            blockedTracks = { com.auralis.music.desktop.library.DesktopBlockedArtists.blocksTrack(it, blockedArtists) }
-        ))
-        com.auralis.music.windows.home.rankFamiliarArtistStats(stats)
-            .distinctBy { com.auralis.music.domain.search.SearchQueryMatcher.normalize(it.name) }
-            .take(20)
-    }
+    val homeHistory by com.auralis.music.windows.home.rememberHomeListeningSummary(allListens, blockedArtists)
+    val topArtistCandidates = homeHistory.artists
     val artistLookup = remember {
         val portraits = com.auralis.music.windows.home.DesktopArtistPortraits(
             java.io.File(com.auralis.music.util.desktopAppDataDir(), "cache/verified-artist-portraits"))
@@ -385,7 +345,6 @@ fun AuralisDesktopApp(
             libraryRepository = musicLibrary
         )
     }
-    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
     // A second pill under the main one, for a short "why" (a song kept in Auralis only).
     val noteSnackbar = remember { androidx.compose.material3.SnackbarHostState() }
     androidx.compose.runtime.LaunchedEffect(playlistSync) {
@@ -429,7 +388,7 @@ fun AuralisDesktopApp(
     androidx.compose.runtime.LaunchedEffect(together) {
         together.state.map { it.message }.distinctUntilChanged().collect { message -> message?.let { showUnavailable(it) } }
     }
-    val platformActions = remember { com.auralis.music.ui.components.DesktopPlatformActions(showUnavailable) }
+    val platformActions = remember { com.auralis.music.ui.components.DesktopPlatformActions(showUnavailable, showSuccess) }
     var youtubeFallback by remember(playback) {
         mutableStateOf<com.auralis.music.desktop.playback.DesktopPlaybackController.YouTubeFallback?>(null)
     }
@@ -459,9 +418,67 @@ fun AuralisDesktopApp(
             libraryRepository = musicLibrary,
             historyRepository = musicHistory,
             statsRepository = com.auralis.music.desktop.library.DesktopStatsRepository(listeningStats),
-            platform = com.auralis.music.desktop.library.DesktopLibraryPlatform(libraryFlags, showUnavailable)
+            platform = com.auralis.music.desktop.library.DesktopLibraryPlatform(libraryFlags, showUnavailable, showSuccess)
         )
     }
+    val navigation = remember { DesktopNavigation() }
+    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
+    val sharedLibraryState = libraryViewModel.uiState.collectAsState()
+    val backgroundLibrary by sharedLibraryState
+    val browsePages = browse.stack.toList()
+    androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery,
+        backgroundLibrary.selectedPlaylist?.id, backgroundLibrary.selectedSmartCollection) {
+        // A shortcut can change the destination before collectAsState sees the selection.
+        val selection = libraryViewModel.uiState.value.takeIf { destination == DesktopDestination.LIBRARY }
+        navigation.record(DesktopRoute(destination, browsePages,
+            searchState.submittedQuery.takeIf { destination == DesktopDestination.SEARCH },
+            selection?.selectedPlaylist?.id, selection?.selectedSmartCollection))
+    }
+    fun restoreRoute(route: DesktopRoute?) {
+        if (route == null) return
+        showPlayer = false
+        destination = route.destination
+        if (route.destination == DesktopDestination.LIBRARY) {
+            val current = libraryViewModel.uiState.value
+            if (route.playlistId != current.selectedPlaylist?.id || route.collection != current.selectedSmartCollection) {
+                when {
+                    route.collection != null -> libraryViewModel.openSmartCollection(route.collection)
+                    route.playlistId != null -> libraryViewModel.selectPlaylist(route.playlistId)
+                    else -> libraryViewModel.closeSmartCollection()
+                }
+            }
+        }
+        if (route.destination == DesktopDestination.SEARCH && route.searchQuery != null &&
+            (!searchState.hasSubmitted || searchState.query != route.searchQuery)) {
+            searchState.search(route.searchQuery, recordHistory = false)
+        }
+        browse.stack.clear()
+        val last = route.pages.lastOrNull()
+        when {
+            last is com.auralis.music.desktop.browse.BrowsePage.Album && last.isLoading -> {
+                browse.stack.addAll(route.pages.dropLast(1))
+                browse.openAlbum(last.album)
+            }
+            last is com.auralis.music.desktop.browse.BrowsePage.Artist && last.isLoading -> {
+                browse.stack.addAll(route.pages.dropLast(1))
+                browse.openArtist(last.page.artist, last.navigationKey)
+            }
+            else -> browse.stack.addAll(route.pages)
+        }
+    }
+    fun previousPage() {
+        val previous = navigation.back()
+        if (previous != null) restoreRoute(previous)
+        else {
+            browse.clear()
+            destination = DesktopDestination.HOME
+        }
+    }
+    // Register before page handlers: nested pages and dialogs get the first chance to go back.
+    com.auralis.music.ui.components.PlatformBackHandler(
+        enabled = navigation.canGoBack || destination != DesktopDestination.HOME,
+        onBack = ::previousPage
+    )
     // Signing in with the phone's Auralis account brings its playlists, likes and stats here;
     // the title bar's refresh pulls again.
     androidx.compose.runtime.LaunchedEffect(accountState.profile?.uid, refreshTick) {
@@ -559,43 +576,66 @@ fun AuralisDesktopApp(
     val playerPull = remember { PlayerPull() }
     val libraryViewport = remember { com.auralis.music.windows.player.LibraryViewport() }
     val playerProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    var lyricsOrigin by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // Null keeps both surfaces mounted through reversals and the final rendered frame.
     var settledPlayerOpen by remember { mutableStateOf<Boolean?>(false) }
     val movingPlayer = fullPlayerVisible != settledPlayerOpen
     val drawPlayer = fullPlayerVisible || movingPlayer
     val playerCoversHome = fullPlayerVisible && !movingPlayer
-    // The content spring keeps settling after the player reaches the window edges.
-    // Skip Home for that entire stretch, and reveal it on the first actual movement.
+    val pullingPlayer = playerPull.displaced
+    // Keep the background ready before the first moving frame of a close.
     val libraryExposed by remember {
-        androidx.compose.runtime.derivedStateOf { playerProgress.value < 1f || playerPull.displaced }
+        androidx.compose.runtime.derivedStateOf { playerProgress.value < .999f || playerPull.displaced }
     }
     androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, reducedMotion) {
         val end = if (fullPlayerVisible) 1f else 0f
-        if (fullPlayerVisible) onPlayerFullscreen(true)
+        if (fullPlayerVisible) {
+            onPlayerFullscreen(true)
+            // animateTo takes its first timestamp on the next display frame.
+        }
         if (fullPlayerVisible && playerPull.displaced) playerPull.restore(scope, reducedMotion)
         if (reducedMotion || playerProgress.value == end) {
             playerProgress.snapTo(end)
         } else {
             settledPlayerOpen = null
+            val spec = when {
+                !fullPlayerVisible -> PlayerCloseSpec
+                playerProgress.value > 0f -> PlayerReopenSpec
+                else -> PlayerOpenSpec
+            }
             runDesktopTransition(appearance.highRefreshRate, limitFrameGaps = true, maxFrameNanos = PlayerFrameLimitNanos) {
-                playerProgress.animateTo(end, if (fullPlayerVisible) PlayerOpenSpec else PlayerCloseSpec)
+                playerProgress.animateTo(end, spec)
             }
             // Give the collapsed frame a draw pass before the native window changes size.
             if (!fullPlayerVisible) androidx.compose.runtime.withFrameNanos { }
         }
         if (!fullPlayerVisible) {
             playerPull.move(0f)
+            lyricsOrigin = null
             onPlayerFullscreen(false)
+            if (!reducedMotion && movingPlayer) androidx.compose.runtime.withFrameNanos { }
         }
         settledPlayerOpen = fullPlayerVisible
     }
     var retainedStageChoice by remember { mutableStateOf<com.auralis.music.windows.player.StagePlaybackChoice?>(null) }
-    androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, stageChoice) {
+    // Measure the first song's player once while Home is idle. The unplaced
+    // layout has no input, and playerVisible keeps the video decoder asleep.
+    var preparedFirstPlayer by remember { mutableStateOf(false) }
+    val hasPlayerTrack = queue?.current != null && lyrics != null
+    androidx.compose.runtime.LaunchedEffect(hasPlayerTrack, fullPlayerVisible, stageChoice, reducedMotion) {
+        if (fullPlayerVisible) preparedFirstPlayer = true
+        if (!hasPlayerTrack || preparedFirstPlayer || reducedMotion) return@LaunchedEffect
+        kotlinx.coroutines.delay(650)
+        androidx.compose.runtime.snapshotFlow { !visualsGate.paused.value }.first { it }
+        preparedFirstPlayer = true
+        retainedStageChoice = stageChoice
+    }
+    androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, stageChoice, retainedStageChoice) {
         if (fullPlayerVisible) {
             retainedStageChoice = stageChoice
         } else if (retainedStageChoice === stageChoice) {
             // Keep quick toggles seamless, then dispose the hidden VLC session and full-size frames.
-            kotlinx.coroutines.delay(45_000L)
+            kotlinx.coroutines.delay(12_000L)
             retainedStageChoice = null
         } else {
             retainedStageChoice = null
@@ -688,7 +728,6 @@ fun AuralisDesktopApp(
     val settingsPlatform = remember(playback) {
         com.auralis.music.windows.settings.DesktopSettingsPlatform(playback, history, searchRepository, discord = discordControl)
     }
-    val backgroundLibrary by libraryViewModel.uiState.collectAsState()
     val playlistCover = when (val page = browse.top) {
         is com.auralis.music.desktop.browse.BrowsePage.Album -> page.album.thumbnail
             ?: page.tracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
@@ -713,15 +752,14 @@ fun AuralisDesktopApp(
     var rightSidebarWidth by remember { mutableStateOf(initialSidebars.right) }
     var leftCollapsed by remember { mutableStateOf(initialSidebars.leftCollapsed) }
     val navigationScroll = androidx.compose.foundation.rememberScrollState()
-    var rightCollapsed by remember { mutableStateOf(initialSidebars.rightCollapsed) }
     // The right panel shows Now playing, or lyrics / the queue from the player bar's buttons.
     var sidePanel by remember { mutableStateOf(com.auralis.music.windows.player.SidePanel.NOW_PLAYING) }
     /** The Up Next card's size while it shows (zero when there is none); the left panel wraps it. */
     var upNextSize by remember { mutableStateOf(androidx.compose.ui.unit.DpSize.Zero) }
-    androidx.compose.runtime.LaunchedEffect(leftSidebarWidth, rightSidebarWidth, leftCollapsed, rightCollapsed) {
+    androidx.compose.runtime.LaunchedEffect(leftSidebarWidth, rightSidebarWidth, leftCollapsed) {
         kotlinx.coroutines.delay(400)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            SidebarLayoutPreferences.save(SidebarLayout(leftSidebarWidth, rightSidebarWidth, leftCollapsed, rightCollapsed))
+            SidebarLayoutPreferences.save(SidebarLayout(leftSidebarWidth, rightSidebarWidth, leftCollapsed))
         }
     }
     val nativeDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -756,10 +794,14 @@ fun AuralisDesktopApp(
     }
     var showLyricsProviders by remember { mutableStateOf(false) }
     val menuInvocation = remember { com.auralis.music.windows.library.MenuInvocationAnchor() }
+    val cardExpansion = remember { CardExpansion() }
+    val desktopDensity = androidx.compose.ui.unit.Density(nativeDensity.density * densityScale, nativeDensity.fontScale)
+    Box(Modifier.fillMaxSize()) {
     com.auralis.music.windows.player.ArtworkAppBackground(backgroundArtwork, artworkPalette,
         modifier = Modifier.recordPopupGlass(popupGlass).then(com.auralis.music.windows.library.menuInvocationRecorder(menuInvocation))) {
     androidx.compose.runtime.CompositionLocalProvider(
         LocalPopupGlassSource provides popupGlass,
+        LocalOverlayVisualsGate provides visualsGate,
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.components.LocalTypingFocusTracker provides typingFocusTracker,
         com.auralis.music.ui.lyrics.LocalLyricsProviderPicker provides
@@ -770,11 +812,17 @@ fun AuralisDesktopApp(
         com.auralis.music.ui.library.LocalPlaylistCreation provides { request -> playlistCreationRequest = request; showCreatePlaylist = true },
         com.auralis.music.ui.library.LocalImportSyncChoice provides importSyncChoice,
         com.auralis.music.windows.player.LocalPlayerPlaylists provides musicLibrary,
+        com.auralis.music.windows.library.LocalDesktopLibraryData provides remember(musicLibrary, sharedLibraryState) {
+            com.auralis.music.windows.library.DesktopLibraryData(musicLibrary, sharedLibraryState)
+        },
         com.auralis.music.ui.library.LocalPlaylistSync provides { playlist -> syncPlaylistId = playlist.id },
         com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, content -> GlassDialog(dismiss, content) },
         com.auralis.music.windows.library.LocalMenuInvocationAnchor provides menuInvocation,
+        LocalCardExpansion provides cardExpansion,
+        com.auralis.music.ui.library.LocalDesktopPlaylistCoverModifier provides { id -> cardExpansion.heroModifier(id) },
+        com.auralis.music.ui.components.LocalActionSuccess provides showSuccess,
         com.auralis.music.ui.components.LocalSongRatings provides ratings,
-        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(nativeDensity.density * densityScale, nativeDensity.fontScale),
+        androidx.compose.ui.platform.LocalDensity provides desktopDensity,
         com.auralis.music.data.datastore.LocalSettingsStores provides stores,
         com.auralis.music.ui.settings.LocalSettingsPlatform provides settingsPlatform,
         com.auralis.music.ui.theme.LocalAppearanceSettingsStore provides stores.appearance,
@@ -917,25 +965,27 @@ fun AuralisDesktopApp(
             val windowVisualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
             val windowCovered by com.auralis.music.windows.media.WindowOcclusion.covered
             androidx.compose.runtime.SideEffect {
-                visualsGate.setBusy(movingPlayer || modalOverlayActive)
+                visualsGate.setBusy(movingPlayer || pullingPlayer || modalOverlayActive)
             }
             val appSnowDark = MaterialTheme.colorScheme.background.luminance() < 0.5f ||
                 drawPlayer || destination == DesktopDestination.WRAPPED
+            CompositionLocalProvider(com.auralis.music.ui.player.LocalTransientVisualsPaused provides visualsGate.paused) {
             Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(
-                com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                    (windowVisualsActive && !drawPlayer),
-                com.auralis.music.ui.player.LocalTransientVisualsPaused provides visualsGate.paused
+                com.auralis.music.ui.player.LocalPlaybackVisualsActive provides (windowVisualsActive && !drawPlayer)
             ) {
             Column(Modifier.fillMaxSize().then(libraryViewport.holdSize(drawPlayer)).graphicsLayer {
-                val progress = playerProgress.value.coerceIn(0f, 1f)
-                val depth = progress * (.22f + .78f * (playerPull.fraction / .8f))
+                // Leave the entire library at native resolution during ordinary opens
+                // and closes. Only the pull gesture needs to recess the background.
+                val depth = if (playerPull.displaced) {
+                    playerProgress.value.coerceIn(0f, 1f) * (playerPull.fraction / .8f)
+                } else 0f
                 scaleX = 1f - .08f * depth
                 scaleY = scaleX
                 clip = depth > 0f
                 shape = RoundedCornerShape(22.dp * depth)
             }.drawWithContent {
-                if (libraryExposed) drawContent()
+                if (libraryExposed || (movingPlayer && !fullPlayerVisible)) drawContent()
             }) {
                 Box(com.auralis.music.windows.dev.perfSkip("titlebar")) {
                 titleBar(TitleBarActions(
@@ -1008,13 +1058,14 @@ fun AuralisDesktopApp(
                   val showNowPlaying = queue?.current != null && playback != null && lyrics != null
                   val leftTarget = if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, 320f)
                   val rightLimit = nowPlayingWidthLimit(maxWidth.value, maxHeight.value, leftTarget)
-                  val rightIsCollapsed = (rightCollapsed && sidePanel == com.auralis.music.windows.player.SidePanel.NOW_PLAYING) || rightLimit < 280f
-                  val rightTarget = if (!showNowPlaying) 0f else if (rightIsCollapsed) 40f else sidebarWidth(rightSidebarWidth, 280f, rightLimit)
-                  val leftLimit = (maxWidth.value - rightTarget - 360f - 12f).coerceIn(180f, 320f)
+                  val rightMinimum = 280.dp
+                  val rightWidth = sidebarWidth(rightSidebarWidth, rightMinimum.value, rightLimit).dp
+                  val rightTarget = if (showNowPlaying) rightWidth else 0.dp
+                  val leftLimit = (maxWidth.value - rightTarget.value - 360f - 12f).coerceIn(180f, 320f)
                   val windowSize = maxWidth to maxHeight
                   val leftWidth = (if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, leftLimit)).dp
                   val leftDisplay = animatedSidebarWidth(leftWidth, windowSize, reducedMotion)
-                  val rightDisplay = animatedSidebarWidth(rightTarget.dp, windowSize, reducedMotion)
+                  val rightDisplay = animatedSidebarWidth(rightTarget, windowSize, reducedMotion)
                   androidx.compose.runtime.LaunchedEffect(leftDisplay, rightDisplay) {
                       try {
                           androidx.compose.runtime.snapshotFlow { leftDisplay.moving || rightDisplay.moving }
@@ -1093,17 +1144,14 @@ fun AuralisDesktopApp(
                             }
                         })
                     Box(Modifier.weight(1f).fillMaxHeight().clip(panelShape).background(MaterialTheme.colorScheme.surface).then(com.auralis.music.windows.dev.timedLayout("page")).then(com.auralis.music.windows.dev.perfSkip("page"))) {
-                        val listeningRecents = remember(allListens) {
-                            allListens.sortedByDescending { it.startedAt }.map { it.track }.distinctBy { it.id }.take(40)
-                        }
                         val homeSnapshot = HomePageProps(
                             youtubePlaylists = youtubeState.playlists,
                             auralisSignedIn = accountState.profile != null,
                             refreshRequests = refreshTick,
-                            listeningRecents = listeningRecents,
+                            listeningRecents = homeHistory.recents,
                             tasteShelf = tasteShelf,
-                            quickPicks = quickPicks,
-                            listenedTimeBySong = listenedTimeBySong,
+                            quickPicks = homeHistory.quickPicks,
+                            listenedTimeBySong = homeHistory.timeBySong,
                             familiarArtists = familiarArtists,
                             greetingName = accountState.profile?.displayName?.takeIf { it.isNotBlank() }
                                 ?: youtubeState.identity?.name?.takeIf { youtubeSignedIn && it.isNotBlank() },
@@ -1189,7 +1237,6 @@ fun AuralisDesktopApp(
                                             },
                                             onAddToQueue = { track ->
                                                 playback?.addToQueue(track)
-                                                showUnavailable(com.auralis.music.ui.i18n.str(com.auralis.music.ui.i18n.Strings.added_to_queue_x, track.title))
                                             },
                                             onMenuClick = { menuTrack = it },
                                             focusRequests = mainPageProps.searchFocusRequests,
@@ -1239,6 +1286,7 @@ fun AuralisDesktopApp(
                                             mainPageProps.onPreviousPage(); showDiscord = true
                                         }
                                         DesktopDestination.LIBRARY -> com.auralis.music.windows.library.DesktopLibrary(
+                                            onPlaylistBack = { mainPageProps.onPreviousPage() },
                                             viewModel = libraryViewModel,
                                             homeViewModel = homeViewModel,
                                             library = musicLibrary,
@@ -1257,6 +1305,7 @@ fun AuralisDesktopApp(
                         androidx.compose.runtime.key(remountTick) {
                         PageHost(
                             target = if (browse.top != null) BrowseRoute else destination,
+                            cardExpansion = cardExpansion,
                             animateInitial = true,
                             motion = { _, to -> when {
                                 navigation.goingBack -> PageMotion.Back
@@ -1303,40 +1352,20 @@ fun AuralisDesktopApp(
                             }
                         }
                         }
-                        Column(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DesktopNotificationPillHost(snackbar)
-                            DesktopNotificationPillHost(noteSnackbar)
-                        }
                         com.auralis.music.windows.update.DesktopUpdatePrompt(Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, end = 16.dp, bottom = 18.dp))
                     }
                     if (showNowPlaying && playback != null && lyrics != null) {
-                      if (rightLimit >= 280f) {
-                          val compact = if (sidePanel == com.auralis.music.windows.player.SidePanel.NOW_PLAYING) 40.dp else 280.dp
+                      if (rightLimit > rightMinimum.value) {
                           SidebarResizeHandle(
-                              onDrag = { rightDisplay.dragBy((-it).dp, compact, rightLimit.dp) },
+                              onDrag = { rightDisplay.dragBy((-it).dp, rightMinimum, rightLimit.dp) },
                               onDragging = { dragging ->
-                                  if (dragging) rightDisplay.startDrag(compact)
-                                  else {
-                                      val target = rightDisplay.finishDrag(280.dp, compact)
-                                      if (compact == 40.dp) rightCollapsed = target == compact
-                                      if (target >= 280.dp) rightSidebarWidth = target.value
-                                  }
+                                  if (dragging) rightDisplay.startDrag(rightMinimum)
+                                  else rightSidebarWidth = rightDisplay.finishDrag(rightMinimum, rightMinimum).value
                               })
                       }
                       else Spacer(Modifier.width(8.dp))
                       Box(Modifier.panelWidth(rightDisplay).fillMaxHeight().clip(panelShape).then(com.auralis.music.windows.dev.timedLayout("right")).then(com.auralis.music.windows.dev.perfSkip("right"))) {
-                        SidebarCollapseContent(rightIsCollapsed, sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp,
-                            rightDisplay, compactWidth = 40.dp, anchorRight = true) { compact ->
-                        if (compact) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-                        com.auralis.music.ui.components.IconButton(onClick = { rightCollapsed = !rightCollapsed }, modifier = Modifier.width(40.dp), enabled = rightLimit >= 280f) {
-                            Icon(Icons.Default.ChevronLeft, "Expand now playing")
-                        }
-                        }
-                        }
-                        else {
-                        val panelModifier = Modifier.width(sidebarWidth(rightSidebarWidth, 280f, rightLimit).dp).fillMaxHeight()
+                        val panelModifier = Modifier.width(rightWidth).fillMaxHeight()
                         val closePanel = { sidePanel = com.auralis.music.windows.player.SidePanel.NOW_PLAYING }
                         PageHost(
                             target = sidePanel,
@@ -1356,16 +1385,18 @@ fun AuralisDesktopApp(
                             com.auralis.music.windows.player.SidePanel.NOW_PLAYING ->
                                 com.auralis.music.windows.player.NowPlayingSidebar(playback, lyrics,
                                     onExpand = { playerPanel = com.auralis.music.windows.player.PlayerPanel.LYRICS; showPlayer = true },
+                                    onExpandFromLyrics = { bounds ->
+                                        lyricsOrigin = bounds
+                                        playerPanel = com.auralis.music.windows.player.PlayerPanel.LYRICS
+                                        showPlayer = true
+                                    },
                                     modifier = panelModifier, palette = artworkPalette,
-                                    onCollapse = { rightCollapsed = true },
                                     library = musicLibrary,
                                     onOpenQueue = { sidePanel = com.auralis.music.windows.player.SidePanel.QUEUE },
-                                    onOpenArtist = { showPlayer = false; browse.openArtist(it) }, mainPlayerOpen = showPlayer,
+                                    onOpenArtist = { showPlayer = false; browse.openArtist(it) }, mainPlayerOpen = drawPlayer,
                                     onOpenAlbum = { showPlayer = false; browse.openAlbum(it) })
                         }
                         }
-                        }
-                      }
                       }
                     }
                   }
@@ -1406,7 +1437,7 @@ fun AuralisDesktopApp(
                         .fillMaxSize()
                         .padding(top = TITLE_BAR_HEIGHT)
                         .notifyFirstOverlayDraw(wrappedMotion)
-                        .modalCardMotion(wrappedMotion.value, minScale = .97f, translationDp = 18.dp)
+                        .modalCardMotion(wrappedMotion, minScale = .97f, translationDp = 18.dp)
                 ) {
                     com.auralis.music.windows.wrapped.DesktopWrappedPage(
                         listeningStats, musicLibrary, backgroundSearch,
@@ -1416,13 +1447,13 @@ fun AuralisDesktopApp(
             }
             if (playback != null && lyrics != null && (drawPlayer || retainedStageChoice === stageChoice)) {
                 // An unplaced player cannot receive input or draw, but its stage decoder remains composed.
-                Box(Modifier.padding(top = if (playerFullscreen || movingPlayer) 0.dp else TITLE_BAR_HEIGHT)
+                Box(Modifier.padding(top = if (playerFullscreen || movingPlayer || !drawPlayer) 0.dp else TITLE_BAR_HEIGHT)
                     .layout { measurable, constraints ->
                         val player = measurable.measure(constraints)
                         layout(player.width, player.height) { if (drawPlayer) player.place(0, 0) }
                     }
                     .playerPullGesture(playerPull, playerCoversHome, reducedMotion, scope) { showPlayer = false }
-                    .playerExpansion(playerPull, libraryViewport) { playerProgress.value }) {
+                    .playerExpansion(playerPull, libraryViewport, lyricsOrigin) { playerProgress.value }) {
                     com.auralis.music.windows.player.PlayerScreen(
                         playback,
                         lyrics,
@@ -1455,7 +1486,6 @@ fun AuralisDesktopApp(
                 }
             }
         }
-            CompositionLocalProvider(com.auralis.music.ui.player.LocalTransientVisualsPaused provides visualsGate.paused) {
                 com.auralis.music.windows.player.WinterAppSnowOverlay(
                     isDark = appSnowDark,
                     active = windowVisualsActive && !windowCovered,
@@ -1464,6 +1494,21 @@ fun AuralisDesktopApp(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+    }
+    }
+    // Record the app below these pills so their sampled layer never contains the pills themselves.
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalPopupGlassSource provides popupGlass,
+        androidx.compose.ui.platform.LocalDensity provides desktopDensity
+    ) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 88.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            DesktopNotificationPillHost(snackbar)
+            DesktopNotificationPillHost(noteSnackbar)
+            DesktopNotificationPillHost(successSnackbar)
         }
     }
     }
@@ -1498,6 +1543,7 @@ internal enum class PageMotion { Forward, Back, Switch }
 @androidx.compose.runtime.Stable
 internal class TransientVisualsGate {
     val paused = mutableStateOf(false)
+    private var movingOverlays = 0
     private var pageTransitioning = false
     private var busy = false
     private var sidebarMoving = false
@@ -1521,8 +1567,20 @@ internal class TransientVisualsGate {
         }
     }
 
+    // Closing one menu may start another. Release each pause on cancellation too.
+    suspend fun duringOverlayMotion(animate: suspend () -> Unit) {
+        movingOverlays++
+        sync()
+        try {
+            animate()
+        } finally {
+            movingOverlays--
+            sync()
+        }
+    }
+
     private fun sync() {
-        val next = pageTransitioning || busy || sidebarMoving
+        val next = pageTransitioning || busy || sidebarMoving || movingOverlays > 0
         if (paused.value != next) paused.value = next
     }
 }

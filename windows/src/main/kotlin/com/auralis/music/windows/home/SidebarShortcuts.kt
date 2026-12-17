@@ -52,7 +52,7 @@ internal fun SidebarShortcuts(viewModel: HomeViewModel, library: LibraryReposito
     ) {
         viewModel.uiState.collect { value = com.auralis.music.desktop.home.musicHomeState(it) }
     }
-    val playlists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
+    val playlists by com.auralis.music.windows.library.desktopPlaylists(library)
     val artists by remember(library) { library.getSavedArtists() }.collectAsState(emptyList())
     val savedAlbums by remember(library) { library.getSavedAlbums() }.collectAsState(emptyList())
     val savedArtistIds = remember(artists) { artists.map { it.id }.toSet() }

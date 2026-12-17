@@ -54,6 +54,9 @@ class DesktopDownloads(
     private val metadata = metadataFile
     private val mutable = MutableStateFlow<List<Entry>>(emptyList())
     val entries = mutable.asStateFlow()
+    private val completed = kotlinx.coroutines.flow.MutableSharedFlow<Track>(extraBufferCapacity = 16,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val completedTracks: kotlinx.coroutines.flow.SharedFlow<Track> = completed
     val tracks = entries.map { list -> list.filter(::available).map { it.track }.distinctBy { it.id } }
     val jobs = entries.map { list -> list.filter { it.groupId != "individual" }.groupBy { it.groupId }.map { (id, values) ->
         PlaylistDownloadJob(id, id, values.first().groupName,
@@ -112,6 +115,7 @@ class DesktopDownloads(
     @Synchronized private fun updateOwned(entry: Entry, owner: Job?, save: Boolean = true) {
         if (owner == null || running[entry.key] !== owner) return
         update(entry, save)
+        if (entry.status == "COMPLETED") completed.tryEmit(entry.track)
     }
     @Synchronized private fun persist() {
         root.mkdirs()

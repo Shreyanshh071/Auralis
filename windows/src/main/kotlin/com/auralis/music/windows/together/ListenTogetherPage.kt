@@ -1,6 +1,9 @@
 package com.auralis.music.windows.together
 
 import com.auralis.music.ui.theme.DesktopDialogColors
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -41,6 +44,8 @@ import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VerifiedUser
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.windows.home.HomeArtwork
+import com.auralis.music.windows.LocalBackgroundGlassSource
+import com.auralis.music.windows.notificationPillGlass
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -211,7 +216,8 @@ private fun TogetherHeader(onDismiss: () -> Unit) {
 @Composable
 private fun TogetherTab(label: String, icon: ImageVector, selectedTab: Boolean, enabled: Boolean,
     modifier: Modifier, onClick: () -> Unit) {
-    val color = if (selectedTab) Color.White else RoomMuted
+    val color by animateColorAsState(if (selectedTab) Color.White else RoomMuted,
+        tween(if (LocalReducedMotion.current) 0 else 180), label = "togetherTabColor")
     Row(modifier.clip(RoundedCornerShape(10.dp))
         .semantics { selected = selectedTab }.clickable(enabled, role = Role.Tab, onClick = onClick)
         .heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically,
@@ -224,8 +230,9 @@ private fun TogetherTab(label: String, icon: ImageVector, selectedTab: Boolean, 
 
 @Composable
 private fun RoomMessage(message: String) {
-    Text(message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.error.copy(alpha = .10f),
-        RoundedCornerShape(10.dp)).padding(12.dp), color = MaterialTheme.colorScheme.error,
+    Text(message, Modifier.fillMaxWidth()
+        .notificationPillGlass(source = LocalBackgroundGlassSource.current)
+        .padding(horizontal = 14.dp, vertical = 9.dp), color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall)
 }
 

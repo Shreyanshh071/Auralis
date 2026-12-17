@@ -32,6 +32,7 @@ internal fun PlayerPlaylistButton(track: Track, modifier: Modifier = Modifier,
     onMenuVisibilityChanged: (Boolean) -> Unit = {}) {
     val library = LocalPlayerPlaylists.current ?: return
     val platform = LocalPlatformActions.current
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current ?: platform::showPill
     val scope = rememberCoroutineScope()
     val creator = com.auralis.music.ui.library.LocalPlaylistCreation.current
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
@@ -62,7 +63,7 @@ internal fun PlayerPlaylistButton(track: Track, modifier: Modifier = Modifier,
         }
         }
         com.auralis.music.windows.AnimatedModalSlot(visible = menu) { targetVisible, onExitComplete ->
-            val playlists by remember(library) { library.getPlaylists() }.collectAsState(emptyList())
+            val playlists by com.auralis.music.windows.library.desktopPlaylists(library)
             OptionsMenuPopup(
                 onDismiss = { if (!busy) menu = false },
                 anchorPosition = anchor,
@@ -74,7 +75,9 @@ internal fun PlayerPlaylistButton(track: Track, modifier: Modifier = Modifier,
                     onCreate = { menu = false; if (creator != null) creator(com.auralis.music.ui.library.PlaylistCreationRequest(listOf(track))) else create = true },
                     onAdd = { playlist -> perform {
                             val added = library.addTrackToPlaylist(playlist.id, track)
-                            withContext(Dispatchers.Main) { platform.showPill(if (added) "Added to ${playlist.title}" else "Already in ${playlist.title}") }
+                            withContext(Dispatchers.Main) {
+                                if (added) success("Added to ${playlist.title}") else platform.showPill("Already in ${playlist.title}")
+                            }
                     } })
             }
         }
@@ -91,7 +94,7 @@ internal fun PlayerPlaylistButton(track: Track, modifier: Modifier = Modifier,
                     withContext(Dispatchers.Main) { createdId = newId }
                 }
                 library.addTrackToPlaylist(id, track)
-                withContext(Dispatchers.Main) { platform.showPill("Created ${name.trim()} and added the song") }
+                withContext(Dispatchers.Main) { success("Created ${name.trim()} and added the song") }
             } }) { Text(if (busy) "Adding…" else "Create and add") } },
             dismissButton = { TextButton(onClick = { create = false }, enabled = !busy) { Text("Cancel") } })
     }

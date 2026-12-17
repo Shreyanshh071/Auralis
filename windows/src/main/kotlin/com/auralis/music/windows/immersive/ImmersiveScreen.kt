@@ -9,12 +9,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.selection.selectable
+import com.auralis.music.ui.components.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,8 +102,6 @@ import com.auralis.music.ui.i18n.desktopText
 import com.auralis.music.ui.lyrics.ExperimentalLyricsLine
 import com.auralis.music.ui.lyrics.lyricsBlurLayer
 import com.auralis.music.ui.lyrics.rememberLyricsClock
-import com.auralis.music.ui.player.ClassicPauseGlyph
-import com.auralis.music.ui.player.ClassicPlayGlyph
 import com.auralis.music.ui.player.ClassicSkipGlyph
 import com.auralis.music.ui.theme.ArtworkPalette
 import com.auralis.music.ui.theme.LocalAppearanceSettings
@@ -573,7 +571,7 @@ private val DockWidth = 440.dp
 internal fun NowPlayingRow(track: Track, artwork: String?, playback: DesktopPlaybackController) {
     Column(Modifier.width(DockWidth).padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            DesktopArtwork(artwork, Modifier.size(56.dp), 12.dp, track.title, highRes = true)
+            DesktopArtwork(artwork, Modifier.size(56.dp), 12.dp, track.title, highRes = true, thumbnailSize = 56.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = Color.White,
@@ -611,14 +609,14 @@ private fun TransportControls(playback: DesktopPlaybackController, emphasized: B
         if (emphasized) {
             TransportButton(onClick = playback::togglePlayPause, width = 44.dp, height = 44.dp, filled = true) {
                 val ink = Color(0xFF111114)
-                if (isPlaying) ClassicPauseGlyph(color = ink, modifier = Modifier.size(width = 15.dp, height = 18.dp))
-                else ClassicPlayGlyph(color = ink, modifier = Modifier.offset(x = 1.5.dp).size(width = 16.dp, height = 19.dp))
+                com.auralis.music.ui.player.MorphingPlayPauseGlyph(isPlaying, ink,
+                    Modifier.size(width = 16.dp, height = 19.dp))
             }
         } else {
             TransportButton(onClick = playback::togglePlayPause, width = 50.dp, height = 36.dp) { hovered ->
                 val ink = Color.White.copy(alpha = if (hovered) 1f else .95f)
-                if (isPlaying) ClassicPauseGlyph(color = ink, modifier = Modifier.size(width = 22.dp, height = 26.dp))
-                else ClassicPlayGlyph(color = ink, modifier = Modifier.size(width = 23.dp, height = 27.dp))
+                com.auralis.music.ui.player.MorphingPlayPauseGlyph(isPlaying, ink,
+                    Modifier.size(width = 23.dp, height = 27.dp))
             }
         }
         TransportButton(onClick = playback::next, width = skipWidth, enabled = hasNext) { hovered ->
@@ -730,7 +728,7 @@ private fun ImmersiveControls(
         ) {
             if (track != null) {
                 // The box's corner minus its inset keeps the cover's corner concentric with the glass.
-                DesktopArtwork(artwork, Modifier.size(60.dp), DockRadius - DockInset, track.title, highRes = true)
+                DesktopArtwork(artwork, Modifier.size(60.dp), DockRadius - DockInset, track.title, highRes = true, thumbnailSize = 60.dp)
                 Spacer(Modifier.width(14.dp))
                 // Shrinks on a narrow (portrait) display rather than pushing the controls off.
                 Column(Modifier.weight(1f, fill = false).widthIn(max = DockTextWidth)) {

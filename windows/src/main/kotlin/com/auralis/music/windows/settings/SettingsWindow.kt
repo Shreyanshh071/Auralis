@@ -1,5 +1,8 @@
 package com.auralis.music.windows.settings
 
+import androidx.compose.foundation.clickable as foundationClickable
+import com.auralis.music.ui.components.clickable
+
 import com.auralis.music.windows.player.desktopVerticalScroll
 
 import com.auralis.music.ui.components.GlassAlertDialog
@@ -133,17 +136,22 @@ internal fun SettingsPopupOverlay(
         onExitComplete = onExitComplete
     )
     val settingsGlass = com.auralis.music.windows.rememberPopupGlassSource()
+    val appGlass = com.auralis.music.windows.LocalPopupGlassSource.current
+    val successSnackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val showSuccess: (String) -> Unit = remember(scope, successSnackbar) {
+        { message -> scope.launch {
+            successSnackbar.currentSnackbarData?.dismiss()
+            successSnackbar.showSnackbar(com.auralis.music.windows.SuccessSnackbar(message))
+        } }
+    }
     LaunchedEffect(visible) { if (visible) runCatching { focus.requestFocus() } }
     BoxWithConstraints(modifier.onPreviewKeyEvent {
         if (it.key == Key.Escape) {
             if (visible && it.type == KeyEventType.KeyUp) onDismiss()
             true
         } else false
-    }.focusRequester(focus).focusable().notifyFirstOverlayDraw(opening)
-    // Glass popups opened from Settings sample Settings itself, not the page behind the overlay.
-    .recordPopupGlass(settingsGlass), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = .58f * opening.value) }
-            .clickable(remember { MutableInteractionSource() }, indication = null) { if (visible) onDismiss() })
+    }.focusRequester(focus).focusable().notifyFirstOverlayDraw(opening), contentAlignment = Alignment.Center) {
         val scheme = MaterialTheme.colorScheme
         val dark = scheme.surface.luminance() < .5f
         val artwork = LocalArtworkBackdrop.current
@@ -168,6 +176,7 @@ internal fun SettingsPopupOverlay(
         val panelHeight = minOf(760.dp, (maxHeight - 48.dp).coerceAtLeast(1.dp))
         MaterialTheme(colorScheme = popupScheme) {
         CompositionLocalProvider(
+            com.auralis.music.ui.components.LocalActionSuccess provides showSuccess,
             com.auralis.music.ui.components.LocalGlassDialogHost provides { dismiss, dialog -> SettingsOptionPopup(dismiss, content = dialog) },
             com.auralis.music.windows.LocalPopupGlassSource provides settingsGlass,
             LocalScrollbarStyle provides LocalScrollbarStyle.current.copy(
@@ -175,6 +184,9 @@ internal fun SettingsPopupOverlay(
             unhoverColor = popupScheme.onSurface.copy(alpha = .20f),
             hoverColor = popupScheme.onSurface.copy(alpha = .40f)
         )) {
+        Box(Modifier.fillMaxSize().recordPopupGlass(settingsGlass), contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().drawBehind { drawRect(Color.Black, alpha = .58f * opening.value) }
+            .foundationClickable(remember { MutableInteractionSource() }, indication = null) { if (visible) onDismiss() })
         Surface(
             Modifier.size(panelWidth, panelHeight)
                 .graphicsLayer {
@@ -183,7 +195,7 @@ internal fun SettingsPopupOverlay(
                     scaleY = scaleX
                     translationY = 24.dp.toPx() * (1f - opening.value)
                 }
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
+                .foundationClickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
             shape = MaterialTheme.shapes.large,
             color = popupScheme.surface,
             contentColor = popupScheme.onSurface,
@@ -207,6 +219,9 @@ internal fun SettingsPopupOverlay(
                     }) { content() }
             }
         }
+        }
+        com.auralis.music.windows.DesktopNotificationPillHost(successSnackbar,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp), underlay = appGlass)
         }
         }
     }
@@ -640,6 +655,7 @@ private fun SettingsInput(value: String, onChange: (String) -> Unit, modifier: M
 
 @Composable private fun DataPane(stores:SettingsStores) {
     val content by stores.content.settingsFlow.collectAsState(ContentSettings()); val scope=rememberCoroutineScope()
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current
     var proxy by remember(content.proxyUrl) { mutableStateOf(content.proxyUrl) }
     var proxyMessage by remember { mutableStateOf<String?>(null) }
     SettingsGroup("Network", Icons.Outlined.Public) {
@@ -652,7 +668,11 @@ private fun SettingsInput(value: String, onChange: (String) -> Unit, modifier: M
                 SettingsInput(proxy, { proxy = it; proxyMessage = null }, Modifier.weight(1f), "host:port")
                 SettingPillButton(desktopText("Save")) {
                     if (com.auralis.music.data.network.ContentProxy.parseHostPort(proxy) != null) {
-                        scope.launch { stores.content.update { it.copy(proxyUrl = proxy) }; proxyMessage = "Proxy saved." }
+                        scope.launch {
+                            stores.content.update { it.copy(proxyUrl = proxy) }
+                            proxyMessage = "Proxy saved."
+                            success?.invoke(desktopText("Proxy saved."))
+                        }
                     } else proxyMessage = "Enter a valid host and port."
                 }
             }

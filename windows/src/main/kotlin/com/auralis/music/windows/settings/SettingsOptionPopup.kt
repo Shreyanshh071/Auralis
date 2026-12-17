@@ -1,5 +1,6 @@
 package com.auralis.music.windows.settings
 
+import androidx.compose.foundation.clickable as foundationClickable
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -20,7 +21,7 @@ internal fun SettingsOptionPopup(
     content: @Composable () -> Unit
 ) {
     SettingsGlassPopup(onDismiss, visible, onExitComplete, 488.dp) {
-        Column(Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})) {
+        Column(Modifier.foundationClickable(remember { MutableInteractionSource() }, indication = null, onClick = {})) {
             content()
         }
     }

@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +33,57 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class PlayerExpansionTest {
+    @Test fun committedLyricsDragLandsAtBarEvenWhenFlickPrecedesFirstDragFrame() {
+        val progress = mutableFloatStateOf(1f)
+        val pull = PlayerPull()
+        val scene = ImageComposeScene(400, 300, coroutineContext = Dispatchers.Unconfined) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                Box(Modifier.fillMaxSize()
+                    .playerExpansion(pull, source = Rect(280f, 60f, 380f, 180f)) { progress.floatValue }
+                    .background(Color.White))
+            }
+        }
+        try {
+            scene.render(0L).close()
+            for ((index, distance) in listOf(0f, .65f).withIndex()) {
+                // Publish a complete input frame before sampling the offscreen scene.
+                Snapshot.withMutableSnapshot {
+                    pull.move(distance)
+                    pull.commitDismissal()
+                    progress.floatValue = .08f
+                }
+                scene.render((index + 1) * 16_666_667L).use { frame ->
+                    val image = frame.encodeToData(EncodedImageFormat.PNG)!!.use { ImageIO.read(it.bytes.inputStream()) }
+                    assertEquals(255, image.getRGB(200, 275) and 255)
+                    assertEquals(0, image.getRGB(330, 120) and 255)
+                }
+            }
+        } finally { scene.close() }
+    }
+
+    @Test fun lyricsExpansionReturnsToItsSidebarOrigin() {
+        val progress = mutableFloatStateOf(.2f)
+        val scene = ImageComposeScene(400, 300, coroutineContext = Dispatchers.Unconfined) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                Box(Modifier.fillMaxSize()
+                    .playerExpansion(source = Rect(280f, 60f, 380f, 180f)) { progress.floatValue }
+                    .background(Color.White))
+            }
+        }
+        try {
+            fun render(time: Long) = scene.render(time).use {
+                it.encodeToData(EncodedImageFormat.PNG)!!.use { data -> ImageIO.read(data.bytes.inputStream()) }
+            }
+            val opening = render(0L)
+            assertTrue((opening.getRGB(330, 120) and 255) > 0)
+            assertEquals(0, opening.getRGB(155, 120) and 255)
+            Snapshot.withMutableSnapshot { progress.floatValue = 1f }
+            assertEquals(255, render(16_666_667L).getRGB(155, 120) and 255)
+            Snapshot.withMutableSnapshot { progress.floatValue = .2f }
+            assertEquals(opening.getRGB(330, 120), render(33_333_334L).getRGB(330, 120))
+        } finally { scene.close() }
+    }
+
     @Test fun collapseLandsOnTheWindowedBarAboveTheTaskbar() {
         val library = LibraryViewport().apply { barHeight = 88 }
         val fullscreen = mutableStateOf(false)
@@ -83,12 +136,14 @@ class PlayerExpansionTest {
             assertTrue(pull.fraction in 0.1f..0.15f)
             send(PointerEventType.Release, 50f)
             assertEquals(0f, pull.fraction)
+            assertFalse(pull.dismissed)
             send(PointerEventType.Press, 10f)
             send(PointerEventType.Move, 160f)
             assertTrue(pull.fraction in 0.45f..0.5f)
             assertEquals(0, dismissals)
             send(PointerEventType.Release, 160f)
             assertEquals(1, dismissals)
+            assertTrue(pull.dismissed)
         } finally { scene.close() }
     }
 

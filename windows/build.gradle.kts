@@ -225,6 +225,9 @@ compose.desktop {
                 // Start smaller on large-memory PCs without raising the minimum heap or reducing headroom.
                 "-XX:InitialHeapSize=64m",
                 "-Xmx2g",
+                // Bound temporary allocation bursts during launch and library refreshes.
+                // Long-lived library data can still grow independently of the young generation.
+                "-XX:MaxNewSize=96m",
                 "-XX:G1PeriodicGCInterval=60000",
                 "-XX:MinHeapFreeRatio=10",
                 "-XX:MaxHeapFreeRatio=30",

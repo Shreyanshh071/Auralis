@@ -22,6 +22,7 @@ import com.auralis.music.ui.components.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -47,7 +47,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.selection.selectable
+import com.auralis.music.ui.components.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -55,7 +55,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.auralis.music.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import com.auralis.music.ui.components.IconButton
@@ -104,8 +104,9 @@ import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.lyrics.ExperimentalLyricsView
 import com.auralis.music.ui.lyrics.LocalLyricsUi
-import com.auralis.music.ui.player.ClassicPauseGlyph
-import com.auralis.music.ui.player.ClassicPlayGlyph
+import com.auralis.music.ui.player.MorphingPlayPauseGlyph
+import com.auralis.music.ui.components.MorphingOptionsGlyph
+import com.auralis.music.ui.components.glidingTabIndicator
 import com.auralis.music.ui.player.ClassicSkipGlyph
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.windows.search.DesktopArtwork
@@ -223,8 +224,9 @@ internal fun PlayerScreen(
         }
 
         if (drawControls) {
-        QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-            backdrop = glassBackdrop)
+            QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                backdrop = glassBackdrop)
+        }
         val contentBottomInset = if (queue.showPreviews) 96.dp else 32.dp
         // Keep the lyrics footer close to the edge while clearing the 77.dp queue pills.
         val lyricsBottomInset = if (queue.showPreviews) 88.dp else 8.dp
@@ -237,7 +239,7 @@ internal fun PlayerScreen(
                 .coerceAtLeast(160.dp)
             Row(Modifier.fillMaxSize().graphicsLayer {
                 // Let only the contents overshoot. The window edges and drag handle stay fixed.
-                val lift = (entranceProgress() - 1f).coerceIn(-.15f, .035f)
+                val lift = playerContentLift(entranceProgress())
                 translationY = -lift * 220.dp.toPx()
                 scaleX = 1f + lift * .48f
                 scaleY = scaleX
@@ -291,12 +293,14 @@ internal fun PlayerScreen(
                             Modifier.fillMaxSize().padding(bottom = 48.dp), onOpenArtist, onOpenAlbum)
                     }
                 }
-                if (wide) {
+                val tabbed = prefs.bool("tabbedPlayer", true)
+                // Keep the lyrics layout ready, but dispose queue menus on dismissal.
+                if (wide && (drawControls || (tabbed && panel == PlayerPanel.LYRICS))) {
                     Column(Modifier.weight(0.58f).fillMaxHeight()) {
-                        if(prefs.bool("tabbedPlayer",true)) PlayerPanelTabs(panel, onSelect = onPanelChange)
+                        if (tabbed) PlayerPanelTabs(panel, onSelect = onPanelChange)
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if (!prefs.bool("tabbedPlayer", true)) {
+                            if (!tabbed) {
                                 Column(Modifier.fillMaxSize().padding(bottom = contentBottomInset)) {
                                     Box(Modifier.weight(.65f)) { LyricsPanel(playback, lyrics, bottomInset = 0.dp) }
                                     HorizontalDivider()
@@ -323,9 +327,16 @@ internal fun PlayerScreen(
             }
         }
 
+        if (drawControls) {
         // Gesture handling lives outside the moving layer so the pointer stays in window coordinates.
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(36.dp, 4.dp)
-            .background(Color.White.copy(alpha = .32f), RoundedCornerShape(2.dp)))
+        Box(
+            Modifier.align(Alignment.TopCenter).size(PlayerHandleWidth, PlayerHandleHeight)
+                .then(if (playerVisible) Modifier.pointerHoverIcon(PlayerGrabCursor) else Modifier),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(Modifier.padding(top = 8.dp).size(36.dp, 4.dp)
+                .background(Color.White.copy(alpha = .32f), RoundedCornerShape(2.dp)))
+        }
 
         IconButton(onClick = onClose, modifier = Modifier.padding(12.dp).align(Alignment.TopStart)) {
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = desktopText("Close player"), tint = Color.White, modifier = Modifier.size(32.dp))
@@ -340,7 +351,8 @@ internal fun PlayerScreen(
             if (track != null) key(track.id) {
                 var options by remember { mutableStateOf(false) }
                 IconButton(onClick = { options = true }) {
-                    Icon(Icons.Rounded.MoreHoriz, desktopText("Song options"), tint = Color.White)
+                    MorphingOptionsGlyph(options, desktopText(if (options) "Close song options" else "Song options"),
+                        Modifier.size(24.dp), Color.White)
                 }
                 com.auralis.music.windows.AnimatedModalSlot(options) { visible, finished ->
                     CompositionLocalProvider(com.auralis.music.ui.components.LocalOptionsSheetHost provides { dismiss, content ->
@@ -526,8 +538,11 @@ enum class PlayerPanel(val label: String) { LYRICS("Lyrics"), QUEUE("Queue") }
 @Composable
 internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier.padding(horizontal = 12.dp).selectableGroup()
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        modifier = modifier.padding(horizontal = 12.dp).width(IntrinsicSize.Max)
+            .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .05f))
+            .padding(4.dp).selectableGroup().glidingTabIndicator(
+                selected.ordinal, PlayerPanel.entries.size, Color.White.copy(alpha = .17f))
     ) {
         PlayerPanel.entries.forEach { item ->
             val isSelected = item == selected
@@ -535,8 +550,10 @@ internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> U
             val hovered by interactions.collectIsHoveredAsState()
             val focused by interactions.collectIsFocusedAsState()
             val emphasis by androidx.compose.animation.core.animateFloatAsState(
-                if (isSelected) 1f else 0f, tween(180), label = "playerPanelSelection")
-            Box(Modifier.height(48.dp)
+                if (isSelected) 1f else 0f,
+                tween(if (com.auralis.music.ui.theme.LocalReducedMotion.current) 0 else 180),
+                label = "playerPanelSelection")
+            Box(Modifier.weight(1f).height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White.copy(alpha = if (focused) .09f else if (hovered) .05f else 0f))
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -551,9 +568,6 @@ internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> U
                     color = Color.White.copy(alpha = .54f + .46f * emphasis),
                     modifier = Modifier.align(Alignment.Center)
                 )
-                Box(Modifier.align(Alignment.BottomCenter).size(width = 24.dp, height = 2.dp)
-                    .graphicsLayer { alpha = emphasis; scaleX = .65f + .35f * emphasis }
-                    .background(Color.White.copy(alpha = .9f), RoundedCornerShape(1.dp)))
             }
         }
     }
@@ -753,9 +767,9 @@ private fun PlayerTransport(
             ClassicSkipGlyph(forward = false, color = Color.White, modifier = Modifier.size(width = 46.dp * scale, height = 28.dp * scale))
         }
         IconButton(onClick = playback::togglePlayPause, modifier = Modifier.size(64.dp * scale)) {
-            if (remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING || state == VlcAudioPlayer.State.BUFFERING))
-                ClassicPauseGlyph(color = Color.White, modifier = Modifier.size(width = 34.dp * scale, height = 40.dp * scale))
-            else ClassicPlayGlyph(color = Color.White, modifier = Modifier.size(width = 36.dp * scale, height = 42.dp * scale))
+            MorphingPlayPauseGlyph(
+                playing = remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING || state == VlcAudioPlayer.State.BUFFERING),
+                color = Color.White, modifier = Modifier.size(width = 36.dp * scale, height = 42.dp * scale))
         }
         IconButton(onClick = playback::next, enabled = queue.hasNext, modifier = Modifier.size(56.dp * scale)) {
             ClassicSkipGlyph(forward = true, color = Color.White.copy(alpha = if (queue.hasNext) 1f else .4f),
@@ -763,7 +777,7 @@ private fun PlayerTransport(
         }
         IconButton(onClick = playback::cycleRepeatMode, enabled = !roomActive,
             modifier = if (compact) Modifier.size(28.dp) else Modifier) {
-            Icon(if (repeat == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            com.auralis.music.ui.components.SoftSwapIcon(if (repeat == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                 "Repeat", tint = if (repeat == DesktopPlaybackController.RepeatMode.OFF) Color.White.copy(alpha = .7f) else Color.White,
                 modifier = Modifier.size(28.dp * scale))
         }
@@ -797,7 +811,7 @@ private fun CanvasPlayerDock(
                 PlayerConnectRow(compact = true, iconOnly = true)
                 PlayerTransport(playback, Modifier.weight(1f), compact = true)
                 IconButton(onClick = playback::toggleMute, modifier = Modifier.size(24.dp)) {
-                    Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                         desktopText(if (volume > 0f) "Mute" else "Unmute"),
                         tint = Color.White, modifier = Modifier.size(12.dp))
                 }
@@ -887,7 +901,7 @@ private fun CoverWithControls(
                         backdrop = artworkBackdrop, inactiveColor = Color.Black.copy(alpha = .22f),
                         onDraggingChanged = { adjustingVolume = it })
                     IconButton(onClick = playback::toggleMute, modifier = Modifier.size(26.dp)) {
-                        Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                             desktopText(if (volume > 0f) "Mute" else "Unmute"),
                             tint = if (volume * volumeHeight.value >= 20f) Color(0xFF252525) else Color.White,
                             modifier = Modifier.size(14.dp))

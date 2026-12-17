@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -36,6 +37,10 @@ import kotlin.math.abs
 internal class LibraryViewport {
     private var windowed: Constraints? = null
     private var bottomInset by mutableIntStateOf(0)
+    var leftInset by mutableIntStateOf(0)
+        private set
+    var topInset by mutableIntStateOf(0)
+        private set
     var barHeight by mutableIntStateOf(0)
     val barCenterFromBottom get() = bottomInset + barHeight * .5f
 
@@ -48,6 +53,8 @@ internal class LibraryViewport {
         val nearMaximized = page.width >= width * .95f && page.height >= height * .85f
         val left = if (nearMaximized) 0 else (width - page.width) / 2
         val top = if (nearMaximized) 0 else (height - page.height) / 2
+        leftInset = left
+        topInset = top
         bottomInset = height - top - page.height
         layout(width, height) { page.place(left, top) }
     }
@@ -55,20 +62,31 @@ internal class LibraryViewport {
 
 // Cap a missed frame during the fast part of the move without slowing normal 60 Hz frames.
 internal const val PlayerFrameLimitNanos = 22_000_000L
-internal val PlayerOpenSpec = spring<Float>(dampingRatio = .77f, stiffness = 560f, visibilityThreshold = .001f)
+// Spread the full window's travel across the animation. Only the content settles
+// past its final size, so the window never hits the edges and bounces back.
+internal val PlayerOpenSpec = tween<Float>(320, easing = CubicBezierEasing(.22f, .17f, .42f, 1f))
+internal val PlayerReopenSpec = spring<Float>(dampingRatio = .77f, stiffness = 560f, visibilityThreshold = .001f)
 internal val PlayerCloseSpec = tween<Float>(
-    durationMillis = 270, easing = CubicBezierEasing(.24f, .50f, .32f, 1f)
+    durationMillis = 310, easing = CubicBezierEasing(.32f, .16f, .36f, 1f)
 )
+
+internal fun playerContentLift(progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return (1f - p) * (.47f * p * p - .15f)
+}
 
 // Keep the full-size player measured once. Fade only as it lands on the playback bar.
 internal fun playerWidthFraction(progress: Float) = .36f + .64f * progress
 internal fun playerOpacity(progress: Float) = (progress / .055f).coerceIn(0f, 1f)
 
-private class PlayerViewport(val heightFraction: Float, val scale: Float, val rounding: Float) : Shape {
+internal class ExpansionViewport(
+    val widthFraction: Float, val heightFraction: Float, val scale: Float, val radiusDp: Float
+) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val inset = size.height * (1f - heightFraction / scale) / 2
-        val radius = with(density) { 26.dp.toPx() } * rounding / scale
-        return Outline.Rounded(RoundRect(0f, inset, size.width, size.height - inset, CornerRadius(radius)))
+        val x = size.width * (1f - widthFraction / scale) / 2
+        val y = size.height * (1f - heightFraction / scale) / 2
+        val radius = with(density) { radiusDp.dp.toPx() } / scale
+        return Outline.Rounded(RoundRect(x, y, size.width - x, size.height - y, CornerRadius(radius)))
     }
 }
 
@@ -85,7 +103,61 @@ internal fun playerDrop(pull: Float): Float {
 internal fun shouldDismissPlayer(pull: Float, velocityPxPerSecond: Float): Boolean =
     pull > .25f || (pull > 0f && velocityPxPerSecond > 1600f)
 
+internal val PlayerHandleWidth = 80.dp
+internal val PlayerHandleHeight = 32.dp
+
+internal val PlayerGrabCursor: PointerIcon by lazy {
+    runCatching {
+        val toolkit = java.awt.Toolkit.getDefaultToolkit()
+        val size = toolkit.getBestCursorSize(32, 32)
+        if (size.width == 0 || size.height == 0) return@runCatching PointerIcon.Hand
+
+        val image = java.awt.image.BufferedImage(size.width, size.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val palm = java.awt.geom.Path2D.Double().apply {
+            moveTo(9.0, 21.0)
+            curveTo(7.5, 19.0, 5.0, 16.0, 4.5, 14.5)
+            curveTo(3.7, 12.3, 5.8, 11.5, 7.1, 13.2)
+            lineTo(8.7, 15.2)
+            lineTo(8.7, 6.5)
+            curveTo(8.7, 4.2, 11.4, 4.2, 11.4, 6.5)
+            lineTo(11.4, 11.8)
+            lineTo(11.4, 4.3)
+            curveTo(11.4, 2.0, 14.2, 2.0, 14.2, 4.3)
+            lineTo(14.2, 11.8)
+            lineTo(14.2, 5.4)
+            curveTo(14.2, 3.1, 17.0, 3.1, 17.0, 5.4)
+            lineTo(17.0, 12.5)
+            lineTo(17.0, 8.0)
+            curveTo(17.0, 5.9, 19.7, 5.9, 19.7, 8.0)
+            lineTo(19.7, 15.0)
+            curveTo(19.7, 17.7, 18.6, 19.0, 18.0, 21.0)
+            closePath()
+        }
+        val graphics = image.createGraphics()
+        try {
+            graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+            graphics.scale(size.width / 28.0, size.height / 28.0)
+            graphics.color = java.awt.Color.WHITE
+            graphics.fill(palm)
+            graphics.color = java.awt.Color.BLACK
+            graphics.stroke = java.awt.BasicStroke(1.2f)
+            graphics.draw(palm)
+        } finally {
+            graphics.dispose()
+        }
+        val hotspot = java.awt.Point(size.width / 2, size.height / 2)
+        PointerIcon(toolkit.createCustomCursor(image, hotspot, "Open hand"))
+    }.getOrDefault(PointerIcon.Hand)
+}
+
 internal class PlayerPull {
+    var dismissed by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    fun commitDismissal() {
+        dismissed = true
+    }
+
     var fraction by mutableFloatStateOf(0f)
         private set
     val displaced by derivedStateOf { fraction > 0f }
@@ -125,6 +197,7 @@ internal class PlayerPull {
     }
 
     fun move(value: Float) {
+        dismissed = false
         finishDrag()
         settling?.cancel()
         settling = null
@@ -158,7 +231,9 @@ internal fun Modifier.playerPullGesture(
         val height = size.height.coerceAtLeast(1).toFloat()
         val start = pull.fraction
         val localY = down.position.y - playerDrop(start) * height
-        if (abs(down.position.x - size.width / 2f) > 40.dp.toPx() || localY !in 0f..32.dp.toPx()) {
+        if (abs(down.position.x - size.width / 2f) > PlayerHandleWidth.toPx() / 2 ||
+            localY !in 0f..PlayerHandleHeight.toPx()
+        ) {
             return@awaitEachGesture
         }
         down.consume()
@@ -187,6 +262,7 @@ internal fun Modifier.playerPullGesture(
         }
         val travel = pull.finishDrag()
         if (dragging && released && shouldDismissPlayer(travel, velocity.calculateVelocity().y)) {
+            pull.commitDismissal()
             dismiss()
         } else {
             pull.restore(scope, reduced)
@@ -197,21 +273,41 @@ internal fun Modifier.playerPullGesture(
 internal fun Modifier.playerExpansion(
     pull: PlayerPull? = null,
     library: LibraryViewport? = null,
+    source: Rect? = null,
     progress: () -> Float
 ) = graphicsLayer {
-    val p = progress().coerceIn(0f, 1f)
+    // Keep the edges flush during the content spring's final subpixel oscillation.
+    val p = progress().coerceIn(0f, 1f).let { if (it >= .999f) 1f else it }
     val drag = playerDrop(pull?.fraction ?: 0f)
     val rounding = (drag / .16f).coerceAtMost(1f)
     val shrink = .035f * rounding * p
+    if (source != null && pull?.dismissed != true && size.width > 0f && size.height > 0f) {
+        val start = 1f - p
+        val width = p + start * (source.width / size.width).coerceIn(.02f, 1f) - shrink
+        val height = p + start * (source.height / size.height).coerceIn(.02f, 1f) - shrink
+        // Reveal the changing rectangle without stretching the cover or lyrics.
+        scaleX = maxOf(width, height)
+        scaleY = scaleX
+        translationX = (source.center.x + (library?.leftInset ?: 0) - size.width / 2) * start
+        translationY = (source.center.y + (library?.topInset ?: 0) - size.height / 2) * start +
+            size.height * (drag * p - shrink / 2)
+        alpha = playerOpacity(p)
+        clip = p < 1f || drag > 0f
+        shape = if (clip) ExpansionViewport(width, height, scaleX, 16f * start + 26f * rounding * p)
+            else androidx.compose.ui.graphics.RectangleShape
+        return@graphicsLayer
+    }
     val anchorHeight = minOf(size.height * .09f, 64.dp.toPx())
     val centerFromBottom = library?.barCenterFromBottom?.takeIf { it > 0f }
         ?: (anchorHeight / 2 + 10.dp.toPx())
     val heightFraction = p + (1f - p) * anchorHeight / size.height.coerceAtLeast(1f) - shrink
+    translationX = 0f
     scaleX = playerWidthFraction(p) - shrink
     scaleY = scaleX
     // Compensate for center scaling so the top edge stays on the resisted path.
     translationY = (size.height / 2 - centerFromBottom) * (1f - p) + size.height * (drag * p - shrink / 2)
     alpha = playerOpacity(p)
     clip = p < 1f || drag > 0f
-    shape = if (clip) PlayerViewport(heightFraction, scaleX, maxOf(1f - p, rounding)) else androidx.compose.ui.graphics.RectangleShape
+    shape = if (clip) ExpansionViewport(scaleX, heightFraction, scaleX, 26f * maxOf(1f - p, rounding))
+        else androidx.compose.ui.graphics.RectangleShape
 }

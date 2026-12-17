@@ -6,6 +6,7 @@ import androidx.compose.ui.text.withStyle
 
 
 import com.auralis.music.ui.components.clickable
+import com.auralis.music.windows.expandingCardClick
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.FilledIconButton
 import com.auralis.music.ui.components.TextButton
@@ -135,17 +136,24 @@ internal fun DesktopHomeScreen(
     val disliked = com.auralis.music.ui.components.LocalSongRatings.current?.disliked.orEmpty()
     val shelves = remember(rawShelves, disliked) { filterSongRecommendations(rawShelves, disliked) }
     val visiblePicks = remember(quickPicks, disliked) { quickPicks.filterNot { it.id in disliked } }
-    // Warm the next two shelves only. Paging or a fast scroll cancels obsolete work.
-    LaunchedEffect(scroll, shelves, recents) {
+    // Keep offscreen image decoding out of the first visible frames and cancel
+    // speculative loads while a page, overlay or player is moving.
+    val prefetchPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    LaunchedEffect(scroll, shelves, recents, recentsGrid, prefetchPaused) {
         val shelfIndices = shelves.mapIndexed { index, shelf -> shelf.id to index }.toMap()
         snapshotFlow {
             val visible = scroll.layoutInfo.visibleItemsInfo
             val lastShelf = visible.mapNotNull { (it.key as? String)?.let(shelfIndices::get) }.maxOrNull()
-            (lastShelf?.plus(1) ?: 0) to visible.any { it.key == "recents" }
-        }.collectLatest { (next, warmRecents) ->
-            androidx.compose.runtime.withFrameNanos { }
-            val recentCovers = if (warmRecents) recents.take(16).map { it.thumbnail to it.id } else emptyList()
-            prefetchHomeArtwork(recentCovers + shelves.subList(next, minOf(next + 2, shelves.size)).flatMap { shelf ->
+            if (prefetchPaused.value || scroll.isScrollInProgress) null
+            else (lastShelf?.plus(1) ?: 0) to visible.any { it.key == "recents" }
+        }.collectLatest { target ->
+            val (next, warmRecents) = target ?: return@collectLatest
+            kotlinx.coroutines.delay(850)
+            if (warmRecents) {
+                val recentCovers = recents.take(16).map { it.thumbnail to it.id }
+                if (recentsGrid) prefetchHomeArtwork(recentCovers) else prefetchHomeArtwork(recentCovers, HOME_ROW_PX)
+            }
+            prefetchHomeArtwork(shelves.subList(next, minOf(next + 2, shelves.size)).flatMap { shelf ->
                 shelf.tracks.take(12).map { it.thumbnail to it.id } +
                     shelf.albums.take(10).map { it.thumbnail to null }
             })
@@ -160,9 +168,18 @@ internal fun DesktopHomeScreen(
     }
     val idle = currentTrackId == null && colors.background.luminance() < .5f
     BoxWithConstraints(modifier.fillMaxSize().hoverable(scrollHover).then(if (idle) Modifier.background(Color(0xFF202020)) else Modifier)) {
-        // Four tracks per column; a partial next column invites horizontal scrolling.
-        val columnWidth = ((maxWidth - 32.dp) / when { maxWidth >= 1300.dp -> 4; maxWidth >= 900.dp -> 3; maxWidth >= 600.dp -> 2; else -> 1 })
-            .coerceIn(260.dp, 410.dp)
+        val recentColumns = when {
+            maxWidth >= 1300.dp -> 4
+            maxWidth >= 900.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+        }
+        // Fit full columns, including their action buttons, after reserving the gaps.
+        val columnWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
+            val gaps = RecentColumnGap.roundToPx() * (recentColumns - 1)
+            val available = (constraints.maxWidth - 16.dp.roundToPx() * 2 - gaps).coerceAtLeast(0)
+            minOf((available / recentColumns).toDp(), 410.dp)
+        }
         LazyColumn(Modifier.fillMaxSize().then(com.auralis.music.windows.player.desktopListScroll(scroll) { delta ->
             overArch && (if (delta > 0) archScroll.canScrollForward else archScroll.canScrollBackward)
         }), state = scroll,
@@ -191,8 +208,10 @@ internal fun DesktopHomeScreen(
                     HomeHeading(desktopText("Recents"), null, trailing = {
                         if (findMusic != null) findMusic() else IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, desktopText("Find music")) }
                         IconButton(onClick = onToggleRecents) {
-                            Icon(if (recentsGrid) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                                if (recentsGrid) "Show recents as a list" else "Show recents as covers", Modifier.size(18.dp))
+                            com.auralis.music.ui.components.MorphingViewModeGlyph(
+                                list = recentsGrid,
+                                label = if (recentsGrid) "Show recents as a list" else "Show recents as covers",
+                                modifier = Modifier.size(18.dp))
                         }
                     })
                     RecentSongs(recents, recentsGrid, columnWidth) { track, itemModifier ->
@@ -409,7 +428,7 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant)
-                                HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id)
+                                HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id, sizePx = HOME_ROW_PX)
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
                                         color = if (active) colors.primary else colors.onSurface)
@@ -417,7 +436,7 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                         color = colors.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { onToggleFavorite(track) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(if (liked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                                    com.auralis.music.ui.components.SoftSwapIcon(if (liked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
                                         if (liked) "Remove from liked songs" else "Add to liked songs", Modifier.size(18.dp),
                                         tint = if (liked) colors.primary else colors.onSurfaceVariant)
                                 }
@@ -440,6 +459,7 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
 
 private const val RecentRows = 4
 private val RecentRowHeight = 56.dp
+private val RecentColumnGap = 12.dp
 private val RecentPlacement = tween<androidx.compose.ui.unit.IntOffset>(340, easing = FastOutSlowInEasing)
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -488,7 +508,7 @@ internal fun RecentSongs(
             val rows = minOf(RecentRows, tracks.size)
             LazyHorizontalGrid(rows = GridCells.Fixed(rows), state = grid,
                 modifier = Modifier.height(RecentRowHeight * rows).mouseDragScroll(grid),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(RecentColumnGap)) {
                 items(tracks, key = { it.id }) { track ->
                     val item = Modifier.width(columnWidth)
                     content(track, if (motion) item.animateItem(placementSpec = RecentPlacement) else item)
@@ -505,14 +525,12 @@ internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu:
     onAddToQueue: (() -> Unit)? = null) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val highlight by animateColorAsState(Color.White.copy(alpha = if (hovered) .08f else 0f),
-        tween(180), label = "recentSongHighlight")
     Box(modifier) {
       Box(Modifier.secondaryClick(menu)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).drawBehind { drawRect(highlight) }.hoverable(hover)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .clickable(interactionSource = hover, indication = null, onClick = click).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id)
+            HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id, sizePx = HOME_ROW_PX)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
                     color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
@@ -531,7 +549,8 @@ private fun ArtworkCard(title: String, subtitle: String, image: String?, active:
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     Box(Modifier.secondaryClick(menu)) {
-        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).hoverable(interactions).clickable(onClick = click)) {
+        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).hoverable(interactions)
+            .then(if (opensPage) Modifier.expandingCardClick(click) else Modifier.clickable(onClick = click))) {
             Box(Modifier.size(150.dp).clip(RoundedCornerShape(12.dp))) {
                 if (playlistCover != null) com.auralis.music.ui.library.PlaylistCoverArt(playlistCover, emptyList(), 12.dp)
                 else HomeArtwork(image, Modifier.fillMaxSize(), trackId)

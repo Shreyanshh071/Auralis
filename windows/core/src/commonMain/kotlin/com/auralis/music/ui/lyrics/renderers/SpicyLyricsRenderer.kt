@@ -489,9 +489,11 @@ fun SpicyLyricsLine(
     val joinedTranslations = remember(geometry) { FloatArray(geometry.size) }
     val letterSprings = remember(geometry) { geometry.map { SpicySprings() } }
     val clock = remember(geometry) { SpicyClock() }
-    LaunchedEffect(isActive, clock) {
+    val animateWords = isActive && com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalTransientVisualsPaused.current.value
+    LaunchedEffect(animateWords, clock) {
         clock.lastFrame = -1L
-        if (isActive) while (true) withFrameNanos { frameNanos = it }
+        if (animateWords) while (true) withFrameNanos { frameNanos = it }
     }
     // onTextLayout supplies the mask for the following draw. Until it is available,
     // drawContent must stay unsung: white text here flashed the entire new line.
@@ -651,9 +653,11 @@ private fun SpicyLineSyncedText(line: LyricLine, positionMs: State<Long>, style:
     var frame by remember { mutableLongStateOf(0L) }
     val clock = remember(line.time, line.text) { SpicyClock() }
     val glow = remember(line.time, line.text) { SpicySpring(1f, .5f) }
-    LaunchedEffect(active) {
+    val animateLine = active && com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalTransientVisualsPaused.current.value
+    LaunchedEffect(animateLine, clock) {
         clock.lastFrame = -1L
-        if (active) while (true) withFrameNanos { frame = it }
+        if (animateLine) while (true) withFrameNanos { frame = it }
     }
     val end = line.effectiveEndTime?.takeIf { it > line.time }
         ?: nextLineTime?.takeIf { it > line.time }

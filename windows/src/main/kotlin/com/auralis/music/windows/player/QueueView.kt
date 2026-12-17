@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import com.auralis.music.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -219,17 +218,17 @@ private fun QueueRow(
             .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-            DesktopArtwork(track.thumbnail, Modifier.fillMaxSize(), 8.dp, track.title)
+            DesktopArtwork(track.thumbnail, Modifier.fillMaxSize(), 8.dp, track.title, thumbnailSize = 44.dp)
             if (isCurrent) {
                 Box(
                     Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.30f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = desktopText("Currently playing"),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                    com.auralis.music.ui.player.MorphingPlayPauseGlyph(
+                        isPlaying,
+                        color = Color.White,
+                        modifier = Modifier.size(width = 15.dp, height = 18.dp),
+                        label = desktopText("Currently playing")
                     )
                 }
             }

@@ -71,11 +71,11 @@ fun CompactPlaylistPicker(
                         Text(str(Strings.x_songs, playlist.tracks.size), fontSize = 12.sp, lineHeight = 15.sp,
                             color = colors.onSurface.copy(alpha = .66f))
                     }
-                    Icon(
-                        if (alreadyAdded) Icons.Default.Check else Icons.Default.Add,
-                        if (alreadyAdded) str(Strings.already_in_playlist) else str(Strings.add),
-                        Modifier.size(16.dp),
-                        tint = colors.onSurface.copy(alpha = if (alreadyAdded) .95f else .58f)
+                    MorphingAddCheckGlyph(
+                        added = alreadyAdded,
+                        label = if (alreadyAdded) str(Strings.already_in_playlist) else str(Strings.add),
+                        modifier = Modifier.size(16.dp),
+                        color = colors.onSurface.copy(alpha = if (alreadyAdded) .95f else .58f)
                     )
                 }
             }

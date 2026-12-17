@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable as foundationClickable
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -104,7 +105,7 @@ internal fun DesktopSignInDialog(
         exitDurationMs = 150
     ) { _, _ ->
         androidx.compose.foundation.layout.Box(
-            Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = {})
+            Modifier.foundationClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = {})
         ) {
         SignInGlassSurface {
             Column(

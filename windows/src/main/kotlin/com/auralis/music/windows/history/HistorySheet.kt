@@ -428,11 +428,8 @@ private fun HistorySongCard(
                 val menuHovered by menuInteraction.collectIsHoveredAsState()
                 IconButton(
                     onClick = onMenu,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .hoverable(menuInteraction)
-                        .clip(CircleShape)
-                        .background(if (menuHovered) foreground.copy(alpha = 0.12f) else Color.Transparent)
+                    interactionSource = menuInteraction,
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
@@ -447,11 +444,8 @@ private fun HistorySongCard(
             val removeHovered by removeInteraction.collectIsHoveredAsState()
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier
-                    .size(32.dp)
-                    .hoverable(removeInteraction)
-                    .clip(CircleShape)
-                    .background(if (removeHovered) foreground.copy(alpha = 0.12f) else Color.Transparent)
+                interactionSource = removeInteraction,
+                modifier = Modifier.size(32.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,

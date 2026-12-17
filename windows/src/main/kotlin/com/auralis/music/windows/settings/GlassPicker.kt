@@ -4,7 +4,8 @@ import com.auralis.music.windows.player.desktopListScroll
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clickable as foundationClickable
+import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -57,7 +58,7 @@ internal fun SettingsPickerSheet(
 ) {
     SettingsGlassPopup(onDismiss, visible, onExitComplete, sheetWidth, maxSheetHeight) {
         Column(
-            Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+            Modifier.foundationClickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 14.dp)
         ) {
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

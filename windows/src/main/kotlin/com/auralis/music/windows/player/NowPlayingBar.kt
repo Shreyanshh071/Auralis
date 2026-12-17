@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import com.auralis.music.ui.components.DropdownMenuItem
@@ -182,7 +181,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 .padding(vertical = 6.dp)
         ) {
             DesktopArtwork(track?.thumbnail, Modifier.size(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .clickable(enabled = track != null, onClick = onOpenPlayer).coverExpandCue(), 10.dp, "Open player")
+                .clickable(enabled = track != null, onClick = onOpenPlayer).coverExpandCue(), 10.dp, "Open player", thumbnailSize = 56.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -238,9 +237,9 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                         if (busy && enabled) {
                             CircularProgressIndicator(Modifier.size(28.dp), color = Color.Black.copy(alpha = 0.6f), strokeWidth = 2.dp)
                         }
-                        Icon(
-                            if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (showPause) "Pause" else "Play"
+                        com.auralis.music.ui.player.MorphingPlayPauseGlyph(
+                            showPause, androidx.compose.material3.LocalContentColor.current,
+                            Modifier.size(width = 15.dp, height = 18.dp)
                         )
                     }
                 }
@@ -251,7 +250,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                     colors = IconButtonDefaults.iconButtonColors(contentColor = if (repeatMode == DesktopPlaybackController.RepeatMode.OFF)
                         colors.onSurfaceVariant else colors.primary), modifier = Modifier.size(34.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(if (repeatMode == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        com.auralis.music.ui.components.SoftSwapIcon(if (repeatMode == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             when (repeatMode) { DesktopPlaybackController.RepeatMode.OFF -> "Repeat off"; DesktopPlaybackController.RepeatMode.ALL -> "Repeat all"; DesktopPlaybackController.RepeatMode.ONE -> "Repeat one" }, Modifier.size(20.dp))
                         if (repeatMode != DesktopPlaybackController.RepeatMode.OFF) Box(Modifier.size(3.dp).background(colors.primary, CircleShape))
                     }
@@ -269,7 +268,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             val volume by controller.volume.collectAsState()
             val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
             IconButton(onClick = controller::toggleMute, modifier = Modifier.size(34.dp)) {
-                Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                     contentDescription = if (volume > 0f) "Mute" else "Unmute", tint = iconTint, modifier = Modifier.size(20.dp))
             }
             HoverSlider(value = volume, onValueChange = controller::setVolume, modifier = Modifier.width(110.dp),

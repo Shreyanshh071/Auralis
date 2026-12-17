@@ -11,14 +11,19 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.request.crossfadeMillis
+import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.Graphics
 import com.auralis.music.util.desktopAppDataDir
 import okio.Path.Companion.toOkioPath
 import java.io.File
 
 object DesktopCaches {
     private const val MIB = 1024L * 1024L
-    private const val DECODED_BUDGET = 96L * MIB
-    private const val BACKGROUND_BUDGET = 32L * MIB
+    private const val DECODED_BUDGET = 32L * MIB
+    private const val BACKGROUND_BUDGET = 8L * MIB
+    // Share a small decode pool with background effects. Network requests and
+    // video playback stay independent of CPU-heavy raster work.
+    internal val artworkDecoders = Dispatchers.Default.limitedParallelism(3)
     @Volatile private var loader: ImageLoader? = null
 
     // Evict only idle cache entries. Visible painters keep their references and disk artwork stays intact.
@@ -27,9 +32,11 @@ object DesktopCaches {
     }
 
     fun install(maxImageMb: Int = 512) {
+        // Skia also retains decoded sources independently of Coil's final bitmaps.
+        Graphics.resourceCacheTotalLimit = minOf(Graphics.resourceCacheTotalLimit, 16 * MIB.toInt())
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                // Decoded pixels are native allocations. Keep about 150 square 400px tiles hot.
+                .decoderCoroutineContext(artworkDecoders)
                 .memoryCache { MemoryCache.Builder().maxSizeBytes(DECODED_BUDGET).build() }
                 .diskCache {
                     DiskCache.Builder().directory(File(desktopAppDataDir(), "artwork-cache").toOkioPath())

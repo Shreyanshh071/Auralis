@@ -3,6 +3,7 @@ package com.auralis.music.ui.components
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -22,20 +23,56 @@ import com.auralis.music.ui.theme.LocalReducedMotion
 
 @Composable
 fun Modifier.dialogTabIndicator(second: Boolean, gap: Dp = 0.dp): Modifier {
-    val position by animateFloatAsState(
-        if (second) 1f else 0f, tween(if (LocalReducedMotion.current) 0 else 210)
+    val separate = gap > 0.dp
+    return glidingTabIndicator(
+        selected = if (second) 1 else 0,
+        count = 2,
+        gap = gap,
+        fill = if (separate) Color.White.copy(alpha = .10f) else DesktopDialogColors.selectedTab,
+        cornerRadius = if (separate) 12.dp else 10.dp,
+        outline = if (separate) Color.White.copy(alpha = .50f) else null
     )
+}
+
+/** Draw one pill behind equally sized tabs. Its trailing edge catches up as selection settles. */
+@Composable
+fun Modifier.glidingTabIndicator(
+    selected: Int,
+    count: Int,
+    fill: Color,
+    gap: Dp = 0.dp,
+    cornerRadius: Dp = 10.dp,
+    outline: Color? = null
+): Modifier {
+    require(count > 0)
+    val target = selected.coerceIn(0, count - 1).toFloat()
+    val reduced = LocalReducedMotion.current
+    val position by animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = 620f, visibilityThreshold = .001f),
+        label = "tabPillPosition")
+    val trailing by animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = 390f, visibilityThreshold = .001f),
+        label = "tabPillTrailingEdge")
     return drawBehind {
-        val width = (size.width - gap.toPx()) / 2f
-        val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - position else position
-        val origin = Offset((width + gap.toPx()) * fraction, 0f)
-        val bounds = Size(width, size.height)
-        val separate = gap > 0.dp
-        val corner = CornerRadius(if (separate) 12.dp.toPx() else 10.dp.toPx())
-        drawRoundRect(if (separate) Color.White.copy(alpha = .10f) else DesktopDialogColors.selectedTab,
-            origin, bounds, corner)
-        if (separate) {
-            drawRoundRect(Color.White.copy(alpha = .50f), origin, bounds, corner, style = Stroke(1.dp.toPx()))
+        val spacing = gap.toPx()
+        val width = (size.width - spacing * (count - 1)) / count
+        if (width <= 0f || size.height <= 0f) return@drawBehind
+        val current = if (reduced) target else position.coerceIn(0f, count - 1f)
+        val lag = if (reduced) 0f else (current - trailing).coerceIn(-.16f, .16f)
+        val step = width + spacing
+        val front = current * step
+        val back = front - lag * step
+        val start = minOf(front, back).coerceAtLeast(0f)
+        val end = (maxOf(front, back) + width).coerceAtMost(size.width)
+        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - end else start
+        val origin = Offset(x, 0f)
+        val bounds = Size(end - start, size.height)
+        val corner = CornerRadius(cornerRadius.toPx().coerceAtMost(size.height / 2f))
+        drawRoundRect(fill, origin, bounds, corner)
+        if (outline != null) {
+            val stroke = 1.dp.toPx()
+            if (bounds.width > stroke && bounds.height > stroke) {
+                drawRoundRect(outline, origin + Offset(stroke / 2, stroke / 2),
+                    Size(bounds.width - stroke, bounds.height - stroke), corner, style = Stroke(stroke))
+            }
         }
     }
 }

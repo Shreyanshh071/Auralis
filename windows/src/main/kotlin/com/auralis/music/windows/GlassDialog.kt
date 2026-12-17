@@ -1,5 +1,6 @@
 package com.auralis.music.windows
 
+import androidx.compose.foundation.clickable as foundationClickable
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -60,7 +61,7 @@ internal fun GlassDialog(
             ) {
                 Box(
                     Modifier
-                        .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+                        .foundationClickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
                         .verticalScroll(rememberScrollState())
                 ) { content() }
             }

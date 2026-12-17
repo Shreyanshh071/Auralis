@@ -84,6 +84,7 @@ fun PlaylistSyncDialog(playlist: Playlist, engine: PlaylistSyncEngine,
 
 @Composable
 private fun PlaylistSyncSetupDialog(playlist: Playlist, engine: PlaylistSyncEngine, onDismiss: () -> Unit) {
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current
     val links by engine.store.links.collectAsState()
     val link = links.firstOrNull { it.localId == playlist.id }
     val status by engine.status.collectAsState()
@@ -175,7 +176,9 @@ private fun PlaylistSyncSetupDialog(playlist: Playlist, engine: PlaylistSyncEngi
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
         confirmButton = { Button(enabled = preview != null && choice != null && !busy, onClick = { perform {
-            engine.apply(preview!!, choice!!); onDismiss()
+            engine.apply(preview!!, choice!!)
+            success?.invoke("Synced ${playlist.title}")
+            onDismiss()
         } }) { Text(if (busy) "Syncing…" else if (link == null) "Enable two-way sync" else "Apply sync") } },
         dismissButton = { Row {
             if (link != null) TextButton(enabled = !busy, onClick = { engine.disable(playlist.id); onDismiss() }) { Text("Turn sync off") }

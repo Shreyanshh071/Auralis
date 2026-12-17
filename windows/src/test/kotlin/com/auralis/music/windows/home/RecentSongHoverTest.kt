@@ -75,9 +75,11 @@ class RecentSongHoverTest {
         var menus = 0
         val scene = ImageComposeScene(460, 112, coroutineContext = Dispatchers.Unconfined) {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Column(Modifier.fillMaxSize().background(Color(0xFF202020))) {
-                    repeat(2) { CompactSong(Track("track$it", "A song", "Artist"), false,
-                        { plays++ }, { menus++ }, Modifier.fillMaxWidth()) }
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                    Column(Modifier.fillMaxSize().background(Color(0xFF202020))) {
+                        repeat(2) { CompactSong(Track("track$it", "A song", "Artist"), false,
+                            { plays++ }, { menus++ }, Modifier.fillMaxWidth()) }
+                    }
                 }
             }
         }
@@ -94,6 +96,7 @@ class RecentSongHoverTest {
             repeat(16) { render() }
             val lit = level(6)
             assertTrue(lit > idle + 10)
+            assertEquals(idle, render().getRGB(70, 6) and 255, "The far side of the row stays clear")
             scene.sendPointerEvent(PointerEventType.Move, Offset(250f, 84f), type = PointerType.Mouse)
             assertEquals(lit, level(6), "Old row fades out rather than vanishing")
             repeat(4) { render() }

@@ -1,6 +1,11 @@
 package com.auralis.music.ui.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -12,6 +17,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.auralis.music.ui.theme.LocalReducedMotion
 
 /*
  * Bold, rounded transport glyphs for the classic player. Material's FastRewind / Pause are thin at
@@ -78,5 +86,52 @@ fun ClassicPauseGlyph(color: Color, modifier: Modifier = Modifier) {
         val radius = CornerRadius(barWidth * 0.28f)
         drawRoundRect(color, Offset(start, 0f), Size(barWidth, size.height), radius)
         drawRoundRect(color, Offset(start + barWidth + gap, 0f), Size(barWidth, size.height), radius)
+    }
+}
+
+/** The two halves of the play triangle separate into rounded pause bars. */
+@Composable
+fun MorphingPlayPauseGlyph(
+    playing: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+    label: String = if (playing) "Pause" else "Play"
+) {
+    val target = if (playing) 1f else 0f
+    val progress by if (LocalReducedMotion.current) rememberUpdatedState(target)
+    else animateFloatAsState(target, tween(300, easing = FastOutSlowInEasing), label = "playPauseShape")
+    Canvas(modifier.semantics { contentDescription = label }) {
+        val t = progress
+        val round = size.height * .14f
+        val inset = round / 2
+        val left = size.width * .20f
+        val right = size.width * .98f - inset
+        val top = inset
+        val bottom = size.height - inset
+        val midY = size.height / 2
+        val seam = (left + right) / 2
+        val seamTop = (top + midY) / 2
+        val seamBottom = (bottom + midY) / 2
+        val bar = size.width * .38f
+        val start = size.width * .02f
+        val firstLeft = start + inset
+        val firstRight = (start + bar - inset).coerceAtLeast(firstLeft)
+        val secondLeft = size.width - start - bar + inset
+        val secondRight = (size.width - start - inset).coerceAtLeast(secondLeft)
+        fun half(from: List<Offset>, to: List<Offset>): Path = Path().apply {
+            from.zip(to).forEachIndexed { i, (a, b) ->
+                val point = a + (b - a) * t
+                if (i == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+            }
+            close()
+        }
+        roundedFill(half(
+            listOf(Offset(left, top), Offset(seam, seamTop), Offset(seam, seamBottom), Offset(left, bottom)),
+            listOf(Offset(firstLeft, top), Offset(firstRight, top), Offset(firstRight, bottom), Offset(firstLeft, bottom))
+        ), color, round)
+        roundedFill(half(
+            listOf(Offset(seam, seamTop), Offset(right, midY), Offset(right, midY), Offset(seam, seamBottom)),
+            listOf(Offset(secondLeft, top), Offset(secondRight, top), Offset(secondRight, bottom), Offset(secondLeft, bottom))
+        ), color, round)
     }
 }

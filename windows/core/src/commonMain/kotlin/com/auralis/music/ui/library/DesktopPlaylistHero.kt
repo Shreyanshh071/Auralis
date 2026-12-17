@@ -42,14 +42,14 @@ internal fun DesktopPlaylistHero(
     onPlay: () -> Unit, onShuffle: () -> Unit, onOptions: () -> Unit
 ) {
     val isSpotify = playlist.id.startsWith("sp_") || playlist.id.startsWith("imported:spotify:")
-    val isAlbum = isAlbumPlaylist(playlist, savedAlbums)
+    val isAlbum = remember(playlist, savedAlbums) { isAlbumPlaylist(playlist, savedAlbums) }
     val kind = when {
         isAlbum -> "Album"
         playlist.id.startsWith("smart_") -> "Collection"
         else -> "Playlist"
     }
     val count = playlist.tracks.size
-    val totalSeconds = playlist.tracks.sumOf { it.duration.coerceAtLeast(0) }
+    val totalSeconds = remember(playlist.tracks) { playlist.tracks.sumOf { it.duration.coerceAtLeast(0) } }
     val length = when {
         totalSeconds >= 3600 -> "${totalSeconds / 3600} hr ${(totalSeconds % 3600) / 60} min"
         totalSeconds > 0 -> "${totalSeconds / 60} min ${totalSeconds % 60} sec"
@@ -70,6 +70,7 @@ internal fun DesktopPlaylistHero(
     ) {
         Box(
             Modifier.size(212.dp)
+                .then(LocalDesktopPlaylistCoverModifier.current?.invoke(playlist.id) ?: Modifier)
                 .shadow(28.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(RoundedCornerShape(12.dp))
         ) { PlaylistCoverArt(playlist, savedAlbums, 12.dp) }

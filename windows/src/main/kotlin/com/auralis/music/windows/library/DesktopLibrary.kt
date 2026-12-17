@@ -50,6 +50,7 @@ fun DesktopLibrary(
     onOpenProfile: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenListenTogether: () -> Unit,
+    onPlaylistBack: () -> Unit = { viewModel.selectPlaylist(null) },
     showMessage: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -76,7 +77,7 @@ fun DesktopLibrary(
         motion = { _, to ->
             if (to.selectedPlaylist == null && to.selectedSmartCollection == null) PageMotion.Back else PageMotion.Forward
         },
-        reduced = LocalReducedMotion.current,
+        reduced = LocalReducedMotion.current || com.auralis.music.windows.LocalPageTransition.current.value,
         onChange = { com.auralis.music.windows.dev.StartupSampler.windowEventIfRequested(
             com.auralis.music.util.desktopAppDataDir(), "library") },
         modifier = Modifier.fillMaxSize()
@@ -105,7 +106,8 @@ fun DesktopLibrary(
                     },
                     onPlaylistSelect = { playlist ->
                         val album = savedAlbumEntries[playlist?.id]
-                        if (album != null) browse.openAlbum(album.asBrowseAlbum())
+                        if (playlist == null && page.selectedSmartCollection == null) onPlaylistBack()
+                        else if (album != null) browse.openAlbum(album.asBrowseAlbum())
                         else viewModel.selectPlaylist(playlist?.id, playlist)
                     },
                     onTrackClick = { track, list ->
@@ -144,7 +146,6 @@ fun DesktopLibrary(
                     },
                     onAddToQueueTrack = { track ->
                         playback?.addToQueue(track)
-                        showMessage(str(Strings.added_to_queue_x, track.title))
                     },
                     onStartRadio = { track -> playback?.playFrom(track, listOf(track)) },
                     onOpenArtist = browse::openArtist,

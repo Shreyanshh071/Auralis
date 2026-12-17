@@ -56,16 +56,17 @@ internal fun homeArtworkSources(url: String?, trackId: String?): List<String> {
  * renderer's tiles so a cover seen on Home is already in memory on an album or playlist page.
  */
 private const val HOME_ARTWORK_PX = com.auralis.music.ui.components.DesktopArtworkRenderer.TILE_PX
+internal const val HOME_ROW_PX = com.auralis.music.ui.components.DesktopArtworkRenderer.ROW_PX
 
 /** Visible tiles load independently. Bound speculative requests and cancel them with the feed. */
-internal suspend fun prefetchHomeArtwork(items: List<Pair<String?, String?>>) = withContext(Dispatchers.Default) {
+internal suspend fun prefetchHomeArtwork(items: List<Pair<String?, String?>>, sizePx: Int = HOME_ARTWORK_PX) = withContext(Dispatchers.Default) {
     val context = coil3.PlatformContext.INSTANCE
     val loader = coil3.SingletonImageLoader.get(context)
     val urls = items.mapNotNull { (url, trackId) -> homeArtworkSources(url, trackId).firstOrNull() }.distinct()
     for (batch in urls.chunked(4)) {
         kotlinx.coroutines.coroutineScope {
             for (url in batch) launch {
-                loader.execute(ImageRequest.Builder(context).data(url).size(HOME_ARTWORK_PX).build())
+                loader.execute(ImageRequest.Builder(context).data(url).size(sizePx).build())
             }
         }
     }
@@ -76,19 +77,21 @@ private val recoveredArtwork = object : java.util.LinkedHashMap<String, String>(
 }
 
 @Composable
-internal fun HomeArtwork(url: String?, modifier: Modifier, trackId: String? = null, contentDescription: String? = null) {
+internal fun HomeArtwork(url: String?, modifier: Modifier, trackId: String? = null, contentDescription: String? = null,
+    sizePx: Int = HOME_ARTWORK_PX) {
     val key = url.orEmpty() + "\n" + trackId.orEmpty()
     val sources = remember(key) {
         val candidates = homeArtworkSources(url, trackId)
         val known = synchronized(recoveredArtwork) { recoveredArtwork[key] }?.takeIf { it in candidates }
         if (known == null) candidates else listOf(known) + candidates.filter { it != known }
     }
-    HomeArtworkImage(sources, modifier, contentDescription) { source -> synchronized(recoveredArtwork) { recoveredArtwork[key] = source } }
+    HomeArtworkImage(sources, modifier, contentDescription, sizePx) { source -> synchronized(recoveredArtwork) { recoveredArtwork[key] = source } }
 }
 
 /** One retry for a transient failure, then a finite list of alternate sources. */
 @Composable
-internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, contentDescription: String? = null, onLoaded: (String) -> Unit = {}) {
+internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, contentDescription: String? = null,
+    sizePx: Int = HOME_ARTWORK_PX, onLoaded: (String) -> Unit = {}) {
     val context = LocalPlatformContext.current
     val loaded = rememberUpdatedState(onLoaded)
     val currentSources = rememberUpdatedState(sources)
@@ -104,9 +107,9 @@ internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, content
     }
     val requestAttempt = attempt
     val source = sources.getOrNull((attempt - 1).coerceAtLeast(0))
-    val request = remember(context, source, attempt) {
+    val request = remember(context, source, attempt, sizePx) {
         source?.let {
-            ImageRequest.Builder(context).data(it).size(HOME_ARTWORK_PX).apply {
+            ImageRequest.Builder(context).data(it).size(sizePx).apply {
                 // A corrupt cached response must not poison the retry.
                 if (attempt == 1) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)

@@ -6,6 +6,8 @@ import androidx.compose.runtime.withFrameNanos
 import com.auralis.music.windows.player.PlayerCloseSpec
 import com.auralis.music.windows.player.PlayerFrameLimitNanos
 import com.auralis.music.windows.player.PlayerOpenSpec
+import com.auralis.music.windows.player.PlayerReopenSpec
+import com.auralis.music.windows.player.playerContentLift
 import com.auralis.music.windows.player.playerOpacity
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -66,6 +68,25 @@ class DesktopMotionTest {
         assertTrue(samples.count { playerOpacity(it) in .01f..0.99f } >= 2)
     }
 
+    @Test fun freshOpenTravelsContinuouslyAt144HzWithOnlyContentOvershoot() {
+        val display = object : MonotonicFrameClock {
+            var tick = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R) =
+                onFrame(tick++ * 1_000_000_000L / 144)
+        }
+        val samples = mutableListOf<Float>()
+        runBlocking(display) {
+            runDesktopTransition(true, limitFrameGaps = true, maxFrameNanos = PlayerFrameLimitNanos) {
+                Animatable(0f).animateTo(1f, PlayerOpenSpec) { samples += value }
+            }
+        }
+        assertTrue(samples.size in 47..51)
+        assertTrue(samples.zipWithNext().all { (a, b) -> b - a in 0f..0.055f })
+        assertTrue(samples[18] < .85f)
+        assertTrue(samples.maxOf(::playerContentLift) in .01f.. .035f)
+        assertEquals(0f, playerContentLift(samples.last()))
+    }
+
     @Test fun reopeningMidCloseStartsAtCurrentSizeAndSettlesAfterOneSmallBounce() {
         val display = object : MonotonicFrameClock {
             var tick = 0L
@@ -88,7 +109,7 @@ class DesktopMotionTest {
             val interruptedAt = progress.value
             assertTrue(interruptedAt in .3f..0.5f, "Interrupted at $interruptedAt")
             runDesktopTransition(false, limitFrameGaps = true, maxFrameNanos = PlayerFrameLimitNanos) {
-                progress.animateTo(1f, PlayerOpenSpec) { samples += value }
+                progress.animateTo(1f, PlayerReopenSpec) { samples += value }
             }
             assertEquals(interruptedAt, samples.first(), .0001f)
         }

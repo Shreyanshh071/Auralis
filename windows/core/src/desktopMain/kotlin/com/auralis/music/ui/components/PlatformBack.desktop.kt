@@ -3,6 +3,11 @@ package com.auralis.music.ui.components
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
+
+/** Retained pages keep their scroll position but yield Back to the visible page. */
+val LocalInactiveDesktopPage = staticCompositionLocalOf<State<Boolean>?> { null }
 
 /**
  * Desktop back: the most recently registered enabled handler wins, like Android's back stack of
@@ -26,7 +31,8 @@ object DesktopBackDispatcher {
 
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
-    val currentEnabled = rememberUpdatedState(enabled)
+    val inactive = LocalInactiveDesktopPage.current
+    val currentEnabled = rememberUpdatedState(enabled && inactive?.value != true)
     val currentOnBack = rememberUpdatedState(onBack)
     DisposableEffect(Unit) {
         val token = DesktopBackDispatcher.add({ currentEnabled.value }, { currentOnBack.value() })

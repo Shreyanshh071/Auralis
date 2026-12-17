@@ -11,14 +11,27 @@ import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
-/** Compiled once per dock, filters rebuilt only on size/density changes. */
+// Only the immutable programs are shared. Each surface owns its uniforms.
+internal object DesktopGlassPrograms {
+    private val vitroLens by lazy { RuntimeEffect.makeForShader(Vitro.shader) }
+    private val dockLens by lazy { RuntimeEffect.makeForShader(DockLensShader) }
+    val rim by lazy { RuntimeEffect.makeForShader(LiquidGlassHighlightShader) }
+
+    fun lens(vitro: Boolean) = if (vitro) vitroLens else dockLens
+
+    fun prepare() {
+        lens(Vitro.enabled)
+        if (!Vitro.enabled) rim
+    }
+}
+
 internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : AutoCloseable {
-    private val effect = RuntimeEffect.makeForShader(if (vitro) Vitro.shader else DockLensShader)
+    private val uniforms = RuntimeShaderBuilder(DesktopGlassPrograms.lens(vitro))
     fun create(width: Float, height: Float, padding: Float, density: Float, cornerRadius: Float = height / 2f,
         blurDp: Float = 18f, lensHeightDp: Float = 20f, lensAmountDp: Float = 28f,
         lensBand: Float = .45f, chromaticAberration: Float = 1f,
         compactBlurDp: Float = 2.5f): androidx.compose.ui.graphics.RenderEffect {
-        return RuntimeShaderBuilder(effect).use { builder ->
+        return uniforms.let { builder ->
             builder.uniform("size", width, height)
             builder.uniform("offset", -padding, -padding)
             val radius = cornerRadius.coerceAtMost(minOf(width, height) / 2f)
@@ -29,7 +42,7 @@ internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : Aut
                 // Desktop panels often cover dense text. Keep the regular Vitro blur on
                 // compact controls and use the panel's readability budget elsewhere.
                 val sigma = density * if (minOf(width, height) <= 50f * density) compactBlurDp else blurDp.coerceIn(6.5f, 12f)
-                return@use ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null).use { blur ->
+                return@let ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null).use { blur ->
                     ImageFilter.makeRuntimeShader(builder, "content", blur).asComposeRenderEffect()
                 }
             }
@@ -55,12 +68,12 @@ internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : Aut
             }
         }
     }
-    override fun close() = effect.close()
+    override fun close() = uniforms.close()
 }
 
 /** Directional half-dp highlight from Kyant's Highlight.Default. */
 internal class LiquidGlassRim : AutoCloseable {
-    private val effect = RuntimeEffect.makeForShader(LiquidGlassHighlightShader)
+    private val uniforms = if (Vitro.enabled) null else RuntimeShaderBuilder(DesktopGlassPrograms.rim)
     fun draw(
         canvas: org.jetbrains.skia.Canvas,
         width: Float,
@@ -71,8 +84,8 @@ internal class LiquidGlassRim : AutoCloseable {
         falloff: Float = 1f,
         clipInside: Boolean = false
     ) {
-        if (Vitro.enabled || alpha <= 0f) return
-        RuntimeShaderBuilder(effect).use { builder ->
+        if (alpha <= 0f) return
+        uniforms?.let { builder ->
             builder.uniform("size", width, height)
             val r = radius.coerceAtMost(minOf(width, height) / 2f)
             builder.uniform("cornerRadii", r, r, r, r)
@@ -100,7 +113,7 @@ internal class LiquidGlassRim : AutoCloseable {
             }
         }
     }
-    override fun close() = effect.close()
+    override fun close() { uniforms?.close() }
 }
 
 private const val RoundedRectSDF = """

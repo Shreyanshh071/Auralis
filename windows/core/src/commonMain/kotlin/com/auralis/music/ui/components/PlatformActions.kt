@@ -1,7 +1,10 @@
 package com.auralis.music.ui.components
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.Composable
 import com.auralis.music.domain.model.Track
+
+enum class SongDownloadStatus { AVAILABLE, DOWNLOADING, NONE }
 
 /**
  * Things shared UI asks the platform to do: short messages, sharing, and offline downloads.
@@ -17,6 +20,12 @@ interface PlatformActions {
     fun shareText(subject: String?, text: String, chooserTitle: String)
     fun isDownloaded(trackId: String): Boolean
     fun isDownloading(trackId: String): Boolean
+    @Composable
+    fun songDownloadStatus(trackId: String): SongDownloadStatus = when {
+        isDownloaded(trackId) -> SongDownloadStatus.AVAILABLE
+        isDownloading(trackId) -> SongDownloadStatus.DOWNLOADING
+        else -> SongDownloadStatus.NONE
+    }
     fun downloadTrack(track: Track)
     fun removeDownload(trackId: String)
     /** Opens [url] in the browser; false if nothing could open it. */

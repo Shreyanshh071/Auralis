@@ -177,7 +177,8 @@ internal fun Modifier.liquidPopupGlass(
     clipRimInside: Boolean = true,
     captureBackdrop: Boolean = true,
     source: PopupGlassSource? = LocalPopupGlassSource.current,
-    observeSourceFrames: Boolean = true
+    observeSourceFrames: Boolean = true,
+    fallbackTintAlpha: Float = .68f
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
@@ -265,7 +266,7 @@ internal fun Modifier.liquidPopupGlass(
                 } else if (backdropBase.alpha > 0f) {
                     drawRect(backdropBase)
                 }
-                drawRect(tint.copy(alpha = if ((captured && captureBackdrop) || canReuseCached) tint.alpha else .68f))
+                drawRect(tint.copy(alpha = if ((captured && captureBackdrop) || canReuseCached) tint.alpha else fallbackTintAlpha))
                 drawContent()
                 if (!frosted) rim.draw(
                     drawContext.canvas.nativeCanvas,

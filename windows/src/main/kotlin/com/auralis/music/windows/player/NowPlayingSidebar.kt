@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material3.*
@@ -28,6 +27,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
@@ -41,20 +43,21 @@ import com.auralis.music.windows.search.DesktopArtwork
 
 @Composable
 internal fun NowPlayingSidebar(playback: DesktopPlaybackController, lyrics: DesktopLyricsController, onExpand: () -> Unit, modifier: Modifier,
-    palette: com.auralis.music.ui.theme.ArtworkPalette, onCollapse: () -> Unit,
+    palette: com.auralis.music.ui.theme.ArtworkPalette,
     library: com.auralis.music.domain.repository.LibraryRepository? = null,
     onOpenQueue: () -> Unit = {}, onOpenArtist: (com.auralis.music.domain.model.Artist) -> Unit = {}, mainPlayerOpen: Boolean = false,
-    onOpenAlbum: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {}) {
+    onOpenAlbum: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {},
+    onExpandFromLyrics: ((Rect) -> Unit)? = null) {
     val queue by playback.queue.collectAsState()
     val track = queue.current ?: return
     var credits by remember(track.id) { mutableStateOf(SongCredits.cached(track.id)) }
     LaunchedEffect(track.id) { if (credits == null) credits = SongCredits.fetch(track.id) }
     val artists = remember(track.artist, credits) { sidebarArtists(track.artist, credits.orEmpty()) }
-    NowPlayingSidebarContent(track, onExpand, modifier, palette, onCollapse, clock = playback.clock, playback = playback, onOpenArtist = onOpenArtist, artists = artists, mainPlayerOpen = mainPlayerOpen, onOpenAlbum = onOpenAlbum, extraCards = { cardModifier ->
+    NowPlayingSidebarContent(track, onExpand, modifier, palette, clock = playback.clock, playback = playback, onOpenArtist = onOpenArtist, artists = artists, mainPlayerOpen = mainPlayerOpen, onOpenAlbum = onOpenAlbum, extraCards = { cardModifier ->
         // Below lyrics: who made the song, then what's next (Spotify's Now Playing view, without tours).
         SidebarCreditsCard(track, library, onOpenArtist, cardModifier, credits)
         SidebarNextInQueueCard(playback, onOpenQueue, cardModifier)
-    }) {
+    }, onExpandFromLyrics = onExpandFromLyrics) {
         val state by lyrics.state.collectAsState()
         val playerState by playback.state.collectAsState()
         val remote by playback.connectRemote.collectAsState()
@@ -73,7 +76,6 @@ internal fun NowPlayingSidebar(playback: DesktopPlaybackController, lyrics: Desk
 @Composable
 internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifier: Modifier,
     palette: com.auralis.music.ui.theme.ArtworkPalette = com.auralis.music.ui.theme.DefaultArtworkPalette,
-    onCollapse: (() -> Unit)? = null,
     extraCards: @Composable ColumnScope.(Modifier) -> Unit = {},
     clock: com.auralis.music.data.service.PlaybackClockSource? = null,
     playback: DesktopPlaybackController? = null,
@@ -82,10 +84,12 @@ internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifi
     mainPlayerOpen: Boolean = false,
     // Null: the title is plain text (previews and pop-outs that don't navigate).
     onOpenAlbum: ((com.auralis.music.domain.model.PlaylistResult) -> Unit)? = null,
+    onExpandFromLyrics: ((Rect) -> Unit)? = null,
     lyricContent: @Composable () -> Unit) {
     BoxWithConstraints(modifier) {
     var lyricsCollapsed by remember { mutableStateOf(false) }
     var lyricsWindow by remember { mutableStateOf(false) }
+    var lyricsBounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(mainPlayerOpen) { if (mainPlayerOpen) lyricsWindow = false }
     val expandPlayer = { lyricsWindow = false; onExpand() }
     if (lyricsWindow && !mainPlayerOpen) LyricsMiniPopup(track, palette, { lyricsWindow = false }, expandPlayer, playback, lyricContent)
@@ -106,17 +110,12 @@ internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifi
     Column(Modifier.fillMaxSize().desktopNestedVerticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(desktopText("Now playing"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .75f))
-            if (onCollapse != null) IconButton(onClick = onCollapse, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.ChevronRight, desktopText("Collapse now playing"), tint = Color.White.copy(alpha = .75f))
-            }
+        Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.CenterStart) {
+            Text(desktopText("Now playing"), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .75f))
         }
         // Title, artist and lyrics card share the cover's edges, even when height shrinks the cover.
-        if (mainPlayerOpen) {
-            // The fullscreen cover owns animation playback while it covers this sidebar.
-            DesktopArtwork(track.thumbnail, Modifier.size(coverSize), 12.dp, track.title, highRes = true)
-        } else Box(Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)).then(com.auralis.music.windows.dev.perfSkip("cover"))) {
+        // Keep the last cover frame in place while the player owns playback.
+        Box(Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)).then(com.auralis.music.windows.dev.perfSkip("cover"))) {
             AnimatedCover(track, Modifier.fillMaxSize(), motionAura, playbackClock = clock) {
                 DesktopArtwork(track.thumbnail, Modifier.fillMaxSize(), 12.dp, track.title, highRes = true)
             }
@@ -135,9 +134,12 @@ internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifi
             collapsed = lyricsCollapsed,
             onToggle = { lyricsCollapsed = !lyricsCollapsed },
             onOpenWindow = { lyricsWindow = true },
-            onExpand = expandPlayer,
+            onExpand = {
+                if (onExpandFromLyrics != null && !lyricsBounds.isEmpty) onExpandFromLyrics(lyricsBounds)
+                else expandPlayer()
+            },
             // No fixed height: the card animates its own (open and closed); a fixed one made closing snap.
-            modifier = Modifier.width(coverSize),
+            modifier = Modifier.width(coverSize).onGloballyPositioned { lyricsBounds = it.boundsInRoot() },
             lyricContent = lyricContent
         )
         }

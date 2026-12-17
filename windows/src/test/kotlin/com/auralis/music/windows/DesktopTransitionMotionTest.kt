@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -17,17 +18,82 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import com.auralis.music.domain.model.Playlist
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DesktopTransitionMotionTest {
+    @Test
+    fun overlappingMenusReleaseOnlyTheirOwnPauseOnCancellation() = runBlocking {
+        val gate = TransientVisualsGate()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            gate.duringOverlayMotion { awaitCancellation() }
+        }
+        assertTrue(gate.paused.value)
+        gate.duringOverlayMotion {
+            first.cancelAndJoin()
+            assertTrue(gate.paused.value)
+            gate.setSidebarMoving(true)
+        }
+        assertTrue(gate.paused.value)
+        gate.setSidebarMoving(false)
+        assertFalse(gate.paused.value)
+    }
+
+    @Test
+    fun shelfCoverTravelsBetweenCardAndHeaderAndReleasesBothEnds() {
+        var inPlaylist by mutableStateOf(false)
+        val expansion = CardExpansion()
+        val playlist = Playlist("shelf-id", "Shelf")
+        val scene = ImageComposeScene(480, 260, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                PageHost(inPlaylist, { _, _ -> PageMotion.Switch }, false,
+                    Modifier.fillMaxSize(), keepAlive = { true }, cardExpansion = expansion) { detail ->
+                    if (detail) {
+                        Box(Modifier.offset(20.dp, 20.dp).size(120.dp).then(expansion.heroModifier(playlist.id)))
+                    } else Box(Modifier.fillMaxSize())
+                }
+            }
+        }
+        try {
+            var frame = 0L
+            fun sample(): Int {
+                return scene.render(frame++ * 16_666_667L).use { image ->
+                    val line = IntArray(480)
+                    image.toComposeImageBitmap().readPixels(line, startY = 80, width = 480, height = 1)
+                    val first = line.indexOfFirst { it ushr 24 > 150 }
+                    val last = line.indexOfLast { it ushr 24 > 150 }
+                    (first + last) / 2
+                }
+            }
+            sample()
+            expansion.open(Rect(320f, 40f, 400f, 141f), playlist)
+            inPlaylist = true
+            val forward = List(28) { sample() }.filter { it >= 0 }
+            assertTrue(forward.size >= 14 && forward.first() > 335 && forward.last() < 105, "$forward")
+            assertTrue(forward.zipWithNext().all { (a, b) -> a >= b }, "$forward")
+            assertEquals(null, expansion.movingCover)
+            inPlaylist = false
+            val back = List(28) { sample() }.filter { it >= 0 }
+            assertTrue(back.size >= 14 && back.first() < 105 && back.last() > 335, "$back")
+            assertTrue(back.zipWithNext().all { (a, b) -> a <= b }, "$back")
+            assertEquals(null, expansion.movingCover)
+        } finally { scene.close() }
+    }
+
     @Test
     fun stalledFrameAndRapidThirdDestinationKeepVisibleContent() {
         var page by mutableStateOf(Color.Red)

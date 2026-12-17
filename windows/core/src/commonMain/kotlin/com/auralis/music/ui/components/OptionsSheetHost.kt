@@ -1,5 +1,7 @@
 package com.auralis.music.ui.components
 
+import androidx.compose.foundation.indication
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -94,6 +96,7 @@ fun Modifier.combinedClickable(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
     secondaryClick(if (enabled) onLongClick else null)
+        .then(if (indication == null) Modifier.indication(source, SpotlightHoverIndication()) else Modifier)
         .foundationCombinedClickable(source, indication, enabled, onClickLabel, role, onLongClickLabel, onLongClick, onDoubleClick, onClick)
 }
 
@@ -111,7 +114,8 @@ fun Modifier.combinedClickable(
     val source = remember { MutableInteractionSource() }
     TrackHover(source, enabled)
     secondaryClick(if (enabled) onLongClick else null)
-        .foundationCombinedClickable(source, SmoothHoverIndication, enabled, onClickLabel, role, onLongClickLabel, onLongClick, onDoubleClick, onClick)
+        .indication(source, SmoothHoverIndication)
+        .foundationCombinedClickable(source, null, enabled, onClickLabel, role, onLongClickLabel, onLongClick, onDoubleClick, onClick)
 }
 
 /** Runs [onClick] on a right-click (secondary button press). */
@@ -140,7 +144,7 @@ internal fun CompactOptionRow(
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = if (enabled) iconTint else iconTint.copy(alpha = .4f), modifier = Modifier.size(17.dp))
+        SoftSwapIcon(icon, null, tint = if (enabled) iconTint else iconTint.copy(alpha = .4f), modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) titleColor else titleColor.copy(alpha = .45f),

@@ -38,11 +38,13 @@ internal fun BoxScope.CanvasVideoFrame(frame: ImageBitmap?, canvasOnly: Boolean)
                     .92f to Color.Black.copy(alpha = .04f),
                     1f to Color.Transparent
                 )
+                // Fold stage opacity into the final mask to avoid a second
+                // full-height compositing layer on every expansion frame.
                 val verticalFeather = Brush.verticalGradient(
                     0f to Color.Transparent,
-                    .09f to Color.Black.copy(alpha = .3f),
-                    .22f to Color.Black,
-                    1f to Color.Black
+                    .09f to Color.Black.copy(alpha = .3f * .76f),
+                    .22f to Color.Black.copy(alpha = .76f),
+                    1f to Color.Black.copy(alpha = .76f)
                 )
                 onDrawWithContent {
                     drawContent()
@@ -51,12 +53,10 @@ internal fun BoxScope.CanvasVideoFrame(frame: ImageBitmap?, canvasOnly: Boolean)
                     drawRect(lyricsFeather, blendMode = BlendMode.DstIn)
                     drawRect(verticalFeather, blendMode = BlendMode.DstIn)
                 }
-            } else Modifier
-        Image(bitmap, null, Modifier.matchParentSize().graphicsLayer {
-            // Let the underlying frame carry through the sharp stage.
-            alpha = if (canvasOnly) .76f else opacity.value
-        }.then(edgeBlend),
+            } else Modifier.graphicsLayer { alpha = opacity.value }
+        val paused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+        Image(bitmap, null, Modifier.matchParentSize().then(edgeBlend),
             contentScale = ContentScale.Crop,
-            filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
+            filterQuality = if (paused.value) FilterQuality.Low else FilterQuality.High)
     }
 }

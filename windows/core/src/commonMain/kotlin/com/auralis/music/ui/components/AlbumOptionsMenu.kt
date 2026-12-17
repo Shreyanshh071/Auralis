@@ -62,7 +62,7 @@ fun AlbumOptionsMenu(
     onDownload: () -> Unit,
     onViewArtist: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+    sheetState: SheetState? = null,
     modifier: Modifier = Modifier
 ) {
     val platform = LocalPlatformActions.current
@@ -173,6 +173,7 @@ fun AlbumOptionsMenu(
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
                         cornerRadius = 10.dp,
+                        sizeToConstraints = compactMenu,
                         contentDescription = album.title
                     )
 

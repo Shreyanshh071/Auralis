@@ -9,40 +9,32 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * "Albums & singles" from the listener's own taste, recomputed as they listen: artists are
  * weighted by measured listening time (halving every week of age), and the shelf interleaves
  * releases from the top artists in that order. Each artist's releases are looked up once
- * (YouTube Music album search) and cached to disk, two at a time, never while YouTube is blocking.
+ * (YouTube Music album search) and cached to disk. Lookups run one at a time after the local shelf appears.
  *
- * Seeded immediately on Frame 0 from the listener's own listening history albums so it is
+ * Seeded locally from the listener's own listening history albums so it is
  * always personalized without waiting on network lookups or failing when offline.
  */
 internal class TasteReleases(
     private val stats: DesktopListeningStats,
-    private val search: SearchRepository,
-    private val scope: CoroutineScope
+    private val search: SearchRepository
 ) {
     private val mutable = MutableStateFlow<DesktopHomeShelf?>(null)
     val shelf: StateFlow<DesktopHomeShelf?> = mutable.asStateFlow()
-    private val releasesByArtist = ConcurrentHashMap<String, List<PlaylistResult>>()
-    private val lookups = Semaphore(2)
+    private val releasesByArtist = mutableMapOf<String, List<PlaylistResult>>()
 
     private val cacheFile by lazy {
         File(com.auralis.music.util.desktopAppDataDir(), "cache/taste-releases.json")
-    }
-
-    init {
-        loadDiskCache()
     }
 
     private fun loadDiskCache() {
@@ -93,25 +85,12 @@ internal class TasteReleases(
         }
     }
 
-    fun start() {
-        // Immediate Frame 0 build from existing listening stats + disk cache
-        scope.launch {
-            val initialListens = stats.listens.value
-            if (initialListens.isNotEmpty()) {
-                val artists = topArtists(initialListens)
-                rebuild(artists, initialListens)
-            }
-        }
-
-        // Live updates as the listener plays more songs
-        scope.launch {
-            stats.listens
-                .map { listens -> topArtists(listens) to listens.count { it.countsAsPlay } }
-                .distinctUntilChanged()
-                .collect { (artists, _) ->
-                    rebuild(artists, stats.listens.value)
-                }
-        }
+    suspend fun collect() = withContext(Dispatchers.Default) {
+        withContext(Dispatchers.IO) { loadDiskCache() }
+        stats.listens
+            .map { listens -> (topArtists(listens) to listens.count { it.countsAsPlay }) to listens }
+            .distinctUntilChangedBy { it.first }
+            .collectLatest { (rank, listens) -> rebuild(rank.first, listens) }
     }
 
     private suspend fun rebuild(artists: List<String>, listens: List<DesktopListeningStats.Listen>) {
@@ -136,7 +115,7 @@ internal class TasteReleases(
         // Emit current best shelf immediately (zero network latency)
         updateShelf(artists)
         if (updatedLocal) {
-            saveDiskCache()
+            withContext(Dispatchers.IO) { saveDiskCache() }
         }
 
         // Step 2: In the background, enrich any artists who haven't had full online discography searches
@@ -146,38 +125,33 @@ internal class TasteReleases(
             existing.isNullOrEmpty() || existing.none { it.id.startsWith("MPRE") || it.id.startsWith("OLAK") || it.id.startsWith("VL") || it.id.startsWith("PL") }
         }
 
-        if (missingOnline.isNotEmpty()) {
-            scope.launch {
-                if (YouTubeBackoff.active) {
-                    YouTubeBackoff.awaitClear()
-                }
-
-                var anyNew = false
-                missingOnline.forEach { name ->
-                    lookups.withPermit {
-                        if (YouTubeBackoff.active) {
-                            YouTubeBackoff.awaitClear()
-                        }
-                        val found = runCatching { search.searchAlbums(name) }.getOrNull().orEmpty()
-                        val valid = found
-                            .filter { SearchQueryMatcher.isAuthorMatch(it.author, name) && !it.id.startsWith("UC") }
-                            .distinctBy { it.id }
-                            .take(6)
-
-                        if (valid.isNotEmpty()) {
-                            val local = localAlbumsForArtist(listens, name)
-                            val merged = (valid + local).distinctBy { it.title.trim().lowercase() }.take(6)
-                            releasesByArtist[name.lowercase()] = merged
-                            anyNew = true
-                        }
-                    }
-                }
-
-                if (anyNew) {
-                    saveDiskCache()
-                    updateShelf(artists)
-                }
+        if (missingOnline.isEmpty()) return
+        // Give the local shelf time to draw. A newer history snapshot cancels
+        // this enrichment pass instead of starting another search beside it.
+        delay(1_500)
+        var anyNew = false
+        for (name in missingOnline) {
+            if (YouTubeBackoff.active) YouTubeBackoff.awaitClear()
+            val found = try {
+                search.searchAlbums(name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
             }
+            val valid = found
+                .filter { SearchQueryMatcher.isAuthorMatch(it.author, name) && !it.id.startsWith("UC") }
+                .distinctBy { it.id }
+                .take(6)
+            if (valid.isNotEmpty()) {
+                val local = localAlbumsForArtist(listens, name)
+                releasesByArtist[name.lowercase()] = (valid + local).distinctBy { it.title.trim().lowercase() }.take(6)
+                anyNew = true
+            }
+        }
+        if (anyNew) {
+            withContext(Dispatchers.IO) { saveDiskCache() }
+            updateShelf(artists)
         }
     }
 

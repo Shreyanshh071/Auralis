@@ -58,7 +58,7 @@ internal class ArtistSubscriptions(
     }
 
     /** Flips the subscription; returns the message to show. */
-    suspend fun toggle(browseId: String, name: String): String {
+    suspend fun toggle(browseId: String, name: String, onSubscribed: ((String) -> Unit)? = null): String {
         if (!signedIn()) return "Sign in with YouTube to subscribe to artists"
         if (!browseId.startsWith("UC")) return "Couldn't find $name on YouTube Music"
         if (busyId.value != null) return ""
@@ -70,7 +70,10 @@ internal class ArtistSubscriptions(
             states[browseId] = channel to next // optimistic, like Li Music
             try {
                 api.setSubscribed(channel, next)
-                if (next) "Subscribed to $name" else "Unsubscribed from $name"
+                if (next && onSubscribed != null) {
+                    onSubscribed("Subscribed to $name")
+                    ""
+                } else if (next) "Subscribed to $name" else "Unsubscribed from $name"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 states[browseId] = channel to current

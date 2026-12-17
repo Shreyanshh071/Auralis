@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.foundation.clickable as foundationClickable
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.LocalReducedMotion
@@ -94,6 +94,7 @@ internal fun <T : Any> AnimatedNullableSlot(
  * never consumes the opening animation, and notifies [onExitComplete] when dismissed.
  */
 internal val DesktopDecelerateEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+internal val LocalOverlayVisualsGate = androidx.compose.runtime.staticCompositionLocalOf<TransientVisualsGate?> { null }
 
 @Composable
 internal fun rememberOverlayMotion(
@@ -107,33 +108,28 @@ internal fun rememberOverlayMotion(
 ): OverlayMotionState {
     val reduced = LocalReducedMotion.current
     val highRefresh = LocalAppearanceSettings.current.highRefreshRate
+    val gate = LocalOverlayVisualsGate.current
     val progress = remember { Animatable(if (reduced && visible) 1f else 0f) }
     val firstDraw = remember { CompletableDeferred<Unit>() }
     val currentOnExitComplete by rememberUpdatedState(onExitComplete)
 
-    LaunchedEffect(visible, reduced) {
-        if (visible) {
-            if (reduced) {
-                progress.snapTo(1f)
-            } else {
-                if (waitForFirstDraw) {
-                    firstDraw.await()
-                    withFrameNanos { }
-                }
-                runDesktopTransition(highRefresh, limitFrameGaps = true) {
-                    progress.animateTo(1f, tween(enterDurationMs, easing = enterEasing))
-                }
-            }
+    LaunchedEffect(visible, reduced, gate) {
+        val target = if (visible) 1f else 0f
+        if (reduced || progress.value == target) {
+            progress.snapTo(target)
         } else {
-            if (reduced || progress.value <= 0f) {
-                progress.snapTo(0f)
-            } else {
-                runDesktopTransition(highRefresh, limitFrameGaps = true) {
-                    progress.animateTo(0f, tween(exitDurationMs, easing = exitEasing))
+            // animateTo already waits for the next display frame.
+            if (visible && waitForFirstDraw) firstDraw.await()
+            val animate: suspend () -> Unit = {
+                runDesktopTransition(highRefresh, limitFrameGaps = true, maxFrameNanos = 18_000_000L) {
+                    val duration = if (visible) enterDurationMs else exitDurationMs
+                    val easing = if (visible) enterEasing else exitEasing
+                    progress.animateTo(target, tween(duration, easing = easing))
                 }
             }
-            currentOnExitComplete()
+            if (gate == null) animate() else gate.duringOverlayMotion(animate)
         }
+        if (!visible) currentOnExitComplete()
     }
     return remember(progress, firstDraw) { OverlayMotionState(progress, firstDraw) }
 }
@@ -145,10 +141,11 @@ internal fun Modifier.notifyFirstOverlayDraw(motion: OverlayMotionState): Modifi
     }
 
 internal fun Modifier.modalCardMotion(
-    progress: Float,
+    motion: OverlayMotionState,
     minScale: Float = 0.95f,
     translationDp: Dp = 14.dp
 ): Modifier = graphicsLayer {
+    val progress = motion.value
     alpha = progress.coerceIn(0f, 1f)
     val scale = minScale + (1f - minScale) * progress
     scaleX = scale
@@ -250,13 +247,13 @@ internal fun AnimatedModalPopup(
                         val a = scrimAlpha * motion.value.coerceIn(0f, 1f)
                         if (a > 0f) drawRect(Color.Black, alpha = a)
                     }
-                    .clickable(remember { MutableInteractionSource() }, indication = null) {
+                    .foundationClickable(remember { MutableInteractionSource() }, indication = null) {
                         if (visible) onDismiss()
                     }
             )
             Box(
                 Modifier.modalCardMotion(
-                    progress = motion.value,
+                    motion = motion,
                     minScale = minScale,
                     translationDp = translationDp
                 )

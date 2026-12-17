@@ -1,6 +1,12 @@
 package com.auralis.music.windows.library
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -11,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,12 +56,34 @@ private fun optionsPosition(point: IntOffset, window: IntSize, menu: IntSize): I
         else fallback
 }
 
+// Material vectors build their paths lazily. Populate the existing icon
+// singletons before the first menu instead of composing a hidden popup.
+internal fun prepareOptionsIcons() {
+    Icons.AutoMirrored.Filled.PlaylistAdd
+    Icons.AutoMirrored.Filled.PlaylistPlay
+    Icons.AutoMirrored.Filled.QueueMusic
+    Icons.Default.FavoriteBorder
+    Icons.Default.ThumbDown
+    Icons.Default.Add
+    Icons.Default.Share
+    Icons.Default.Download
+    Icons.Default.Person
+    Icons.Default.Album
+    // First visit from the Home shelf also needs the playlist header and toolbar.
+    Icons.Default.Shuffle
+    Icons.Default.MoreHoriz
+    Icons.Default.PlayArrow
+    Icons.Default.ArrowDropDown
+    Icons.Default.Search
+    Icons.Default.Lock
+}
+
 @Composable
 private fun rememberOptionsMotion(visible: Boolean, onExitComplete: () -> Unit) =
     rememberOverlayMotion(
-        visible, enterDurationMs = 500, exitDurationMs = 300,
-        enterEasing = CubicBezierEasing(.18f, .65f, .22f, 1.09f),
-        exitEasing = CubicBezierEasing(.22f, .65f, .28f, 1f),
+        visible, enterDurationMs = 315, exitDurationMs = 195,
+        enterEasing = CubicBezierEasing(.21f, .48f, .27f, 1.07f),
+        exitEasing = CubicBezierEasing(.28f, .14f, .34f, 1f),
         onExitComplete = onExitComplete
     )
 
@@ -226,7 +253,9 @@ internal fun OptionsMenuSurface(maxHeight: Dp, captureBackdrop: Boolean, rows: M
                 modifier = Modifier.widthIn(max = 380.dp).heightIn(max = maxHeight),
                 captureBackdrop = captureBackdrop
             ) {
-                Box(rows.padding(vertical = 11.dp)) {
+                val resize = if (com.auralis.music.ui.theme.LocalReducedMotion.current) Modifier
+                    else Modifier.animateContentSize(tween(230, easing = FastOutSlowInEasing))
+                Box(rows.then(resize).padding(vertical = 11.dp)) {
                     CompositionLocalProvider(LocalContentColor provides Color.White) { content() }
                 }
             }

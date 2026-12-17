@@ -42,9 +42,9 @@ internal enum class AuraPresentation(val brightness: Float, val saturation: Floa
 private const val AURA_TICK_MS = 33L
 
 private val auraTextureCache = java.util.Collections.synchronizedMap(
-    object : java.util.LinkedHashMap<String, ImageBitmap>(128, 0.75f, true) {
+    object : java.util.LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
-            return size > 160
+            return size > 64
         }
     }
 )
@@ -66,7 +66,7 @@ internal suspend fun loadAuraTexture(artwork: String): ImageBitmap? = withContex
                 val texture = if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
                     val request = DesktopArtworkRenderer.request(context, candidate, DesktopArtworkRenderer.TILE_PX, crossfade = false)
                     val result = loader.execute(request) as? SuccessResult ?: continue
-                    withContext(Dispatchers.Default) {
+                    withContext(com.auralis.music.windows.settings.DesktopCaches.artworkDecoders) {
                         runCatching { motionAuraTexture(result.image.toBitmap().asComposeImageBitmap()) }.getOrNull()
                     }
                 } else {

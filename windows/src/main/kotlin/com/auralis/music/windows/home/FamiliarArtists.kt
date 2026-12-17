@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.auralis.music.ui.components.clickable
+import com.auralis.music.windows.expandingCardClick
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -250,7 +251,7 @@ private fun ArtistPoster(
     val controls by animateFloatAsState(if (hovered || menuOpen || showControls) 1f else 0f, tween(150), label = "posterControls")
     val photo = artist.photo?.let { com.auralis.music.ui.components.getHighResArtworkUrl(it) ?: it }
     BoxWithConstraints(modifier.aspectRatio(4f / 5f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .hoverable(hover).clickable(onClick = onOpen)) {
+        .hoverable(hover).expandingCardClick(onOpen)) {
         val posterWidth = maxWidth; val posterHeight = maxHeight
         if (photo != null) {
             FamiliarArtistPhoto(photo, artist.name, Modifier.fillMaxSize())

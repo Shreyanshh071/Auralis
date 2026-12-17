@@ -20,7 +20,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.auralis.music.ui.components.clickable
+import com.auralis.music.ui.components.successPulse
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -152,7 +153,8 @@ internal fun AboutPane(onCheckForUpdates: () -> Unit) {
                 ActionTile(Icons.Outlined.SystemUpdateAlt, desktopText("Check for Updates"),
                     desktopText("Version %1\$s", DesktopReleaseCheck.version), Modifier.weight(1f).fillMaxHeight(), onClick = onCheckForUpdates)
                 ActionTile(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, desktopText("Copy diagnostics"),
-                    desktopText(if (copied) "Copied to clipboard" else "For bug reports"), Modifier.weight(1f).fillMaxHeight()) {
+                    desktopText(if (copied) "Copied to clipboard" else "For bug reports"),
+                    Modifier.weight(1f).fillMaxHeight().successPulse(copied.takeIf { it })) {
                     clipboard.setText(AnnotatedString(DesktopReleaseCheck.diagnostics()))
                     copied = true
                 }
@@ -299,7 +301,7 @@ private fun ActionTile(icon: ImageVector, title: String, subtitle: String, modif
     ) {
         Box(Modifier.size(38.dp).clip(CircleShape).background(primary.copy(alpha = if (accent) .30f else .16f)),
             contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(19.dp), tint = if (accent) Color.White else primary)
+            com.auralis.music.ui.components.SoftSwapIcon(icon, null, Modifier.size(19.dp), tint = if (accent) Color.White else primary)
         }
         Spacer(Modifier.height(14.dp))
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, lineHeight = 18.sp)

@@ -7,6 +7,20 @@ import com.auralis.music.domain.model.PlaylistResult
 import kotlin.test.*
 
 class DesktopNavigationTest {
+    @Test fun playlistBackReturnsToItsOriginAndForwardRestoresThePlaylist() {
+        val library = DesktopRoute(DesktopDestination.LIBRARY, emptyList())
+        val playlist = library.copy(playlistId = "local-list")
+        for (origin in listOf(DesktopRoute(DesktopDestination.HOME, emptyList()), library)) {
+            val history = DesktopNavigation()
+            history.record(origin)
+            history.record(playlist)
+            history.record(playlist.copy())
+            assertEquals(origin, history.back())
+            history.record(origin)
+            assertEquals(playlist, history.forward())
+        }
+    }
+
     @Test fun backAndForwardRestorePagesAndNewNavigationClearsForwardHistory() {
         val history = DesktopNavigation()
         val home = DesktopRoute(DesktopDestination.HOME, emptyList())

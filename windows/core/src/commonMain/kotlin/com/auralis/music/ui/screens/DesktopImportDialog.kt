@@ -1,6 +1,9 @@
 package com.auralis.music.ui.screens
 
 import com.auralis.music.ui.theme.DesktopDialogColors
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,7 +72,8 @@ internal fun ImportHeaderTabs(byLink: Boolean, onChange: (Boolean) -> Unit, onDi
         listOf("Accounts", "By link").forEachIndexed { index, label ->
             val link = index == 1
             val active = link == byLink
-            val color = if (active) Color.White else ImportMuted
+            val color by animateColorAsState(if (active) Color.White else ImportMuted,
+                tween(if (LocalReducedMotion.current) 0 else 180), label = "importTabColor")
             Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                 .semantics { selected = active }.clickable(role = Role.Tab) { onChange(link) }
                 .heightIn(min = 38.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

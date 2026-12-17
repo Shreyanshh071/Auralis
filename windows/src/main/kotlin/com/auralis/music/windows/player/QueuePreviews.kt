@@ -8,7 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
+import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,7 +83,7 @@ private data class QueuePreviewInfo(val title: String, val artist: String, val t
 @Composable
 private fun QueuePreviewDetails(title: String, artist: String, thumbnail: String?, previous: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        DesktopArtwork(thumbnail, Modifier.size(51.dp), 26.dp, null)
+        DesktopArtwork(thumbnail, Modifier.size(51.dp), 26.dp, null, thumbnailSize = 51.dp)
         Spacer(Modifier.width(9.dp))
         Column {
             Text(if (previous) "PREV" else "NEXT", color = Color.White.copy(alpha = .57f),

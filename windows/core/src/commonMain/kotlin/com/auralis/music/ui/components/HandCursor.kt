@@ -2,11 +2,15 @@ package com.auralis.music.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Indication
-import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
@@ -38,6 +42,17 @@ import androidx.compose.foundation.selection.toggleable as foundationToggleable
  * the card behind). These keep Compose's and Material's signatures and defaults; the app
  * imports them in place of the originals.
  */
+
+// The pointer-following spotlight already supplies hover feedback. Keep the
+// Material press and keyboard states without painting a second static disc.
+private val spotlightRipple = RippleConfiguration(
+    rippleAlpha = RippleAlpha(draggedAlpha = .08f, focusedAlpha = .12f, hoveredAlpha = 0f, pressedAlpha = .09f)
+)
+
+@Composable
+private fun SpotlightControl(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalRippleConfiguration provides spotlightRipple, content = content)
+}
 
 /** How many enabled clickable things the pointer is over right now. */
 object HandCursor {
@@ -74,7 +89,7 @@ fun Modifier.clickable(
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationClickable(source, SmoothHoverIndication, enabled, onClickLabel, role, onClick)
+    indication(source, SmoothHoverIndication).foundationClickable(source, null, enabled, onClickLabel, role, onClick)
 }
 
 fun Modifier.clickable(
@@ -87,7 +102,9 @@ fun Modifier.clickable(
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationClickable(source, indication, enabled, onClickLabel, role, onClick)
+    if (indication == null) {
+        this.indication(source, SpotlightHoverIndication()).foundationClickable(source, null, enabled, onClickLabel, role, onClick)
+    } else foundationClickable(source, indication, enabled, onClickLabel, role, onClick)
 }
 
 fun Modifier.toggleable(
@@ -98,7 +115,7 @@ fun Modifier.toggleable(
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationToggleable(value, source, SmoothHoverIndication, enabled, role, onValueChange)
+    indication(source, SmoothHoverIndication).foundationToggleable(value, source, null, enabled, role, onValueChange)
 }
 
 fun Modifier.toggleable(
@@ -111,7 +128,9 @@ fun Modifier.toggleable(
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationToggleable(value, source, indication, enabled, role, onValueChange)
+    if (indication == null) {
+        this.indication(source, SpotlightHoverIndication()).foundationToggleable(value, source, null, enabled, role, onValueChange)
+    } else foundationToggleable(value, source, indication, enabled, role, onValueChange)
 }
 
 fun Modifier.selectable(
@@ -122,7 +141,7 @@ fun Modifier.selectable(
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationSelectable(selected, source, SmoothHoverIndication, enabled, role, onClick)
+    indication(source, SmoothHoverIndication).foundationSelectable(selected, source, null, enabled, role, onClick)
 }
 
 fun Modifier.selectable(
@@ -135,7 +154,9 @@ fun Modifier.selectable(
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    foundationSelectable(selected, source, indication, enabled, role, onClick)
+    if (indication == null) {
+        this.indication(source, SpotlightHoverIndication()).foundationSelectable(selected, source, null, enabled, role, onClick)
+    } else foundationSelectable(selected, source, indication, enabled, role, onClick)
 }
 
 @Composable
@@ -149,7 +170,9 @@ fun IconButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.IconButton(onClick, modifier, enabled, colors, source, content)
+    SpotlightControl {
+        androidx.compose.material3.IconButton(onClick, modifier.indication(source, SpotlightHoverIndication(androidx.compose.foundation.shape.CircleShape)), enabled, colors, source, content)
+    }
 }
 
 @Composable
@@ -164,7 +187,9 @@ fun FilledIconButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.FilledIconButton(onClick, modifier, enabled, shape, colors, source, content)
+    SpotlightControl {
+        androidx.compose.material3.FilledIconButton(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, source, content)
+    }
 }
 
 @Composable
@@ -179,7 +204,9 @@ fun FilledTonalIconButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.FilledTonalIconButton(onClick, modifier, enabled, shape, colors, source, content)
+    SpotlightControl {
+        androidx.compose.material3.FilledTonalIconButton(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, source, content)
+    }
 }
 
 @Composable
@@ -197,7 +224,9 @@ fun Button(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content)
+    SpotlightControl {
+        androidx.compose.material3.Button(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, elevation, border, contentPadding, source, content)
+    }
 }
 
 @Composable
@@ -215,7 +244,9 @@ fun TextButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.TextButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content)
+    SpotlightControl {
+        androidx.compose.material3.TextButton(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, elevation, border, contentPadding, source, content)
+    }
 }
 
 @Composable
@@ -233,7 +264,9 @@ fun OutlinedButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content)
+    SpotlightControl {
+        androidx.compose.material3.OutlinedButton(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, elevation, border, contentPadding, source, content)
+    }
 }
 
 @Composable
@@ -251,7 +284,9 @@ fun FilledTonalButton(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content)
+    SpotlightControl {
+        androidx.compose.material3.FilledTonalButton(onClick, modifier.indication(source, SpotlightHoverIndication(shape)), enabled, shape, colors, elevation, border, contentPadding, source, content)
+    }
 }
 
 @Composable
@@ -268,5 +303,7 @@ fun DropdownMenuItem(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     TrackHover(source, enabled)
-    androidx.compose.material3.DropdownMenuItem(text, onClick, modifier, leadingIcon, trailingIcon, enabled, colors, contentPadding, source)
+    SpotlightControl {
+        androidx.compose.material3.DropdownMenuItem(text, onClick, modifier.indication(source, SpotlightHoverIndication()), leadingIcon, trailingIcon, enabled, colors, contentPadding, source)
+    }
 }

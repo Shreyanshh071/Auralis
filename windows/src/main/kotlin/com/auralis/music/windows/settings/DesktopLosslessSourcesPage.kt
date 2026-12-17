@@ -1,6 +1,7 @@
 package com.auralis.music.windows.settings
 
 import com.auralis.music.windows.player.desktopListScroll
+import com.auralis.music.ui.components.glidingTabIndicator
 
 import com.auralis.music.windows.player.desktopVerticalScroll
 
@@ -18,7 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import com.auralis.music.ui.components.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +62,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun DesktopLosslessSourcesPage(onDismiss: () -> Unit) {
     val platformActions = LocalPlatformActions.current
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current ?: platformActions::showMessage
     val settings by LosslessSourcesManager.settings.collectAsState()
     val primaryColor = MaterialTheme.dynamicPrimary
     val onBackground = MaterialTheme.colorScheme.onBackground
@@ -260,7 +262,7 @@ fun DesktopLosslessSourcesPage(onDismiss: () -> Unit) {
             onSaved = {
                 showAddDialog = false
                 DesktopStreamResolver.clearCache()
-                platformActions.showMessage("Lossless source saved")
+                success("Lossless source saved")
             }
         )
     }
@@ -345,14 +347,11 @@ private class SourceDraft(source: LosslessSourceConfig?) {
 @Composable
 internal fun SourceTabs(kind: LosslessSourceKind, enabled: Boolean, onSelect: (LosslessSourceKind) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val position by animateFloatAsState(sourceOptions.indexOfFirst { it.kind == kind }.toFloat(),
-        tween(280), label = "Source tab position")
     val shape = RoundedCornerShape(11.dp)
     Box(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .24f), RoundedCornerShape(15.dp))
-        .padding(4.dp).selectableGroup()) {
-        Box(Modifier.fillMaxWidth(1f / sourceOptions.size).height(40.dp)
-            .graphicsLayer { translationX = position * size.width }
-            .background(ink.copy(alpha = .22f), shape))
+        .padding(4.dp).selectableGroup().glidingTabIndicator(
+            selected = sourceOptions.indexOfFirst { it.kind == kind },
+            count = sourceOptions.size, fill = ink.copy(alpha = .22f), cornerRadius = 11.dp)) {
         Row(Modifier.fillMaxWidth()) {
             sourceOptions.forEach { option ->
                 val selected = option.kind == kind

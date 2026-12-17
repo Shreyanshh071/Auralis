@@ -72,7 +72,7 @@ fun TrackOptionsMenu(
     onRecommendToRoom: ((Track) -> Unit)? = null,
     onDismiss: () -> Unit,
     queueReferenceStyle: Boolean = false,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+    sheetState: SheetState? = null,
     sheetBackground: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -231,8 +231,9 @@ fun TrackOptionsMenu(
     }
 
     if (useGlassMenu && !showPlaylistPicker && (glassAnchor != null || desktopMenu != null)) {
-        val isDownloaded = platform.isDownloaded(track.id)
-        val isDownloading = platform.isDownloading(track.id)
+        val download = platform.songDownloadStatus(track.id)
+        val isDownloaded = download == SongDownloadStatus.AVAILABLE
+        val isDownloading = download == SongDownloadStatus.DOWNLOADING
         val glassItems = buildList {
             add(GlassMenuItem(str(Strings.play_next), Icons.AutoMirrored.Filled.PlaylistPlay) { onPlayNext() })
             add(GlassMenuItem(str(Strings.add_to_queue), Icons.AutoMirrored.Filled.QueueMusic) { onAddToQueue() })
@@ -379,6 +380,7 @@ fun TrackOptionsMenu(
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
                         cornerRadius = 10.dp,
+                        sizeToConstraints = compactMenu,
                         contentDescription = track.title
                     )
 
@@ -525,8 +527,9 @@ fun TrackOptionsMenu(
                         }
                     }
 
-                    val isDownloaded = platform.isDownloaded(track.id)
-                    val isDownloading = platform.isDownloading(track.id)
+                    val download = platform.songDownloadStatus(track.id)
+                    val isDownloaded = download == SongDownloadStatus.AVAILABLE
+                    val isDownloading = download == SongDownloadStatus.DOWNLOADING
 
                     Column(
                         modifier = Modifier
@@ -816,7 +819,7 @@ private fun RowScope.RatingButton(
         .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
         .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
+        SoftSwapIcon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(7.dp))
         Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
             lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

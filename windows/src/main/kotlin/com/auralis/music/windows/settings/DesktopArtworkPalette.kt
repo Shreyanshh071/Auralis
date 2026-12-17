@@ -89,45 +89,47 @@ fun rememberArtworkPalette(url: String?): ArtworkPalette {
 }
 
 internal fun loadAndExtractPalette(url: String): ArtworkPalette {
-    val decoded: BufferedImage? = when {
-        java.io.File(url).isFile -> runCatching { ImageIO.read(java.io.File(url)) }.getOrNull()
-        url.startsWith("file:") -> runCatching { ImageIO.read(java.io.File(java.net.URI(url))) }.getOrNull()
-        else -> {
-            val candidateUrls = buildList {
-                val optimized = com.auralis.music.ui.components.getOptimizedThumbnailUrl(url)
-                if (!optimized.isNullOrBlank()) add(optimized)
-                if (optimized != url) add(url)
-                if (optimized?.contains("/hq720.jpg") == true) {
-                    add(optimized.replace("/hq720.jpg", "/hqdefault.jpg"))
-                }
-            }.distinct()
+    val local = when {
+        java.io.File(url).isFile -> java.io.File(url)
+        url.startsWith("file:") -> runCatching { java.io.File(java.net.URI(url)) }.getOrNull()
+        else -> null
+    }
+    if (local != null) return runCatching { ImageIO.read(local) }.getOrNull()
+        ?.let(::extractArtworkPalette) ?: DefaultArtworkPalette
 
-            var img: BufferedImage? = null
-            for (candidate in candidateUrls) {
-                try {
-                    val request = Request.Builder()
-                        .url(candidate)
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                        .build()
-                    com.auralis.music.data.network.NetworkClientProvider.okHttpClient
-                        .newCall(request).execute().use { response ->
-                            if (response.isSuccessful) {
-                                img = response.body?.bytes()?.let { bytes ->
-                                    org.jetbrains.skia.Image.makeFromEncoded(bytes).use { image ->
-                                        image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.use { png ->
-                                            ImageIO.read(png.bytes.inputStream())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    if (img != null) break
-                } catch (_: Exception) {}
+    val candidateUrls = buildList {
+        val optimized = com.auralis.music.ui.components.getOptimizedThumbnailUrl(url)
+        if (!optimized.isNullOrBlank()) add(optimized)
+        if (optimized != url) add(url)
+        if (optimized?.contains("/hq720.jpg") == true) {
+            add(optimized.replace("/hq720.jpg", "/hqdefault.jpg"))
+        }
+    }.distinct()
+
+    for (candidate in candidateUrls) {
+        try {
+            val request = Request.Builder()
+                .url(candidate)
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .build()
+            val bytes = com.auralis.music.data.network.NetworkClientProvider.okHttpClient
+                .newCall(request).execute().use { response ->
+                    if (response.isSuccessful) response.body?.bytes() else null
+                } ?: continue
+            // Sample the original pixel grid directly. Release the native raster
+            // immediately after sampling instead of transcoding it through PNG.
+            org.jetbrains.skia.Image.makeFromEncoded(bytes).use { image ->
+                org.jetbrains.skia.Bitmap().use { bitmap ->
+                    if (bitmap.allocN32Pixels(image.width, image.height) && image.readPixels(bitmap)) {
+                        return samplePalette(image.width, image.height, bitmap::getColor)
+                    }
+                }
             }
-            img
+        } catch (_: Exception) {
+            // Try the original artwork or the smaller YouTube fallback.
         }
     }
-    return decoded?.let(::extractArtworkPalette) ?: DefaultArtworkPalette
+    return DefaultArtworkPalette
 }
 
 /** One colour cluster of the cover: its average colour, HSL and how many sampled pixels it covers. */
@@ -172,12 +174,16 @@ private fun pick(target: Target, swatches: List<Swatch>, used: MutableSet<Int>):
  * six target swatches for glows, and choose primary/secondary/tertiary by colourful presence with
  * distinct hues. Transparent pixels and near-black/near-white borders are ignored.
  */
-internal fun extractArtworkPalette(image: BufferedImage): ArtworkPalette {
+internal fun extractArtworkPalette(image: BufferedImage): ArtworkPalette =
+    samplePalette(image.width, image.height, image::getRGB)
+
+private fun samplePalette(width: Int, height: Int, pixel: (Int, Int) -> Int): ArtworkPalette {
     class Bucket { var r = 0L; var g = 0L; var b = 0L; var n = 0 }
     val buckets = HashMap<Int, Bucket>()
-    val stepY = (image.height / 96).coerceAtLeast(1); val stepX = (image.width / 96).coerceAtLeast(1)
-    for (y in 0 until image.height step stepY) for (x in 0 until image.width step stepX) {
-        val argb = image.getRGB(x, y)
+    val stepY = (height / 96).coerceAtLeast(1)
+    val stepX = (width / 96).coerceAtLeast(1)
+    for (y in 0 until height step stepY) for (x in 0 until width step stepX) {
+        val argb = pixel(x, y)
         if ((argb ushr 24) < 128) continue
         val r = (argb ushr 16) and 255; val g = (argb ushr 8) and 255; val b = argb and 255
         val hsl = rgbToHsl(argb)

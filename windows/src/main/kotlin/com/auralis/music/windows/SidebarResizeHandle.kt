@@ -43,7 +43,7 @@ internal fun nowPlayingWidthLimit(windowWidth: Float, panelHeight: Float, leftWi
         windowWidth - leftWidth - 360f - 32f)
 
 internal data class SidebarLayout(val left: Float = 232f, val right: Float = 340f,
-    val leftCollapsed: Boolean = false, val rightCollapsed: Boolean = false)
+    val leftCollapsed: Boolean = false)
 
 internal object SidebarLayoutPreferences {
     private val store by lazy { com.auralis.music.util.PropertiesFileKeyValueStore(
@@ -51,9 +51,9 @@ internal object SidebarLayoutPreferences {
     fun load() = SidebarLayout(
         sidebarWidth(store.getString("left", "232")?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 232f, 180f, 320f),
         sidebarWidth(store.getString("right", "340")?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 340f, 280f, 460f),
-        store.getString("leftCollapsed", "false") == "true", store.getString("rightCollapsed", "false") == "true")
+        store.getString("leftCollapsed", "false") == "true")
     fun save(layout: SidebarLayout) = store.putStrings(mapOf("left" to layout.left.toString(), "right" to layout.right.toString(),
-        "leftCollapsed" to layout.leftCollapsed.toString(), "rightCollapsed" to layout.rightCollapsed.toString()))
+        "leftCollapsed" to layout.leftCollapsed.toString()))
 }
 
 /** Only layout reads the moving edge. Keep the page at its widest size while the edge moves. */
