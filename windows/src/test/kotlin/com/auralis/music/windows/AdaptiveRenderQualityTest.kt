@@ -13,6 +13,10 @@ class AdaptiveRenderQualityTest {
             densityScale = 1.0f,
         )
         assertEquals(RenderQualityTier.FULL, AdaptiveRenderQuality.evaluateHardwareTier(hw))
+        if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+            val detected = AdaptiveRenderQuality.detectHardware(1.0f)
+            assertEquals(true, detected.totalRamMb > 1024L, "Windows physical RAM detection must succeed cleanly")
+        }
     }
 
     @Test fun batterySaverForcesReducedQuality() {

@@ -279,7 +279,9 @@ internal object AdaptiveRenderQuality {
             val bean = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
             val bytes = bean?.totalMemorySize ?: -1L
             if (bytes > 0L) bytes / (1024L * 1024L) else -1L
-        }.getOrDefault(-1L)
+        }.getOrDefault(-1L).let { mxMb ->
+            if (mxMb > 0L) mxMb else queryWindowsTotalRamMb()
+        }
         val power = queryWindowsPowerSnapshot()
         return HardwareSnapshot(
             logicalCores = cores,
@@ -288,6 +290,16 @@ internal object AdaptiveRenderQuality {
             batterySaver = power.batterySaver,
             densityScale = densityScale,
         )
+    }
+
+    private fun queryWindowsTotalRamMb(): Long {
+        if (!isWindows) return -1L
+        return runCatching {
+            val mem = com.sun.jna.platform.win32.WinBase.MEMORYSTATUSEX()
+            if (com.sun.jna.platform.win32.Kernel32.INSTANCE.GlobalMemoryStatusEx(mem)) {
+                mem.ullTotalPhys.toLong() / (1024L * 1024L)
+            } else -1L
+        }.getOrDefault(-1L)
     }
 
     private fun queryWindowsPowerSnapshot(): PowerSnapshot {
