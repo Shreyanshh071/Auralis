@@ -16,7 +16,8 @@ internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : Aut
     private val effect = RuntimeEffect.makeForShader(if (vitro) Vitro.shader else DockLensShader)
     fun create(width: Float, height: Float, padding: Float, density: Float, cornerRadius: Float = height / 2f,
         blurDp: Float = 18f, lensHeightDp: Float = 20f, lensAmountDp: Float = 28f,
-        lensBand: Float = .45f, chromaticAberration: Float = 1f): androidx.compose.ui.graphics.RenderEffect {
+        lensBand: Float = .45f, chromaticAberration: Float = 1f,
+        compactBlurDp: Float = 2.5f): androidx.compose.ui.graphics.RenderEffect {
         return RuntimeShaderBuilder(effect).use { builder ->
             builder.uniform("size", width, height)
             builder.uniform("offset", -padding, -padding)
@@ -27,7 +28,7 @@ internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : Aut
                 builder.uniform("dark", 1f)
                 // Desktop panels often cover dense text. Keep the regular Vitro blur on
                 // compact controls and use the panel's readability budget elsewhere.
-                val sigma = density * if (minOf(width, height) <= 50f * density) 2.5f else blurDp.coerceIn(6.5f, 12f)
+                val sigma = density * if (minOf(width, height) <= 50f * density) compactBlurDp else blurDp.coerceIn(6.5f, 12f)
                 return@use ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null).use { blur ->
                     ImageFilter.makeRuntimeShader(builder, "content", blur).asComposeRenderEffect()
                 }

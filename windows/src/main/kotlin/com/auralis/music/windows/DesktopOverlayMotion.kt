@@ -101,6 +101,8 @@ internal fun rememberOverlayMotion(
     enterDurationMs: Int = 180,
     exitDurationMs: Int = 140,
     waitForFirstDraw: Boolean = true,
+    enterEasing: androidx.compose.animation.core.Easing = FastOutSlowInEasing,
+    exitEasing: androidx.compose.animation.core.Easing = FastOutLinearInEasing,
     onExitComplete: () -> Unit = {}
 ): OverlayMotionState {
     val reduced = LocalReducedMotion.current
@@ -119,7 +121,7 @@ internal fun rememberOverlayMotion(
                     withFrameNanos { }
                 }
                 runDesktopTransition(highRefresh, limitFrameGaps = true) {
-                    progress.animateTo(1f, tween(enterDurationMs, easing = FastOutSlowInEasing))
+                    progress.animateTo(1f, tween(enterDurationMs, easing = enterEasing))
                 }
             }
         } else {
@@ -127,7 +129,7 @@ internal fun rememberOverlayMotion(
                 progress.snapTo(0f)
             } else {
                 runDesktopTransition(highRefresh, limitFrameGaps = true) {
-                    progress.animateTo(0f, tween(exitDurationMs, easing = FastOutLinearInEasing))
+                    progress.animateTo(0f, tween(exitDurationMs, easing = exitEasing))
                 }
             }
             currentOnExitComplete()
@@ -154,17 +156,30 @@ internal fun Modifier.modalCardMotion(
     translationY = translationDp.toPx() * (1f - progress)
 }
 
+internal fun menuPivot(point: IntOffset, position: IntOffset, size: IntSize) = TransformOrigin(
+    ((point.x - position.x).toFloat() / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+    ((point.y - position.y).toFloat() / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+)
+
+// Sample progress in the layer so the glass and all menu rows stay composed during motion.
 internal fun Modifier.menuPopupMotion(
-    progress: Float,
-    minScale: Float = 0.94f,
-    origin: TransformOrigin = TransformOrigin(0.5f, 0.25f)
+    motion: OverlayMotionState,
+    origin: (IntSize) -> TransformOrigin
 ): Modifier = graphicsLayer {
-    alpha = progress.coerceIn(0f, 1f)
-    val scale = minScale + (1f - minScale) * progress
-    scaleX = scale
-    scaleY = scale
-    transformOrigin = origin
+    val p = motion.value.coerceIn(0f, 1f)
+    val collapsed = (32.dp.toPx() / size.width.coerceAtLeast(1f)).coerceAtMost(1f)
+    scaleX = collapsed + (1f - collapsed) * p
+    scaleY = scaleX
+    alpha = (p * 4f).coerceAtMost(1f)
+    transformOrigin = origin(IntSize(size.width.toInt(), size.height.toInt()))
 }
+
+@Composable
+internal fun rememberMenuMotion(visible: Boolean, onExitComplete: () -> Unit) =
+    rememberOverlayMotion(visible, enterDurationMs = 270, exitDurationMs = 240,
+        enterEasing = DesktopDecelerateEasing,
+        exitEasing = CubicBezierEasing(.3f, .05f, .2f, 1f),
+        onExitComplete = onExitComplete)
 
 /**
  * Full-window centered modal popup with smooth scrim + card enter/exit animation and Escape handling.

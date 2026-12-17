@@ -11,8 +11,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import com.auralis.music.domain.model.LyricLine
+import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.LyricsAnimationMode
 import com.auralis.music.domain.model.SyncType
 import com.auralis.music.ui.lyrics.*
+import com.auralis.music.ui.theme.LocalAppearanceSettings
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
@@ -27,8 +30,10 @@ class LyricHoverRenderTest {
             val position = mutableLongStateOf(0L)
             val scene = ImageComposeScene(500, 90, coroutineContext = Dispatchers.Unconfined) {
                 MaterialTheme {
-                    CompositionLocalProvider(LocalLyricsUi provides LyricsUiPlatform(
-                        strings = DefaultLyricsUi.strings, roundedMouseHover = true)) {
+                    CompositionLocalProvider(
+                        LocalLyricsUi provides LyricsUiPlatform(strings = DefaultLyricsUi.strings, roundedMouseHover = true),
+                        LocalAppearanceSettings provides AppearanceSettings(lyricsAnimation = LyricsAnimationMode.AURALIS.displayName)
+                    ) {
                         Box(Modifier.fillMaxSize().background(Color(0xFF48214F))) {
                             if (sidebar) SidebarLyricLine("Unsung lyric preview", active.value, true, { clicks++ })
                             else ExperimentalLyricsLine(2, LyricLine(10000, "Unsung lyric preview"),

@@ -4,11 +4,13 @@ import com.auralis.music.desktop.playback.DesktopSignedInStream
 import java.io.File
 
 /**
- * Age-restricted songs through the user's YouTube sign-in: YouTube's player script runs in an
- * unseen copy of their Chromium browser (started only when such a song is played), and requests
- * speak for the account the library uses (same account index, channel page and account IDs).
+ * Use the library account for sign-in requirements and optional Premium audio.
+ * Ordinary public stream resolution does not need a browser.
  */
 internal fun installSignedInPlayback(cacheDir: File) {
     com.zemer.cipher.ZemerCipher.initialize(cacheDir) { YouTubeBrowserSignIn.chromiumExe }
+    com.auralis.music.desktop.playback.DesktopStreamResolver.preferPremium = {
+        com.auralis.music.windows.settings.DesktopPreferences.store.changes.value.optBoolean("youtubePremiumAudio", false)
+    }
     DesktopSignedInStream.account = { YouTubeMusicClient().signedInAccount() }
 }

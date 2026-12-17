@@ -163,6 +163,9 @@
     <string name="no_songs_or_albums_match_x_check_spellin">No songs or albums match \"%1$s\". Check spelling or try another search.</string>
     <string name="no_songs_found_for_this_search">No songs found for this search.</string>
     <string name="recommendations">Recommendations</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_videos">Videos</string>
+    <string name="search_no_matching_results">No matching results</string>
     <string name="x_suggested">%1$s suggested</string>
     <string name="artist">Artist</string>
     <string name="listening_history">Listening History</string>

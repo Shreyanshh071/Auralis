@@ -314,6 +314,37 @@ class PlaybackIntentGatingTest {
         }
     }
 
+    @Test fun refusedFourthBlockReopensAnotherEncodingAtThePlaybackPosition() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val original = testAudio(seconds = 66)
+        val replacement = testAudio(seconds = 66, sampleRate = 16_000f)
+        val broken = streamServer(original, refuseFrom = 786432, refusal = 403)
+        val healthy = streamServer(replacement)
+        val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val lookups = AtomicInteger()
+        val playback = DesktopPlaybackController(audio, scope, offlineFile = { null }, filterTracks = { it },
+            resolveStream = {
+                if (lookups.incrementAndGet() == 1) "http://127.0.0.1:${broken.address.port}/track.wav?itag=251&clen=${original.size}"
+                else "http://127.0.0.1:${healthy.address.port}/track.wav?itag=140&clen=${replacement.size}"
+            })
+        playback.autoLoadMore = false
+        playback.preloadNext = false
+        playback.setVolume(0f)
+        try {
+            playback.connectLoad(listOf(songs.first().copy(duration = 66), songs.last()), 0, 45_025L, play = true)
+            // The first file runs out around 49 s. Starting the replacement from zero cannot
+            // reach 50 s within this timeout.
+            withTimeout(25_000) { audio.positionMs.first { it >= 50_000L } }
+            assertEquals(2, lookups.get())
+            assertEquals(0, playback.queue.value.index)
+        } finally {
+            playback.release()
+            scope.cancel()
+            broken.stop(0)
+            healthy.stop(0)
+        }
+    }
+
     @Test fun aBrokenDownloadStreamsInstead() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val stream = streamServer(testAudio())
@@ -386,20 +417,21 @@ class PlaybackIntentGatingTest {
         return output.toByteArray()
     }
 
-    /** Serves [audio] by range; ranges starting at [refuseFrom] or later get a 429, as a refusing CDN would. */
-    private fun streamServer(audio: ByteArray?, refuseFrom: Int = Int.MAX_VALUE): HttpServer =
+    /** Serves [audio] by range with an optional refusal past the requested boundary. */
+    private fun streamServer(audio: ByteArray?, refuseFrom: Int = Int.MAX_VALUE, refusal: Int = 429): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/track.wav") { exchange ->
                 exchange.use {
                     val requested = exchange.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
                     if (audio == null) {
                         exchange.sendResponseHeaders(404, -1)
-                    } else if (requested >= refuseFrom) {
-                        exchange.sendResponseHeaders(429, -1)
+                    } else if (requested >= refuseFrom ||
+                        (refuseFrom < audio.size && exchange.requestHeaders.getFirst("Range").endsWith("-"))) {
+                        exchange.sendResponseHeaders(refusal, -1)
                     } else {
                         val range = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=")
                         val start = range.substringBefore('-').toInt()
-                        val end = range.substringAfter('-').toInt().coerceAtMost(audio.lastIndex)
+                        val end = range.substringAfter('-').toIntOrNull()?.coerceAtMost(audio.lastIndex) ?: audio.lastIndex
                         exchange.responseHeaders.set("Content-Range", "bytes $start-$end/${audio.size}")
                         exchange.responseHeaders.set("Content-Type", "audio/wav")
                         exchange.sendResponseHeaders(206, (end - start + 1).toLong())

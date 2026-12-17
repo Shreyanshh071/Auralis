@@ -103,7 +103,8 @@ object DesktopPlaybackMatch {
      * the song is usually open (Li Music plays those), so search for it, keep only the same
      * recording (title, artist, length, no other version), and remember it for next time.
      */
-    suspend fun alternative(track: Track, failedId: String, resolve: suspend (String) -> String?): Pair<String, String>? {
+    suspend fun alternative(track: Track, failedId: String, rememberMatch: Boolean = true,
+        resolve: suspend (String) -> String?): Pair<String, String>? {
         if (stopTrying()) return null
         val query = "${track.title} ${track.artist}".trim()
         val candidates = (runCatching { searchVideos(query) }.getOrDefault(emptyList()) +
@@ -112,8 +113,10 @@ object DesktopPlaybackMatch {
         for (candidate in pickCandidates(track, candidates).take(4)) {
             if (stopTrying()) break
             val url = resolve(candidate.id) ?: continue
-            RecordingMatches.matchedVideoIds[failedId] = candidate.id
-            if (track.id != failedId) RecordingMatches.matchedVideoIds[track.id] = candidate.id
+            if (rememberMatch) {
+                RecordingMatches.matchedVideoIds[failedId] = candidate.id
+                if (track.id != failedId) RecordingMatches.matchedVideoIds[track.id] = candidate.id
+            }
             com.auralis.music.util.Log.i("DesktopPlaybackMatch", "'${track.title}' ($failedId) can't be played; using ${candidate.id} (${candidate.title} by ${candidate.artist})")
             return candidate.id to url
         }

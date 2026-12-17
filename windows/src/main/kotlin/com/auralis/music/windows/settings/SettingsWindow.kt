@@ -514,6 +514,8 @@ internal fun SettingsSearchField(value: String, onSubmit: () -> Unit = {}, onVal
     val lossless by com.auralis.music.data.datastore.LosslessSourcesManager.settings.collectAsState()
     SettingsGroup("Audio", Icons.Outlined.Headphones) {
         SettingChoice("Audio quality", "Applies to the next stream", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(it)) } }
+        SettingToggle("YouTube Premium audio", "High or Auto • Checks for Premium streams using a hidden browser",
+            prefs.bool("youtubePremiumAudio")) { prefs.set("youtubePremiumAudio", it) }
         val activeCount = lossless.sources.count { it.enabled }
         SettingAction(
             "Lossless Audio (FLAC)",

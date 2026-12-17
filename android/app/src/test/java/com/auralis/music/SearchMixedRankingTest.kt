@@ -18,6 +18,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchMixedRankingTest {
+    @Test
+    fun providerPickLeadsAndMostPlayedExactTitleTakesSecondCard() = runBlocking {
+        val client = mockk<InnerTubeClient>()
+        val suggestions = mockk<SearchSuggestionsClient>()
+        val top = Track("top", "Shaitan Ka Saala", "Vishal Dadlani", album = "Housefull 4",
+            albumId = "MPREhousefull", views = "91 crore views")
+        val soundtrack = top.copy(id = "soundtrack", title = "Shaitan Ka Saala (From Housefull 4)")
+        val suchitra = Track("suchitra", "Bala Bala", "Suchitra", views = "2.3K plays")
+        val natiq = Track("natiq", "Bala Bala", "Natiq Mustafayev", views = "1.4M plays")
+        val arshavir = Track("arshavir", "Bala Bala", "Arshavir Martirosyan & Teezar", views = "32M plays")
+        val video = Track("video", "Bala", "Another Artist", views = "50M views")
+        coEvery { client.search(any(), any()) } returns SearchResults()
+        coEvery { client.search("bala bala", null) } returns SearchResults(
+            topResult = SearchTopResult.SongResult(top),
+            songs = listOf(top, soundtrack, suchitra, arshavir, video),
+            videos = listOf(video)
+        )
+        coEvery { client.search("bala bala", InnerTubeClient.FILTER_SONGS) } returns SearchResults(
+            songs = listOf(natiq, arshavir.copy(views = null))
+        )
+        coEvery { suggestions.getSuggestions(any()) } returns emptyList()
+        coEvery { client.getAlbumPlays(any()) } returns (0L to 0)
+
+        val result = SearchRepositoryImpl(client, suggestions, mockk()).search("bala bala")
+
+        assertEquals(SearchTopResult.SongResult(top), result.topResult)
+        assertEquals(SearchTopResult.SongResult(arshavir), result.runnerUp)
+        assertEquals(listOf(soundtrack.id, suchitra.id), result.songsBelowFeatured().take(2).map { it.id })
+        assertEquals(listOf(video), result.videos)
+    }
+
     @Test fun singleWithUnavailableTrackCountDoesNotDuplicateItsSong() = runBlocking {
         val client = mockk<InnerTubeClient>()
         val suggestions = mockk<SearchSuggestionsClient>()

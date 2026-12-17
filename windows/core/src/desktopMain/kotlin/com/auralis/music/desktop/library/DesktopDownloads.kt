@@ -50,7 +50,7 @@ class DesktopDownloads(
         val track: Track, val index: Int, val status: String = "QUEUED", val file: String? = null,
         val bytes: Long = 0, val total: Long = 0, val error: String? = null, val coverUrl: String? = null, val directory: String? = null,
         /** Where the audio came from: "YouTube", or the catalog that stood in for it. */
-        val source: String? = null)
+        val source: String? = null, val kbps: Int? = null)
     private val metadata = metadataFile
     private val mutable = MutableStateFlow<List<Entry>>(emptyList())
     val entries = mutable.asStateFlow()
@@ -74,7 +74,7 @@ class DesktopDownloads(
                 val e = Entry(o.getString("key"), o.getString("group"), o.getString("name"), o.getString("folder"),
                     TrackJson.decode(o.getJSONObject("track")), o.optInt("index"), o.getString("status"),
                     o.optString("file").ifBlank { null }, o.optLong("bytes"), o.optLong("total"), o.optString("error").ifBlank { null }, o.optString("cover").ifBlank { null }, o.optString("directory").ifBlank { null },
-                    o.optString("source").ifBlank { null })
+                    o.optString("source").ifBlank { null }, o.optInt("kbps").takeIf { it > 0 })
                 if (e.status != "COMPLETED" || !available(e)) e.copy(status = "FAILED", error = "Download interrupted or file missing. Retry.") else e
             }
         }
@@ -87,7 +87,16 @@ class DesktopDownloads(
     fun available(e: Entry): Boolean = e.status == "COMPLETED" && e.file?.let { runCatching {
         safeFile(it, e.directory?.let(::File) ?: root).let { file -> file.isFile && file.length() == e.bytes && e.bytes > 1024 }
     }.getOrDefault(false) } == true
-    fun localFile(id: String): File? = entries.value.firstOrNull { it.track.id == id && available(it) }?.let { e -> e.file?.let { safeFile(it, e.directory?.let(::File) ?: root) } }
+    internal fun bestDownload(id: String) = entries.value.asSequence()
+        .filter { it.track.id == id && available(it) }
+        .map { entry ->
+            val file = safeFile(requireNotNull(entry.file), entry.directory?.let(::File) ?: root)
+            com.auralis.music.desktop.playback.DownloadAudio(file,
+                entry.kbps ?: com.auralis.music.desktop.playback.averageKbps(entry.bytes, entry.track.duration))
+        }
+        .maxByOrNull { if (it.lossless) Int.MAX_VALUE else it.kbps ?: 0 }
+
+    fun localFile(id: String): File? = bestDownload(id)?.file
     fun isDownloading(id: String) = entries.value.any { it.track.id == id && it.status in setOf("QUEUED", "DOWNLOADING") }
     fun groupTracks(id: String, complete: Boolean = false) = entries.value.filter { it.groupId == id && (!complete || available(it)) }.sortedBy { it.index }.map { it.track }
 
@@ -109,7 +118,8 @@ class DesktopDownloads(
         val array = JSONArray().apply { entries.value.forEach { e -> put(JSONObject()
             .put("key", e.key).put("group", e.groupId).put("name", e.groupName).put("folder", e.folder)
             .put("track", TrackJson.encode(e.track)).put("index", e.index).put("status", e.status)
-            .put("file", e.file.orEmpty()).put("bytes", e.bytes).put("total", e.total).put("error", e.error.orEmpty()).put("cover", e.coverUrl.orEmpty()).put("directory", e.directory.orEmpty()).put("source", e.source.orEmpty())) } }
+            .put("file", e.file.orEmpty()).put("bytes", e.bytes).put("total", e.total).put("error", e.error.orEmpty()).put("cover", e.coverUrl.orEmpty()).put("directory", e.directory.orEmpty()).put("source", e.source.orEmpty())
+            .put("kbps", e.kbps ?: 0)) } }
         metadata.parentFile.mkdirs()
         val tmp = File(metadata.parentFile, metadata.name + ".new")
         tmp.writeText(array.toString())
@@ -238,7 +248,8 @@ class DesktopDownloads(
                 // A cancelled transfer leaves no file behind and records nothing.
                 if (running[e.key] !== owner) throw CancellationException("Download cancelled")
                 Files.move(partial.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                updateOwned(e.copy(status = "COMPLETED", file = relative, bytes = count, total = count, source = source), owner)
+                updateOwned(e.copy(status = "COMPLETED", file = relative, bytes = count, total = count, source = source,
+                    kbps = com.auralis.music.desktop.playback.streamKbps(url)), owner)
             }
         } finally {
             partial.delete()

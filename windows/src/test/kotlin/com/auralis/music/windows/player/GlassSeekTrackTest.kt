@@ -23,6 +23,33 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class GlassSeekTrackTest {
+    @Test fun verticalVolumeSoftensArtworkOnlyBehindTheEmptyTrack() {
+        val scene = ImageComposeScene(100, 200, coroutineContext = Dispatchers.Unconfined) {
+            val backdrop = rememberLayerBackdrop()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().layerBackdrop(backdrop).drawBehind {
+                    for (y in 0 until 200 step 8) {
+                        drawRect(if (y % 16 == 0) Color.Red else Color.Blue,
+                            Offset(0f, y.toFloat()), Size(size.width, 8f))
+                    }
+                })
+                HoverSlider(.5f, {}, vertical = true, thin = 20.dp, thick = 24.dp,
+                    hitSize = 30.dp, backdrop = backdrop, inactiveColor = Color.Black.copy(alpha = .22f))
+            }
+        }
+        try {
+            repeat(4) { scene.render(it * 16_666_667L).close() }
+            scene.render(100_000_000L).use { image ->
+                Bitmap.makeFromImage(image).use { pixels ->
+                    fun contrast(x: Int) = (30..70).map { (pixels.getColor(x, it) shr 16) and 255 }
+                        .let { it.max() - it.min() }
+                    assertTrue(contrast(50) < contrast(15) / 3)
+                    assertEquals(0xFFFFFFFF.toInt(), pixels.getColor(50, 150))
+                }
+            }
+        } finally { scene.close() }
+    }
+
     @Test fun bothSizesShowTheTimePreviewAndStillSeek() {
         for (compact in listOf(false, true)) {
             val progress = mutableFloatStateOf(.25f)

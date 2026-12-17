@@ -21,7 +21,13 @@ import java.util.concurrent.ConcurrentHashMap
 sealed interface BrowsePage {
     data class Album(val album: PlaylistResult, val tracks: List<Track> = emptyList(), val isLoading: Boolean = true,
         val loadFailed: Boolean = false) : BrowsePage
-    data class Artist(val page: ArtistPage, val isLoading: Boolean = true, val loadFailed: Boolean = false) : BrowsePage
+    data class Artist(
+        val page: ArtistPage,
+        val isLoading: Boolean = true,
+        val loadFailed: Boolean = false,
+        // The lookup may replace the provisional artist ID or display name.
+        val navigationKey: String = "${page.artist.id}:${page.artist.name}"
+    ) : BrowsePage
 }
 
 /**
@@ -90,7 +96,9 @@ class DesktopBrowseState(
         }
     }
 
-    fun openArtist(artist: Artist) {
+    fun openArtist(artist: Artist) = openArtist(artist, "${artist.id}:${artist.name}")
+
+    fun openArtist(artist: Artist, navigationKey: String) {
         // Track menus often supply just a name. Reuse Home's verified channel and local portrait.
         val known = knownArtist(artist.name)?.takeIf {
             it.id.startsWith("UC") && (!artist.id.startsWith("UC") || artist.id == it.id)
@@ -103,7 +111,11 @@ class DesktopBrowseState(
             val local = seed.thumbnail?.takeIf { it.startsWith("file:") && seed.id == this.artist.id }
             return (if (local != null) copy(bannerUrl = local) else this).withKnownPhoto()
         }
-        var current = BrowsePage.Artist((cached ?: ArtistPage(artist = seed)).forDisplay(), isLoading = cached == null)
+        var current = BrowsePage.Artist(
+            (cached ?: ArtistPage(artist = seed)).forDisplay(),
+            isLoading = cached == null,
+            navigationKey = navigationKey
+        )
         stack += current
         var upgradeStarted = false
         fun upgradePhoto(page: ArtistPage, verified: Boolean = false) {
@@ -147,14 +159,14 @@ class DesktopBrowseState(
             val page = runCatching { LocalizedContent.run { repository.getArtistPage(seed) { preview ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     replace({ it === current }) {
-                        BrowsePage.Artist(preview.forDisplay(), isLoading = true).also { current = it }
+                        current.copy(page = preview.forDisplay()).also { current = it }
                     }
                     upgradePhoto(preview)
                 }
             } } }.getOrNull()
             if (page != null && page.topSongs.isNotEmpty() && !page.isFallback && !page.catalogueIncomplete) artistPages[artist.name.lowercase()] = page
             replace({ it === current }) {
-                BrowsePage.Artist((page ?: current.page).forDisplay(), isLoading = false,
+                current.copy(page = (page ?: current.page).forDisplay(), isLoading = false,
                     loadFailed = page == null || page.topSongs.isEmpty() || page.isFallback).also { current = it }
             }
             if (page != null) upgradePhoto(page)
@@ -165,7 +177,7 @@ class DesktopBrowseState(
         val top = top as? BrowsePage.Artist ?: return
         artistPages.remove(top.page.artist.name.lowercase())
         stack.removeAt(stack.lastIndex)
-        openArtist(top.page.artist)
+        openArtist(top.page.artist, top.navigationKey)
     }
 
     /** Back: closes the top page; false when there is none. */

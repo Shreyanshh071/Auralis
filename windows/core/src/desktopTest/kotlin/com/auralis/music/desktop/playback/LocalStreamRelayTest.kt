@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 class LocalStreamRelayTest {
     private val size = 2_600_000
     private val data = ByteArray(size) { (it % 251).toByte() }
+    private val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private lateinit var upstream: HttpServer
     private val base get() = "http://127.0.0.1:${upstream.address.port}"
 
@@ -30,13 +31,21 @@ class LocalStreamRelayTest {
             val range = ex.requestHeaders.getFirst("Range")!!.removePrefix("bytes=")
             val start = range.substringBefore('-').toInt()
             val end = range.substringAfter('-').toIntOrNull() ?: (size - 1)
-            if (limited && end >= 1_048_576) {
+            requests.add(range)
+            val path = ex.requestURI.path
+            if (path == "/busy" && range.endsWith("-")) {
+                ex.sendResponseHeaders(429, -1)
+            } else if ((limited && end >= 1_048_576) ||
+                (path == "/continuous" && start >= 786432 && !range.endsWith("-")) ||
+                (path == "/pieces" && range.endsWith("-"))) {
                 ex.sendResponseHeaders(403, -1)
             } else {
-                ex.responseHeaders.add("Content-Range", "bytes $start-$end/$size")
+                val reported = if (path == "/wrong" && range.endsWith("-")) 0 else start
+                ex.responseHeaders.add("Content-Range", "bytes $reported-$end/$size")
                 ex.responseHeaders.add("Content-Type", "audio/webm")
-                ex.sendResponseHeaders(206, (end - start + 1).toLong())
-                ex.responseBody.write(data, start, end - start + 1)
+                val truncate = path == "/cut" && range.endsWith("-")
+                ex.sendResponseHeaders(206, if (truncate) 0L else (end - start + 1).toLong())
+                ex.responseBody.write(data, start, if (truncate) 262144 + 117 else end - start + 1)
             }
             ex.close()
         }
@@ -52,6 +61,71 @@ class LocalStreamRelayTest {
         val code = connection.responseCode
         val body = runCatching { connection.inputStream.use { it.readBytes() } }.getOrElse { ByteArray(0) }
         return code to body
+    }
+
+    @Test
+    fun repeatedRefusalReservesTheNextRecoveryForAnotherFormat() {
+        var refreshes = 0
+        val url = "$base/continuous?itag=251&clen=$size"
+        val local = LocalStreamRelay.register(url, refresh = { "$url&link=${++refreshes}" })
+        repeat(2) { assertTrue(read(local, "bytes=786432-1048575").second.isEmpty()) }
+        assertEquals(1, refreshes)
+        assertContentEquals(data.copyOfRange(262144, 262154), read(local, "bytes=262144-262153").second)
+        assertEquals(com.auralis.music.data.network.FailureCategory.MEDIA_FORBIDDEN, LocalStreamRelay.failureFor(local)?.category)
+    }
+
+    @Test
+    fun recoveryChecksAudioNearTheResumeTimeBeforeCachingTheHeader() {
+        val client = okhttp3.OkHttpClient()
+        val saved = mutableListOf<String>()
+        fun check(path: String) = DesktopStreamProbe.check(client, "$base/$path?clen=$size", "test",
+            resumeFraction = 45_025.0 / 151_521) { url, _ -> saved += url }
+        // This file is smaller than the original, so the same time falls in block three.
+        assertEquals(206, check("full"))
+        assertEquals(listOf("0-262143", "524288-786431", "2359296-2599999"), requests.toList())
+        assertEquals(403, check("limited"), "A working header and resume point can still hide a refused tail")
+        assertEquals(1, saved.size)
+        val refused = DesktopStreamProbe.check(client, "$base/continuous?clen=$size", "test",
+            resumeFraction = 786432.0 / size) { url, _ -> saved += url }
+        assertEquals(403, refused)
+        assertEquals(1, saved.size)
+    }
+
+    @Test
+    fun playsPastRefusedFourthBlockInOneRequestAfterProbe() {
+        val url = "$base/continuous?clen=$size"
+        LocalStreamRelay.offerFirstBlock(url, data.copyOf(262144))
+        assertContentEquals(data, read(LocalStreamRelay.register(url), "bytes=0-").second)
+        assertEquals(listOf("262144-"), requests.toList())
+    }
+
+    @Test
+    fun fallsBackAtFirstUncachedBlockForRefusedOrMisalignedResponses() {
+        for (path in listOf("pieces", "wrong")) {
+            val url = "$base/$path?clen=$size"
+            LocalStreamRelay.offerFirstBlock(url, data.copyOf(262144))
+            assertContentEquals(data, read(LocalStreamRelay.register(url), "bytes=0-").second)
+            assertEquals(listOf("262144-", "262144-524287"), requests.take(2))
+            requests.clear()
+        }
+    }
+
+    @Test
+    fun interruptedReadReplacesOnlyTheIncompleteBlock() {
+        val url = "$base/cut?clen=$size"
+        LocalStreamRelay.offerFirstBlock(url, data.copyOf(262144))
+        assertContentEquals(data, read(LocalStreamRelay.register(url), "bytes=0-").second)
+        assertEquals(listOf("262144-", "524288-786431"), requests.take(2))
+    }
+
+    @Test
+    fun doesNotRetryRateLimitedContinuousReads() {
+        val url = "$base/busy?clen=$size"
+        LocalStreamRelay.offerFirstBlock(url, data.copyOf(262144))
+        val local = LocalStreamRelay.register(url)
+        read(local, "bytes=0-")
+        assertEquals(listOf("262144-"), requests.toList())
+        assertEquals(com.auralis.music.data.network.FailureCategory.RATE_LIMITED, LocalStreamRelay.failureFor(local)?.category)
     }
 
     @Test

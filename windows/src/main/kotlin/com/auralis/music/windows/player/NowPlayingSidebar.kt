@@ -103,7 +103,8 @@ internal fun NowPlayingSidebarContent(track: Track, onExpand: () -> Unit, modifi
     }
     Spacer(Modifier.matchParentSize().winterDockFrost(isDark = sidebarDark, corner = FrostCorner.TOP_RIGHT, strength = 0.90f, cornerRadius = 12.dp))
     // Scrolls: the lyrics, credits and next-in-queue cards run below the cover.
-    Column(Modifier.fillMaxSize().desktopVerticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+    Column(Modifier.fillMaxSize().desktopNestedVerticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(desktopText("Now playing"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .75f))

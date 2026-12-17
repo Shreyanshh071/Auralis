@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.ui.components.AuralisSlider
+import com.auralis.music.windows.PopupGlassSource
+import com.auralis.music.windows.liquidPopupGlass
 import com.kyant.backdrop.Backdrop
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -89,7 +91,7 @@ internal fun GlassSeekTrack(
             slimThicknessRest = if (compact) 3.dp else 12.dp,
             slimThicknessHover = if (compact) 5.dp else 18.dp,
             slimTrackSurface = { thickness ->
-                Box(Modifier.fillMaxWidth().height(thickness).seekGlass(backdrop, CircleShape, bubble = false))
+                Box(Modifier.fillMaxWidth().height(thickness).sliderGlass(backdrop))
             }
         )
         AnimatedVisibility(
@@ -111,30 +113,64 @@ internal fun GlassSeekTrack(
                 maxLines = 1,
                 modifier = Modifier.shadow(2.dp, shape, clip = false,
                     ambientColor = Color.Black.copy(alpha = .22f), spotColor = Color.Black.copy(alpha = .22f))
-                    .seekGlass(backdrop, shape, bubble = true)
+                    .playerGlass(backdrop, shape, GlassPart.TimeBubble)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }
 }
 
+private enum class GlassPart { Rail, TimeBubble, Preview }
+
 @Composable
-private fun Modifier.seekGlass(backdrop: Backdrop, shape: CornerBasedShape, bubble: Boolean): Modifier {
-    val lens = remember { com.auralis.music.windows.DockGlassEffect() }
-    androidx.compose.runtime.DisposableEffect(lens) { onDispose { lens.close() } }
+internal fun Modifier.sliderGlass(backdrop: Backdrop): Modifier =
+    playerGlass(backdrop, CircleShape, GlassPart.Rail)
+
+@Composable
+internal fun Modifier.previewGlass(backdrop: Backdrop): Modifier =
+    playerGlass(backdrop, CircleShape, GlassPart.Preview)
+
+@Composable
+internal fun Modifier.frostedPlayerPill(
+    backdrop: Backdrop?,
+    dockSource: PopupGlassSource? = null
+): Modifier {
+    val glass = if (backdrop != null) {
+        shadow(6.dp, CircleShape).previewGlass(backdrop)
+    } else {
+        liquidPopupGlass(source = dockSource, frosted = true,
+            cornerRadius = 38.5.dp, tint = Color.Black.copy(alpha = .24f), blurDp = 9f)
+    }
+    return glass.border(
+        1.4.dp, Brush.verticalGradient(listOf(Color(0x55FFFFFF), Color(0x2AFFFFFF))), CircleShape
+    )
+}
+
+@Composable
+private fun Modifier.playerGlass(backdrop: Backdrop, shape: CornerBasedShape, part: GlassPart): Modifier {
+    val useLens = part != GlassPart.Preview && com.auralis.music.ui.glass.Vitro.enabled
+    val lens = remember(useLens) { if (useLens) com.auralis.music.windows.DockGlassEffect() else null }
+    androidx.compose.runtime.DisposableEffect(lens) { onDispose { lens?.close() } }
     val layer = rememberGraphicsLayer()
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val tint = if (bubble) Color(0xFF28252B).copy(alpha = .56f) else Color.White.copy(alpha = .12f)
+    val tint = when (part) {
+        GlassPart.Preview -> Color.Black.copy(alpha = .24f)
+        GlassPart.TimeBubble -> Color(0xFF28252B).copy(alpha = .56f)
+        GlassPart.Rail -> Color.White.copy(alpha = .04f)
+    }
     return clip(shape)
         .onGloballyPositioned { coordinates = it }
         .drawWithCache {
-            val radius = (if (bubble) 9.dp else 3.dp).toPx()
+            // Sample outside the thin rail so the blur averages the cover in both directions.
+            val radius = (if (part == GlassPart.Rail) 10.dp else 9.dp).toPx()
             val pad = ceil(radius * 3).toInt()
             val drawDensity = Density(density, fontScale)
             val sampleSize = IntSize(ceil(size.width).toInt() + pad * 2, ceil(size.height).toInt() + pad * 2)
-            layer.renderEffect = if (com.auralis.music.ui.glass.Vitro.enabled)
-                lens.create(size.width, size.height, pad.toFloat(), density, if (bubble) 9.dp.toPx() else size.height / 2f)
-            else BlurEffect(radius, radius, TileMode.Clamp)
+            layer.renderEffect = lens?.create(
+                size.width, size.height, pad.toFloat(), density,
+                cornerRadius = if (part == GlassPart.TimeBubble) 9.dp.toPx() else size.minDimension / 2f,
+                compactBlurDp = if (part == GlassPart.Rail) 10f else 2.5f
+            ) ?: BlurEffect(radius, radius, TileMode.Clamp)
             onDrawWithContent {
                 val position = coordinates
                 if (position != null && position.isAttached) {
@@ -150,9 +186,9 @@ private fun Modifier.seekGlass(backdrop: Backdrop, shape: CornerBasedShape, bubb
                 drawContent()
             }
         }
-        .then(if (bubble) Modifier else Modifier.border(.75.dp, Brush.verticalGradient(listOf(
-            Color.White.copy(alpha = .46f),
-            Color.White.copy(alpha = .10f),
-            Color.White.copy(alpha = .25f)
+        .then(if (part != GlassPart.Rail) Modifier else Modifier.border(.75.dp, Brush.verticalGradient(listOf(
+            Color.White.copy(alpha = .20f),
+            Color.White.copy(alpha = .04f),
+            Color.White.copy(alpha = .11f)
         )), shape))
 }

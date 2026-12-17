@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal object HeadlessChromium {
     private const val TAG = "Zemer_Chromium"
-    private const val IDLE_MS = 10 * 60_000L
+    private const val IDLE_MS = 60_000L
 
     /** The Chromium executable to run, or null when there's none (set by the app at startup). */
     @Volatile var browserExe: () -> File? = { null }
@@ -85,21 +85,27 @@ internal object HeadlessChromium {
             "--disable-component-update", "--disable-default-apps", "about:blank")
             .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
         process = started
-        val endpoint = withTimeoutOrNull(20_000L) {
-            while (true) {
-                if (!started.isAlive) return@withTimeoutOrNull null
-                val lines = runCatching { portFile.readLines() }.getOrNull()
-                if (lines != null && lines.size >= 2 && lines[0].toIntOrNull() != null)
-                    return@withTimeoutOrNull "ws://127.0.0.1:${lines[0].trim()}${lines[1].trim()}"
-                delay(150)
-            }
-            @Suppress("UNREACHABLE_CODE") null
-        } ?: run { started.destroy(); process = null; throw ChromiumUnavailable("Chromium didn't start (${exe.name})") }
-        val conn = Connection(endpoint)
-        connection = conn
-        Timber.tag(TAG).i("Started unseen ${exe.parentFile?.parentFile?.name ?: exe.name} for YouTube's player script")
-        scheduleIdleClose()
-        conn
+        try {
+            val endpoint = withTimeoutOrNull(20_000L) {
+                while (true) {
+                    if (!started.isAlive) return@withTimeoutOrNull null
+                    val lines = runCatching { portFile.readLines() }.getOrNull()
+                    if (lines != null && lines.size >= 2 && lines[0].toIntOrNull() != null)
+                        return@withTimeoutOrNull "ws://127.0.0.1:${lines[0].trim()}${lines[1].trim()}"
+                    delay(150)
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            } ?: run { throw ChromiumUnavailable("Chromium didn't start (${exe.name})") }
+            val conn = Connection(endpoint)
+            connection = conn
+            Timber.tag(TAG).i("Started unseen ${exe.parentFile?.parentFile?.name ?: exe.name} for YouTube's player script")
+            scheduleIdleClose()
+            conn
+        } catch (failure: Throwable) {
+            // A cancelled lookup can stop waiting before the idle watcher exists.
+            shutdownLocked()
+            throw failure
+        }
     }
 
     /** A DevTools connection to a browser already running on our profile, or null when there's none. */
@@ -118,11 +124,15 @@ internal object HeadlessChromium {
         val watched = connection
         Thread({
             while (true) {
-                Thread.sleep(60_000L)
+                Thread.sleep(5_000L)
                 if (connection !== watched) return@Thread
-                if (System.currentTimeMillis() - lastUse > IDLE_MS) {
-                    kotlinx.coroutines.runBlocking { startLock.withLock { if (connection === watched) shutdownLocked() } }
-                    return@Thread
+                if (System.currentTimeMillis() - lastUse < IDLE_MS) continue
+                kotlinx.coroutines.runBlocking {
+                    startLock.withLock {
+                        if (connection === watched && System.currentTimeMillis() - lastUse >= IDLE_MS) {
+                            shutdownLocked()
+                        }
+                    }
                 }
             }
         }, "zemer-chromium-idle").apply { isDaemon = true }.start()

@@ -7,7 +7,7 @@ internal data class DesktopRoute(val destination: DesktopDestination, val pages:
     val key get() = destination.name + (if (destination == DesktopDestination.SEARCH) ":query:${searchQuery.orEmpty()}" else "") + pages.joinToString { page ->
         when (page) {
             is BrowsePage.Album -> "album:${page.album.id}"
-            is BrowsePage.Artist -> "artist:${page.page.artist.id}:${page.page.artist.name}"
+            is BrowsePage.Artist -> "artist:${page.navigationKey}"
         }
     }
 }

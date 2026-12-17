@@ -27,7 +27,7 @@ internal fun SidebarCollapseContent(
     content: @Composable (Boolean) -> Unit
 ) {
     val span = (expandedWidth - compactWidth).value.coerceAtLeast(1f)
-    fun progress() = ((width.edge.value - compactWidth).value / span).coerceIn(0f, 1f)
+    fun progress() = ((width.value - compactWidth).value / span).coerceIn(0f, 1f)
 
     // Keep the two layouts at their natural widths. Only compose the extra layout during
     // the part of the reveal where it is visible, and let the layers handle each frame.
@@ -35,7 +35,7 @@ internal fun SidebarCollapseContent(
         derivedStateOf { progress() < .38f }
     }
     val showExpanded by remember(width, compactWidth) {
-        derivedStateOf { width.edge.value > compactWidth }
+        derivedStateOf { width.value > compactWidth }
     }
     Box(Modifier.fillMaxSize().clipToBounds()) {
         for (compact in listOf(false, true)) {

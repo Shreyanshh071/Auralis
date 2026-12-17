@@ -61,10 +61,20 @@ object DesktopStreamResolver {
     private const val PROBE_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
+    @Volatile var preferPremium: () -> Boolean = { false }
+    private const val PREMIUM_PROFILE = ":premium"
+
+    internal fun premiumProfile(quality: AudioQuality, enabled: Boolean): String =
+        if (enabled && (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)) PREMIUM_PROFILE else ""
+
     /** Keep account playback and its fallbacks scoped to the current connection. */
     val profileKey: String
-        get() = "${quality.name}:${enabledClients.sorted().joinToString("+")}" +
-            if (YouTubeSession.isSignedIn) "$ACCOUNT_PROFILE${YouTubeSession.revision.value}" else ""
+        get() {
+            val selected = quality
+            val base = "${selected.name}:${enabledClients.sorted().joinToString("+")}"
+            if (!YouTubeSession.isSignedIn) return base
+            return "$base$ACCOUNT_PROFILE${YouTubeSession.revision.value}" + premiumProfile(selected, preferPremium())
+        }
     private const val ACCOUNT_PROFILE = ":youtube-account="
 
     // ---- media edge hosts that refused us --------------------------------------------------
@@ -182,24 +192,36 @@ object DesktopStreamResolver {
         resolveResult(videoId, priority).url
 
     suspend fun resolveResult(videoId: String, priority: RequestPriority = RequestPriority.FOREGROUND,
-        refresh: Boolean = false): ResolutionResult {
+        refresh: Boolean = false, allowDirectStart: Boolean = false, failedUrl: String? = null): ResolutionResult =
+        resolveAudio(videoId, priority, refresh, allowDirectStart, failedUrl, null)
+
+    internal data class FormatRecovery(val refusedItags: Set<Int>, val resumeFraction: Double)
+
+    internal suspend fun resolveOtherFormat(videoId: String, recovery: FormatRecovery): ResolutionResult {
+        invalidate(videoId)
+        return resolveAudio(videoId, RequestPriority.FOREGROUND, refresh = true, allowDirectStart = false,
+            failedUrl = null, recovery = recovery)
+    }
+
+    private suspend fun resolveAudio(videoId: String, priority: RequestPriority, refresh: Boolean,
+        allowDirectStart: Boolean, failedUrl: String?, recovery: FormatRecovery?): ResolutionResult {
         val target = RecordingMatches.getMatchedVideoId(videoId) ?: videoId
         if (!DesktopPlaybackMatch.isVideoId(target)) return ResolutionResult.Failed(PlaybackFailure(FailureCategory.CONTENT_UNAVAILABLE, "resolve", detail = "not a YouTube video"))
         val profile = profileKey
         val route = RouteScope.current()
         if (!refresh) linkCache(profile).get(target, profile, route)?.takeIf { !hostBlocked(it.url) }?.let { return ResolutionResult.Resolved(it) }
         val epoch = epochOf(target).get()
-        if (isRestricted(target)) return signedIn(target, profile, route, epoch)
+        if (isRestricted(target)) return signedIn(target, profile, route, epoch, failedUrl = failedUrl, recovery = recovery)
             ?: ResolutionResult.Failed(PlaybackFailure(FailureCategory.RESTRICTED, "resolve", detail = "known restriction"))
         cooldownFailure("resolve")?.let { return it }
         val budget = budgetFor(priority, "resolve")
         if (budget.exhausted) return ResolutionResult.Failed(PlaybackFailure(FailureCategory.BUDGET_EXHAUSTED, "resolve", detail = budget.toString()))
-        val key = "$target|$profile|$route|$epoch"
+        val key = "$target|$profile|$route|$epoch|$allowDirectStart|$recovery"
         val result = audioFlights.await(key, priority) { ticket ->
-            withContext(PlaybackIntentContext(budget)) { lookUp(target, profile, route, epoch, ticket, budget) }
+            withContext(PlaybackIntentContext(budget)) { lookUp(target, profile, route, epoch, ticket, budget, allowDirectStart && !refresh, failedUrl, recovery) }
         }
         if (result is ResolutionResult.Failed && result.failure.category in SIGN_IN_HELPS)
-            signedIn(target, profile, route, epoch)?.let { return it }
+            signedIn(target, profile, route, epoch, failedUrl = failedUrl, recovery = recovery)?.let { return it }
         return result
     }
 
@@ -211,12 +233,14 @@ object DesktopStreamResolver {
      * stream before it's handed to the player; null when signed out or YouTube still refuses.
      */
     private suspend fun signedIn(
-        target: String, profile: String, route: String, epoch: Long, premiumOnly: Boolean = false
+        target: String, profile: String, route: String, epoch: Long, premiumOnly: Boolean = false, failedUrl: String? = null,
+        recovery: FormatRecovery? = null
     ): ResolutionResult? {
         if (ACCOUNT_PROFILE !in profile || profile != profileKey || !DesktopSignedInStream.usable) return null
         val stream = DesktopSignedInStream.resolve(target, premiumOnly) ?: return null
-        if (profile != profileKey || hostBlocked(stream.url)) return null
-        val status = probe(stream.url)
+        if (profile != profileKey || stream.url == failedUrl || hostBlocked(stream.url)) return null
+        if (recovery != null && (stream.itag ?: PlaybackResource.itagOf(stream.url)) in recovery.refusedItags) return null
+        val status = probe(stream.url, resumeFraction = recovery?.resumeFraction ?: 0.0)
         if (!DesktopStreamProbe.playable(status)) {
             Log.w(TAG, "Signed-in stream for $target failed its audio check: ${FailureClassifier.classifyMedia(status, stream.url)}")
             if (!premiumOnly) DesktopSignedInStream.onRejected()
@@ -231,10 +255,11 @@ object DesktopStreamResolver {
     }
 
     private suspend fun lookUp(target: String, profile: String, route: String, epoch: Long,
-        ticket: PriorityGate.Ticket, budget: RequestBudget): ResolutionResult {
+        ticket: PriorityGate.Ticket, budget: RequestBudget, allowDirectStart: Boolean, failedUrl: String?,
+        recovery: FormatRecovery?): ResolutionResult {
         val started = System.currentTimeMillis()
         val session = NewPipeDownloader.sessionGeneration
-        val tested = mutableSetOf<String>()
+        val tested = mutableSetOf<String>().apply { failedUrl?.let { add(it) } }
         var last: PlaybackFailure? = null
         var attempt = 0
         while (true) {
@@ -243,12 +268,12 @@ object DesktopStreamResolver {
                 gate.withPermit(ticket) {
                     // Checked inside the gate: the cooldown may have started while this waited.
                     cooldownFailure("extract")?.let { return@withPermit Extraction.Skipped(it) }
-                    if (attempt == 1 && ACCOUNT_PROFILE in profile &&
-                        (profile.startsWith("HIGH:") || profile.startsWith("AUTO:"))) {
+                    val retryingPremium = failedUrl?.let { PlaybackResource.clientOf(it) == "WEB_REMIX" } == true
+                    if (attempt == 1 && profile.endsWith(PREMIUM_PROFILE) && (failedUrl == null || retryingPremium)) {
                         // Leave time for the public extractor if Chromium is still warming up.
                         val premium = withTimeoutOrNull(minOf(PREMIUM_LOOKUP_TIMEOUT_MS, budget.remainingMs() - 5_000L)) {
                             try {
-                                signedIn(target, profile, route, epoch, premiumOnly = true)
+                                signedIn(target, profile, route, epoch, premiumOnly = true, failedUrl = failedUrl, recovery = recovery)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -270,13 +295,23 @@ object DesktopStreamResolver {
                 is Extraction.Streams -> extracted.audio
             }
             if (streams != null) {
-                val outcome = probeCandidates(target, streams, tested, budget)
+                val candidates = rankStreams(streams, tested, recovery)
+                val first = candidates.firstOrNull()
+                val direct = allowDirectStart && attempt == 1 && !budget.expired &&
+                    first != null && !hostBlocked(first.content) && PlaybackResource.canStartDirectly(first.content.orEmpty())
+                val outcome = if (direct && first != null) {
+                    ResolutionResult.Resolved(audioResource(target, first))
+                } else {
+                    val ordered = if (failedUrl == null) candidates else
+                        candidates.sortedByDescending { PlaybackResource.sameMedia(failedUrl, it.content.orEmpty()) }
+                    probeCandidates(target, ordered, tested, budget, recovery?.resumeFraction ?: 0.0)
+                }
                 if (outcome is ResolutionResult.Resolved) {
                     if (NewPipeDownloader.sessionGeneration != session)
                         return ResolutionResult.Failed(PlaybackFailure(FailureCategory.TRANSIENT, "resolve", detail = "session changed"))
                     val resource = outcome.resource.copy(profile = profile, route = route, sessionGeneration = session)
                     // A refresh started meanwhile: its link wins, this one isn't published.
-                    if (epochOf(target).get() == epoch) linkCache(profile).put(resource)
+                    if (!direct && epochOf(target).get() == epoch) linkCache(profile).put(resource)
                     Log.d(TAG, "Resolved $target in ${System.currentTimeMillis() - started}ms (attempt $attempt, itag ${resource.itag} ${resource.mimeType}, client ${resource.client}) ${budget}")
                     return ResolutionResult.Resolved(resource)
                 }
@@ -285,7 +320,8 @@ object DesktopStreamResolver {
             val failure = last ?: PlaybackFailure(FailureCategory.UNKNOWN, "extract")
             // One more extraction only for failures a retry can plausibly fix, and only with allowance left.
             val retryable = failure.category == FailureCategory.TRANSIENT || failure.category == FailureCategory.MEDIA_FORBIDDEN
-            if (attempt >= 2 || !retryable || budget.exhausted || budget.remainingMs() < RETRY_DELAY_MS + 2_000L ||
+            if (recovery != null || (failedUrl != null && failure.category == FailureCategory.MEDIA_FORBIDDEN) ||
+                attempt >= 2 || !retryable || budget.exhausted || budget.remainingMs() < RETRY_DELAY_MS + 2_000L ||
                 !budget.tryTransition("retry lookup of $target after ${failure.category}")) {
                 Log.w(TAG, "No playable stream for $target after ${System.currentTimeMillis() - started}ms: $failure ${budget}")
                 return ResolutionResult.Failed(failure)
@@ -334,17 +370,28 @@ object DesktopStreamResolver {
         }
     }
 
+    private fun audioResource(target: String, stream: AudioStream): PlaybackResource {
+        val url = requireNotNull(stream.content)
+        return PlaybackResource.fromUrl(target, url).copy(
+            itag = stream.itag.takeIf { it > 0 } ?: PlaybackResource.itagOf(url),
+            mimeType = stream.format?.mimeType ?: PlaybackResource.mimeOf(url),
+        )
+    }
+
     /** Checks the best candidates' first bytes; the first that is really audio wins. */
-    private fun probeCandidates(target: String, streams: List<AudioStream>, tested: MutableSet<String>, budget: RequestBudget): ResolutionResult {
+    private fun probeCandidates(target: String, streams: List<AudioStream>, tested: MutableSet<String>, budget: RequestBudget,
+        resumeFraction: Double): ResolutionResult {
         var failure: PlaybackFailure? = null
         val tag = YouTubeTraffic.Tag(budget.correlationId, budget.reason, budget)
-        for (stream in rankStreams(streams, tested).take(MAX_PROBES)) {
+        for (stream in streams.take(MAX_PROBES)) {
+            val remaining = budget.remainingMs()
+            if (remaining <= 0) return ResolutionResult.Failed(failure
+                ?: PlaybackFailure(FailureCategory.BUDGET_EXHAUSTED, "probe", detail = "request deadline reached"))
             val url = stream.content ?: continue
             if (!tested.add(url)) continue
-            val status = YouTubeTraffic.withTag(tag) { probe(url) }
+            val status = YouTubeTraffic.withTag(tag) { probe(url, remaining, resumeFraction) }
             if (DesktopStreamProbe.playable(status)) {
-                return ResolutionResult.Resolved(PlaybackResource(target, url, FailureClassifier.expiresAtMs(url) ?: (System.currentTimeMillis() + 3600_000L),
-                    stream.itag.takeIf { it > 0 }, stream.format?.mimeType ?: PlaybackResource.mimeOf(url), PlaybackResource.clenOf(url), PlaybackResource.clientOf(url)))
+                return ResolutionResult.Resolved(audioResource(target, stream))
             }
             val classified = FailureClassifier.classifyMedia(status, url)
             failure = classified
@@ -356,8 +403,8 @@ object DesktopStreamResolver {
     }
 
     /** HTTP status for the first piece of [url]; -1 when the check itself couldn't run. */
-    private fun probe(url: String): Int = DesktopStreamProbe.check(
-        probeClient, url, PROBE_USER_AGENT, LocalStreamRelay::offerFirstBlock)
+    private fun probe(url: String, timeoutMs: Long = 4_000L, resumeFraction: Double = 0.0): Int = DesktopStreamProbe.check(
+        probeClient, url, PROBE_USER_AGENT, timeoutMs.coerceAtMost(4_000L), resumeFraction, LocalStreamRelay::offerFirstBlock)
 
     private val probeClient by lazy {
         com.auralis.music.data.network.NetworkClientProvider.okHttpClient.newBuilder()
@@ -388,7 +435,7 @@ object DesktopStreamResolver {
             // Repeated media 403s do not establish that the shared visitor session is bad.
             // Do not disrupt other lookups by resetting it automatically.
             val context: kotlin.coroutines.CoroutineContext = budget?.let { PlaybackIntentContext(it) } ?: kotlin.coroutines.EmptyCoroutineContext
-            return runBlocking(context) { resolveResult(videoId, RequestPriority.FOREGROUND, refresh = true).url }
+            return runBlocking(context) { resolveResult(videoId, RequestPriority.FOREGROUND, refresh = true, failedUrl = failedUrl).url }
         }
     }
 
@@ -493,16 +540,20 @@ object DesktopStreamResolver {
 
     // ---- ranking -----------------------------------------------------------------------------
 
-    private fun rankStreams(streams: List<AudioStream>, excludedUrls: Set<String> = emptySet()): List<AudioStream> {
+    private fun rankStreams(streams: List<AudioStream>, excludedUrls: Set<String> = emptySet(), recovery: FormatRecovery? = null): List<AudioStream> {
         val usable = streams.filter { stream ->
-            val client = PlaybackResource.clientOf(stream.content.orEmpty())
-            !stream.content.isNullOrBlank() && !excludedUrls.contains(stream.content) && (client !in setOf("VISIONOS","IOS") || client in enabledClients)
+            val url = stream.content?.takeIf { it.isNotBlank() && it !in excludedUrls } ?: return@filter false
+            val client = PlaybackResource.clientOf(url)
+            client !in setOf("VISIONOS","IOS") || client in enabledClients
         }
-        val unblocked = usable.filter { !hostBlocked(it.content) }
-        val pool = unblocked.ifEmpty { usable }
+        val pool = if (recovery == null) usable.filter { !hostBlocked(it.content) }.ifEmpty { usable } else usable
 
         val original = pool.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
-        val candidates = original.ifEmpty { pool }
+        // Exclude encodings after selecting the original audio track so a refusal cannot
+        // silently switch to a dubbed version of the same upload.
+        val candidates = original.ifEmpty { pool }.filterNot { stream ->
+            recovery != null && (stream.itag.takeIf { it > 0 } ?: PlaybackResource.itagOf(stream.content.orEmpty())) in recovery.refusedItags
+        }
 
         return candidates.sortedWith(
             compareByDescending<AudioStream> { !hostBlocked(it.content) }

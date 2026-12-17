@@ -3,8 +3,15 @@ package com.auralis.music.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
@@ -120,6 +127,27 @@ fun Modifier.secondaryClick(onClick: (() -> Unit)?): Modifier = if (onClick == n
                     current()
                 }
             }
+        }
+    }
+}
+
+/** Compact desktop rows share one icon column and leave room for translated labels. */
+@Composable
+internal fun CompactOptionRow(
+    icon: ImageVector, title: String, iconTint: Color, titleColor: Color,
+    enabled: Boolean = true, detail: String? = null, onClick: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (enabled) iconTint else iconTint.copy(alpha = .4f), modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) titleColor else titleColor.copy(alpha = .45f),
+                fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!detail.isNullOrBlank()) Text(detail, color = titleColor.copy(alpha = .65f),
+                fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -203,6 +203,8 @@ dependencies {
 
     // AndroidX Media3 & ExoPlayer
     implementation(libs.androidx.media3.exoplayer)
+    debugImplementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
+    debugImplementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.0")
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
