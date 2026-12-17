@@ -390,7 +390,8 @@ internal fun HomeGreeting(name: String?, palette: com.auralis.music.ui.theme.Art
     }
     val targetColour = greetingThemeColour(palette, MaterialTheme.colorScheme.background)
     val colour by animateColorAsState(targetColour, tween(600))
-    val text = greetingNameText(desktopText(part), name, colour)
+    val partLabel = desktopText(part)
+    val text = remember(partLabel, name, colour) { greetingNameText(partLabel, name, colour) }
     Text(text,
         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.3).sp),
         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,

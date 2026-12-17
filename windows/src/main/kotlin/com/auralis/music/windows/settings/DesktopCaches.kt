@@ -32,8 +32,14 @@ object DesktopCaches {
     }
 
     fun install(maxImageMb: Int = 512) {
-        // Skia also retains decoded sources independently of Coil's final bitmaps.
-        Graphics.resourceCacheTotalLimit = minOf(Graphics.resourceCacheTotalLimit, 16 * MIB.toInt())
+        // Keep enough Skia CPU raster cache for 1080p/150%-DPI glyph and blurred artwork reuse
+        // without forcing continuous evictions across transitions, while capping smaller machines.
+        val osBean = runCatching {
+            java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
+        }.getOrNull()
+        val totalRamMb = (osBean?.totalMemorySize ?: 0L) / MIB
+        val targetSkiaLimitMb = if (totalRamMb in 1L..6144L) 32 else 48
+        Graphics.resourceCacheTotalLimit = maxOf(minOf(Graphics.resourceCacheTotalLimit, 64 * MIB.toInt()), targetSkiaLimitMb * MIB.toInt())
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
                 .decoderCoroutineContext(artworkDecoders)

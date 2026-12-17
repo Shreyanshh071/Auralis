@@ -684,14 +684,8 @@ internal object PerformanceProfiler {
 
     private fun installSnapshotObserver() {
         if (!snapshotObserverInstalled.compareAndSet(false, true)) return
-        Snapshot.registerApplyObserver { modified, _ ->
+        Snapshot.registerApplyObserver { _, _ ->
             snapshotApplyCount.incrementAndGet()
-            if (activeSpan != null) {
-                for (item in modified) {
-                    val key = item.javaClass.simpleName.ifBlank { item.javaClass.name }
-                    snapshotModifiedClasses.computeIfAbsent(key) { AtomicLong() }.incrementAndGet()
-                }
-            }
         }
     }
 

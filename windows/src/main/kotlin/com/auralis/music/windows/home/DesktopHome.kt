@@ -169,6 +169,21 @@ internal fun DesktopHome(
                     DesktopHomeShelf("account-quick-picks", "Quick picks", tracks = it)
                 }))
     }
+    var computedLibraryShelf by remember { mutableStateOf<List<PlaylistResult>>(emptyList()) }
+    LaunchedEffect(playlists, savedAlbums, listenedTimeBySong) {
+        computedLibraryShelf = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            playlists.filterNot { com.auralis.music.ui.library.isAlbumPlaylist(it, savedAlbums) }
+                .map { playlist ->
+                    val time = playlist.tracks.asSequence()
+                        .map { com.auralis.music.desktop.library.DesktopListeningStats.songKey(it) }
+                        .distinct()
+                        .sumOf { listenedTimeBySong[it] ?: 0L }
+                    playlist to time
+                }
+                .sortedByDescending { (_, time) -> time }
+                .map { (playlist, _) -> playlistShortcutTarget(playlist) }
+        }
+    }
     DesktopHomeScreen(
         state = state,
         moreSections = pageState.sections,
@@ -231,14 +246,16 @@ internal fun DesktopHome(
             }
         },
         onUnpinShortcut = { viewModel.unpinFromSpeedDial(it.id) },
-        shortcutCandidates = playlists.map { p ->
-            val thumb = p.coverUrl?.takeIf { it.isNotBlank() } ?: collageUrls[p.id] ?: p.tracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
-            val album = PlaylistResult("local:${p.id}", p.title, thumb,
-                "Playlist · ${p.tracks.size} songs")
-            SpeedDialItem(id = "album-${album.id}", name = p.title, type = SpeedDialType.ALBUM, image = album.thumbnail, album = album)
-        } + savedArtists.map { a -> SpeedDialItem(id = a.id, name = a.name, type = SpeedDialType.ARTIST,
-            image = a.thumbnail, artistQuery = a.query ?: a.name) } + familiarArtists.map { a -> SpeedDialItem(id = a.id.ifBlank { "yt:${a.name}" }, name = a.name,
-            type = SpeedDialType.ARTIST, image = a.photo, artistQuery = a.name) },
+        shortcutCandidates = remember(playlists, collageUrls, savedArtists, familiarArtists) {
+            playlists.map { p ->
+                val thumb = p.coverUrl?.takeIf { it.isNotBlank() } ?: collageUrls[p.id] ?: p.tracks.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
+                val album = PlaylistResult("local:${p.id}", p.title, thumb,
+                    "Playlist · ${p.tracks.size} songs")
+                SpeedDialItem(id = "album-${album.id}", name = p.title, type = SpeedDialType.ALBUM, image = album.thumbnail, album = album)
+            } + savedArtists.map { a -> SpeedDialItem(id = a.id, name = a.name, type = SpeedDialType.ARTIST,
+                image = a.thumbnail, artistQuery = a.query ?: a.name) } + familiarArtists.map { a -> SpeedDialItem(id = a.id.ifBlank { "yt:${a.name}" }, name = a.name,
+                type = SpeedDialType.ARTIST, image = a.photo, artistQuery = a.name) }
+        },
         onPinShortcut = { item ->
             when (item.type) {
                 SpeedDialType.ALBUM -> item.album?.let { viewModel.togglePinAlbum(it) }
@@ -310,18 +327,7 @@ internal fun DesktopHome(
         serviceRecents = accountFeed.recents,
         serviceLoading = if (youtubeSignedIn || newcomer) remoteState.loading else state.isLoading,
         serviceError = if (youtubeSignedIn || newcomer) remoteState.error else null,
-        libraryShelf = remember(playlists, savedAlbums, listenedTimeBySong) {
-            playlists.filterNot { com.auralis.music.ui.library.isAlbumPlaylist(it, savedAlbums) }
-                .map { playlist ->
-                    val time = playlist.tracks.asSequence()
-                        .map { com.auralis.music.desktop.library.DesktopListeningStats.songKey(it) }
-                        .distinct()
-                        .sumOf { listenedTimeBySong[it] ?: 0L }
-                    playlist to time
-                }
-                .sortedByDescending { (_, time) -> time }
-                .map { (playlist, _) -> playlistShortcutTarget(playlist) }
-        },
+        libraryShelf = computedLibraryShelf,
         loadingMore = if (youtubeSignedIn || newcomer) remoteState.loadingMore else pageState.loading,
         canLoadMore = if (youtubeSignedIn || newcomer) remoteState.token != null else pageState.canLoadMore,
         loadMoreFailed = if (youtubeSignedIn || newcomer) remoteState.error != null else pageState.failed,

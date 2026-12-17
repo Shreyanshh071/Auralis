@@ -390,10 +390,13 @@ private fun SeekBar(controller: DesktopPlaybackController, enabled: Boolean) {
 @Composable
 private fun TimeLabel(ms: Long) {
     val totalSeconds = ms / 1000
-    val text = if (totalSeconds >= 3600) {
-        "%d:%02d:%02d".format(totalSeconds / 3600, (totalSeconds % 3600) / 60, totalSeconds % 60)
+    val sec = totalSeconds % 60
+    val min = (totalSeconds / 60) % 60
+    val hrs = totalSeconds / 3600
+    val text = if (hrs > 0L) {
+        "$hrs:${if (min < 10) "0$min" else "$min"}:${if (sec < 10) "0$sec" else "$sec"}"
     } else {
-        "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+        "${totalSeconds / 60}:${if (sec < 10) "0$sec" else "$sec"}"
     }
     Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 36.dp))
 }

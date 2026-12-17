@@ -54,7 +54,10 @@ internal object CaptureFrameEcho {
             // The extra present is an OpenGL capture workaround. On Direct3D,
             // let the compositor present the real animation frames only.
             if (echoing) echoing = false
-            else if (System.getProperty("skiko.renderApi", "DIRECT3D").equals("OPENGL", true)) timer.restart()
+            else if (runCatching { layer.renderApi == org.jetbrains.skiko.GraphicsApi.OPENGL }
+                    .getOrElse { System.getProperty("skiko.renderApi", "OPENGL").equals("OPENGL", true) }) {
+                timer.restart()
+            }
         }
     }
 

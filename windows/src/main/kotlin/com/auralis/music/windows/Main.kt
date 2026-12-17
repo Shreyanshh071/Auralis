@@ -107,6 +107,12 @@ fun main(args: Array<String>) {
         System.setProperty("io.netty.handler.ssl.noOpenSsl", "true")
         System.setProperty("io.grpc.netty.shaded.io.netty.transport.noNative", "true")
         System.setProperty("io.netty.transport.noNative", "true")
+    } else if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+        // Default Windows to OpenGL so driver shader caches persist across launches without D3D12 PSO stalls;
+        // Skiko's fallback queue still falls back to DIRECT3D/software if OpenGL initialization fails.
+        if (System.getProperty("skiko.renderApi").isNullOrBlank()) {
+            System.setProperty("skiko.renderApi", "OPENGL")
+        }
     }
     if ("--verify-bundled-runtime" in args) {
         kotlin.system.exitProcess(com.auralis.music.windows.dev.verifyBundledRuntime())

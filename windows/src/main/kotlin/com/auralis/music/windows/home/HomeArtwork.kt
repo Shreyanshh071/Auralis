@@ -90,6 +90,14 @@ internal fun HomeArtwork(url: String?, modifier: Modifier, trackId: String? = nu
     HomeArtworkImage(sources, modifier, contentDescription, sizePx) { source -> synchronized(recoveredArtwork) { recoveredArtwork[key] = source } }
 }
 
+private val LocalMusicNotePlaceholder = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.graphics.painter.Painter?> { null }
+
+@Composable
+internal fun ProvideHomePlaceholderPainter(content: @Composable () -> Unit) {
+    val painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.Outlined.MusicNote)
+    androidx.compose.runtime.CompositionLocalProvider(LocalMusicNotePlaceholder provides painter, content = content)
+}
+
 /** One retry for a transient failure, then a finite list of alternate sources. */
 @Composable
 internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, contentDescription: String? = null,
@@ -99,6 +107,7 @@ internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, content
     val currentSources = rememberUpdatedState(sources)
     var attempt by remember(sources) { mutableIntStateOf(0) }
     var failed by remember(sources) { mutableStateOf(false) }
+    var hasImage by remember(sources) { mutableStateOf(false) }
     val lastAttempt = sources.size // first source is attempted twice
     LaunchedEffect(sources, attempt, failed) {
         if (failed && sources.isNotEmpty() && attempt < lastAttempt) {
@@ -120,15 +129,25 @@ internal fun HomeArtworkImage(sources: List<String>, modifier: Modifier, content
             }.build()
         }
     }
+    val notePainter = LocalMusicNotePlaceholder.current
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f))
+        if (!hasImage) {
+            if (notePainter != null) {
+                Icon(notePainter, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f))
+            } else {
+                Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .35f))
+            }
+        }
         if (request != null) key(sources, attempt) {
             // Coil's model equality can treat requests with the same URL but new cache policies
             // as identical. Recreate the painter so a failed same-URL request actually restarts.
             AsyncImage(model = request, contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
-                onSuccess = { if (attempt == requestAttempt && sources == currentSources.value && source != null) loaded.value(source) },
+                onSuccess = {
+                    hasImage = true
+                    if (attempt == requestAttempt && sources == currentSources.value && source != null) loaded.value(source)
+                },
                 onError = { if (attempt == requestAttempt) failed = true })
         }
     }

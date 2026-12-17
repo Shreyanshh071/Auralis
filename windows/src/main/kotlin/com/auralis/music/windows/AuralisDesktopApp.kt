@@ -848,6 +848,7 @@ fun AuralisDesktopApp(
     val cardExpansion = remember { CardExpansion() }
     val desktopDensity = androidx.compose.ui.unit.Density(nativeDensity.density * densityScale, nativeDensity.fontScale)
     Box(Modifier.fillMaxSize()) {
+    com.auralis.music.windows.home.ProvideHomePlaceholderPainter {
     com.auralis.music.windows.player.ArtworkAppBackground(backgroundArtwork, artworkPalette,
         modifier = Modifier.recordPopupGlass(popupGlass).then(com.auralis.music.windows.library.menuInvocationRecorder(menuInvocation))) {
     androidx.compose.runtime.CompositionLocalProvider(
@@ -1555,6 +1556,7 @@ fun AuralisDesktopApp(
                 )
             }
         }
+    }
     }
     }
     // Record the app below these pills so their sampled layer never contains the pills themselves.
