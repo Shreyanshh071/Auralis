@@ -24,6 +24,8 @@ import kotlinx.coroutines.withContext
 private val duplicateQuality = Regex("""(?:hq)+default\.jpg""")
 private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 private val videoThumbnailPattern = Regex("/vi(?:_webp)?/([A-Za-z0-9_-]{11})/")
+private val googleWPattern = Regex("=w\\d+-h\\d+.*")
+private val googleSPattern = Regex("=s\\d+.*")
 
 /** Preserve the supplied artwork, including signed URLs, before trying exact-video fallbacks. */
 internal fun homeArtworkSources(url: String?, trackId: String?): List<String> {
@@ -40,8 +42,8 @@ internal fun homeArtworkSources(url: String?, trackId: String?): List<String> {
             add(getOptimizedThumbnailUrl(raw) ?: raw)
             add(raw)
             if (host?.endsWith("googleusercontent.com") == true || host?.endsWith("ggpht.com") == true) {
-                add(raw.replace(Regex("=w\\d+-h\\d+.*"), "=w400-h400-l90-rj")
-                    .replace(Regex("=s\\d+.*"), "=s400-c"))
+                add(raw.replace(googleWPattern, "=w400-h400-l90-rj")
+                    .replace(googleSPattern, "=s400-c"))
             }
         } else if (video != null) add("https://i.ytimg.com/vi/$video/hq720.jpg")
         if (video != null) {

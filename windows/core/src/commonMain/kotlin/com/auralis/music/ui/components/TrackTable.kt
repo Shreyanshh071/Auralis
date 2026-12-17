@@ -49,7 +49,10 @@ private val albumLookups = kotlinx.coroutines.sync.Semaphore(2)
 /** Width of the length column in song tables, so the header's clock sits over the times. */
 val TrackTableTimeWidth = 56.dp
 
-private fun titleKey(text: String) = text.lowercase().replace(Regex("""[^\p{L}\p{Nd}]"""), "")
+private val NON_ALNUM_REGEX = Regex("""[^\p{L}\p{Nd}]""")
+private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&| feat\.? | ft\.? | x )\s*""", RegexOption.IGNORE_CASE)
+
+private fun titleKey(text: String) = text.lowercase().replace(NON_ALNUM_REGEX, "")
 
 /**
  * The album to show for [track], or null for "—": no album, or a single whose album is just the
@@ -65,7 +68,7 @@ fun trackAlbumLabel(track: Track): String? {
 
 /** Splits "Gorillaz, De La Soul" / "Gorillaz & De La Soul" into separately linked names. */
 fun splitArtists(artist: String): List<String> =
-    artist.split(Regex("""\s*(?:,|&| feat\.? | ft\.? | x )\s*""", RegexOption.IGNORE_CASE)).map { it.trim() }.filter { it.isNotEmpty() }
+    artist.split(ARTIST_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
 
 /** The column titles over a song table: #, Title, Artist, Album, and a clock over the lengths. */
 @Composable

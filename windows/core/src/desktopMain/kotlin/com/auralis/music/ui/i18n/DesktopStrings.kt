@@ -19,6 +19,8 @@ object DesktopStrings {
     @Volatile private var uiTable: Map<String, String> = emptyMap()
     @Volatile private var templates: List<UiTemplate> = emptyList()
     private val argument = Regex("%(?:(\\d+)\\$)?[-#+ 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val COLLECTION_COUNT_REGEX = Regex("\\d+ (songs|tracks)")
     private data class UiTemplate(val pattern: Regex, val positions: List<Int>, val translated: String)
     private val english by lazy { load("values") }
     private val bundledCatalogs = mutableMapOf<String, Map<String, String>>()
@@ -142,7 +144,7 @@ object DesktopStrings {
         return null
     }
 
-    private fun normalize(text: String) = text.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+    private fun normalize(text: String) = text.trim().replace(WHITESPACE_REGEX, " ").lowercase(Locale.ROOT)
 
     /** Android resource folder names for [locale], most specific first. */
     internal fun folderCandidates(locale: Locale): List<String> {
@@ -176,6 +178,8 @@ object DesktopStrings {
             emptyMap()
         }
     }
+
+    internal fun matchesCollectionCount(text: String): Boolean = COLLECTION_COUNT_REGEX.matches(text)
 
     /**
      * Android's string rules: double-quoted runs keep their whitespace, other whitespace runs
@@ -227,7 +231,7 @@ fun desktopText(english: String, vararg arguments: Any): String = DesktopStrings
 fun desktopCollectionCaption(caption: String): String {
     val parts = caption.split(" · ", limit = 2)
     if (parts.size == 2 && parts[0] in setOf("Playlist", "Album", "Artist")) {
-        val detail = if (Regex("\\d+ (songs|tracks)").matches(parts[1])) desktopText(parts[1]) else parts[1]
+        val detail = if (DesktopStrings.matchesCollectionCount(parts[1])) desktopText(parts[1]) else parts[1]
         return "${desktopText(parts[0])} · $detail"
     }
     return caption

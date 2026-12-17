@@ -147,13 +147,28 @@ internal fun DesktopHome(
         }
     }
     val presentation = accountPresentation ?: remember { HomeAccountPresentation() }
-    val localContent = desktopHomeContent(state, pageState.sections, cleanTasteShelf)
-    val accountFeed = presentation.present(auralisSignedIn, youtubeSignedIn,
-        listeningRecents + state.recentTracks.map { it.track } + if (youtubeSignedIn) remoteState.recents else emptyList(),
-        listOfNotNull(cleanTasteShelf) + (if (youtubeSignedIn) remoteState.shelves else emptyList()) + localContent.shelves +
-            listOfNotNull(localContent.picks.takeIf { it.isNotEmpty() }?.let {
-                DesktopHomeShelf("account-quick-picks", "Quick picks", tracks = it)
-            }))
+    val localContent = remember(state, pageState.sections, cleanTasteShelf) {
+        desktopHomeContent(state, pageState.sections, cleanTasteShelf)
+    }
+    val recentTrackInputs = remember(state.recentTracks) { state.recentTracks.map { it.track } }
+    val accountFeed = remember(
+        presentation,
+        auralisSignedIn,
+        youtubeSignedIn,
+        listeningRecents,
+        recentTrackInputs,
+        remoteState.recents,
+        remoteState.shelves,
+        cleanTasteShelf,
+        localContent
+    ) {
+        presentation.present(auralisSignedIn, youtubeSignedIn,
+            listeningRecents + recentTrackInputs + if (youtubeSignedIn) remoteState.recents else emptyList(),
+            listOfNotNull(cleanTasteShelf) + (if (youtubeSignedIn) remoteState.shelves else emptyList()) + localContent.shelves +
+                listOfNotNull(localContent.picks.takeIf { it.isNotEmpty() }?.let {
+                    DesktopHomeShelf("account-quick-picks", "Quick picks", tracks = it)
+                }))
+    }
     DesktopHomeScreen(
         state = state,
         moreSections = pageState.sections,
@@ -279,7 +294,7 @@ internal fun DesktopHome(
             else scope.launch { library.toggleFavorite(track) }
         },
         tasteShelf = cleanTasteShelf,
-        serviceShelves = run {
+        serviceShelves = remember(personal, accountFeed, familiarArtists, quickPicks, remoteState.shelves, remoteState.signedIn, blocked) {
             val waitingForHistory = personal && accountFeed.recents.isEmpty() && familiarArtists.isEmpty() && quickPicks.isEmpty()
             val publicShelves = remoteState.shelves.takeUnless { remoteState.signedIn }.orEmpty()
             val base = if (waitingForHistory) guestHomeShelves(accountFeed.shelves, publicShelves, emptyList())
