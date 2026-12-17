@@ -1571,7 +1571,10 @@
     <string name="settings_hint_about">Version and credits</string>
     <string name="liquid_glass_dark_only">Only available on dark themes.</string>
     <string name="app_style">App style</string>
-    <string name="app_style_glass">Glass</string>
+    <string name="app_style_glass">Liquid Glass</string>
+    <string name="app_style_glass_clear">Clear (Current)</string>
+    <string name="app_style_glass_frosted">Frosted</string>
+    <string name="app_style_frosted_liquid_summary">Softly frosted glass whose edges bend and split the light, with a bright rim (Android 13+).</string>
     <string name="app_style_frost">Frost</string>
     <string name="app_style_light_glass">Light</string>
     <string name="app_style_solid_summary">Solid dock, mini player and pages.</string>

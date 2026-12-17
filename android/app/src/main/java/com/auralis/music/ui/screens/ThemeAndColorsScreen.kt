@@ -54,13 +54,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,6 +91,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.auralis.music.data.datastore.AppSurfaceStyle
 import com.auralis.music.data.datastore.appSurfaceStyle
+import com.auralis.music.ui.glass.LiquidGlassContext
+import com.auralis.music.ui.glass.glassBarTint
+import com.auralis.music.ui.glass.glassContentColor
+import com.auralis.music.ui.glass.glassIndicatorTint
+import com.auralis.music.ui.glass.liquidGlass
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -310,7 +322,11 @@ internal fun ThemeAndColorsScreen(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
-            ThemePreviewCard(preview, Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(160.dp))
+            ThemePreviewCard(
+                preview = preview,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(210.dp),
+                appStyle = appStyle
+            )
 
             Spacer(modifier = Modifier.height(32.dp))
 
@@ -375,6 +391,7 @@ internal fun ThemeAndColorsScreen(
                 }
 
                 ThemeGroupItem(4, 5, Icons.Rounded.BlurOn, str(R.string.app_style), onBackground) {
+                    val isLiquidFamily = appStyle == AppSurfaceStyle.GLASS || appStyle == AppSurfaceStyle.FROSTED_LIQUID
                     val styles = listOf(
                         AppSurfaceStyle.SOLID to str(R.string.solid),
                         AppSurfaceStyle.GLASS to str(R.string.app_style_glass),
@@ -383,21 +400,81 @@ internal fun ThemeAndColorsScreen(
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         styles.forEachIndexed { index, (style, label) ->
-                            ConnectedToggle(label, appStyle == style, index, styles.lastIndex, accent, onBackground, Modifier.weight(1f)) {
+                            val selected = if (style == AppSurfaceStyle.GLASS) isLiquidFamily else appStyle == style
+                            ConnectedToggle(label, selected, index, styles.lastIndex, accent, onBackground, Modifier.weight(1f)) {
+                                if (style == AppSurfaceStyle.GLASS && isLiquidFamily) return@ConnectedToggle
                                 onAppStyleChange(style)
                             }
                         }
                     }
+
+                    AnimatedVisibility(
+                        visible = isLiquidFamily,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                            Text(
+                                text = "Liquid Glass style",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = onBackground.copy(alpha = 0.7f),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            val liquidVariants = listOf(
+                                AppSurfaceStyle.FROSTED_LIQUID to str(R.string.app_style_glass_frosted),
+                                AppSurfaceStyle.GLASS to str(R.string.app_style_glass_clear)
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                liquidVariants.forEach { (variant, label) ->
+                                    val selected = appStyle == variant
+                                    val pillBg by animateColorAsState(
+                                        if (selected) accent else onBackground.copy(alpha = 0.08f),
+                                        label = "liquidVariantBg"
+                                    )
+                                    val pillFg by animateColorAsState(
+                                        if (selected) {
+                                            if (isLightColor(accent)) Color(0xFF2A211C) else Color.White
+                                        } else onBackground,
+                                        label = "liquidVariantFg"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .clip(CircleShape)
+                                            .background(pillBg)
+                                            .tactileBounce()
+                                            .clickable(remember { MutableInteractionSource() }, null) {
+                                                onAppStyleChange(variant)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = pillFg,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Text(
                         when {
                             appStyle == AppSurfaceStyle.SOLID -> str(R.string.app_style_solid_summary)
                             !com.auralis.music.ui.glass.isLiquidGlassSupported() -> str(R.string.glass_dock_and_mini_player_live_blur_nee)
                             appStyle == AppSurfaceStyle.LIGHT -> str(R.string.app_style_light_glass_summary)
                             appStyle == AppSurfaceStyle.FROST -> str(R.string.app_style_frost_summary)
+                            appStyle == AppSurfaceStyle.FROSTED_LIQUID -> str(R.string.app_style_frosted_liquid_summary)
                             else -> str(R.string.glass_dock_and_mini_player_scrolling_dow)
                         },
                         style = MaterialTheme.typography.bodySmall, color = onBackground.copy(alpha = .6f),
-                        modifier = Modifier.padding(top = 8.dp)
+                        modifier = Modifier.padding(top = 10.dp)
                     )
                 }
             }
@@ -417,39 +494,167 @@ internal fun ThemeAndColorsScreen(
 
 
 /**
- * A small app mockup in the chosen theme: a title pill and action dot over primary, secondary,
- * tertiary and container swatches. Light and dark swap with a short colour animation.
+ * Live mockup of the app in the chosen theme and glass style: vibrant artwork swatches behind a
+ * floating mini player and dock pill so changes to Theme, Palette, and Glass show immediately.
  */
 @Composable
-internal fun ThemePreviewCard(preview: ThemePreview, modifier: Modifier = Modifier) {
+internal fun ThemePreviewCard(
+    preview: ThemePreview,
+    modifier: Modifier = Modifier,
+    appStyle: AppSurfaceStyle = AppSurfaceStyle.SOLID
+) {
     val scheme = preview.scheme
     val spec = androidx.compose.animation.core.tween<Color>(320)
     val surface by animateColorAsState(if (preview.isAmoled) Color.Black else scheme.surface, spec, label = "preview surface")
-    val bar by animateColorAsState(if (preview.isDark) Color.White.copy(alpha = .08f) else Color.Black.copy(alpha = .06f), spec, label = "preview bar")
-    val outline by animateColorAsState(if (preview.isDark) Color.White.copy(alpha = .16f) else Color.Black.copy(alpha = .14f), spec, label = "preview outline")
+    val outline by animateColorAsState(if (preview.isDark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .12f), spec, label = "preview outline")
     val primary by animateColorAsState(scheme.primary, spec, label = "preview primary")
     val secondary by animateColorAsState(scheme.secondary, spec, label = "preview secondary")
     val tertiary by animateColorAsState(scheme.tertiary, spec, label = "preview tertiary")
     val container by animateColorAsState(scheme.primaryContainer.compositeOver(surface), spec, label = "preview container")
-    val shape = RoundedCornerShape(24.dp)
-    val frame = if (pageBackgroundGlass()?.frost == true) Modifier.frostInset(shape, surface)
-        else Modifier.clip(shape).background(surface).border(1.dp, outline, shape)
-    Column(
-        modifier = modifier.then(frame).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    val shape = RoundedCornerShape(26.dp)
+    val previewBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    val collapseState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val glassContext = remember(previewBackdrop, preview.isDark, appStyle) {
+        if (appStyle == AppSurfaceStyle.SOLID) null
+        else LiquidGlassContext(
+            backdrop = previewBackdrop,
+            isDark = preview.isDark,
+            collapse = collapseState,
+            frost = appStyle == AppSurfaceStyle.FROST,
+            light = appStyle == AppSurfaceStyle.LIGHT,
+            frostedLiquid = appStyle == AppSurfaceStyle.FROSTED_LIQUID
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .border(1.dp, outline, shape)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(bar))
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(28.dp).background(primary, CircleShape))
-        }
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(2f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(primary))
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(secondary))
-                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(tertiary))
+        // Background content recorded into previewBackdrop so glass lenses refract real color fields
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(previewBackdrop)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            primary.copy(alpha = if (preview.isDark) 0.28f else 0.18f),
+                            surface,
+                            tertiary.copy(alpha = if (preview.isDark) 0.26f else 0.18f)
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Home",
+                    color = (if (preview.isDark) Color.White else Color.Black).copy(alpha = 0.72f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(primary, secondary, tertiary, container).forEach { swatch ->
+                        Box(Modifier.size(38.dp).clip(CircleShape).background(swatch))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(primary.copy(alpha = 0.85f)))
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(secondary.copy(alpha = 0.85f)))
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(tertiary.copy(alpha = 0.85f)))
+                }
             }
-            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(container))
+        }
+
+        // Floating Mini Player + Dock overlay
+        val barShape = RoundedCornerShape(22.dp)
+        val dockShape = RoundedCornerShape(24.dp)
+        val textInk = if (glassContext != null) glassContentColor(preview.isDark) else if (preview.isDark) Color.White else Color.Black
+        val solidBarBg = if (preview.isAmoled) Color(0xFF141416) else scheme.surfaceContainerHigh
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Mini player pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .then(
+                        if (glassContext != null) {
+                            Modifier.liquidGlass(glassContext, barShape, tint = glassBarTint(preview.isDark))
+                        } else {
+                            Modifier.clip(barShape).background(solidBarBg).border(1.dp, outline, barShape)
+                        }
+                    )
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(primary))
+                Column(Modifier.weight(1f)) {
+                    Text("Midnight City", color = textInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("M83", color = textInk.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Rounded.Pause, null, tint = textInk, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.SkipNext, null, tint = textInk, modifier = Modifier.size(18.dp))
+            }
+
+            // Bottom dock + search circle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .then(
+                            if (glassContext != null) {
+                                Modifier.liquidGlass(glassContext, dockShape, tint = glassBarTint(preview.isDark))
+                            } else {
+                                Modifier.clip(dockShape).background(solidBarBg).border(1.dp, outline, dockShape)
+                            }
+                        )
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val activePillBg = if (glassContext != null) glassIndicatorTint(preview.isDark) else primary.copy(alpha = 0.18f)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(activePillBg)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Home, null, tint = textInk, modifier = Modifier.size(17.dp))
+                    }
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = textInk.copy(alpha = 0.65f), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.LibraryMusic, null, tint = textInk.copy(alpha = 0.65f), modifier = Modifier.size(17.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .then(
+                            if (glassContext != null) {
+                                Modifier.liquidGlass(glassContext, CircleShape, tint = glassBarTint(preview.isDark))
+                            } else {
+                                Modifier.clip(CircleShape).background(solidBarBg).border(1.dp, outline, CircleShape)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = textInk, modifier = Modifier.size(18.dp))
+                }
+            }
         }
     }
 }

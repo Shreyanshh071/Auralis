@@ -922,6 +922,7 @@ fun AuralisApp(
     val glassEnabled = appearanceSettings.liquidGlass
     val frostEnabled = glassEnabled && appearanceSettings.frostGlass
     val lightGlassEnabled = glassEnabled && appearanceSettings.lightGlass
+    val frostedLiquidEnabled = glassEnabled && appearanceSettings.frostedLiquidGlass
     val glassStyleFrame = rememberUpdatedState(Triple(glassEnabled, frostEnabled, lightGlassEnabled))
     // "Liquid glass" as the mini-player background style: glass on the mini player only.
     val miniPlayerSurface = com.auralis.music.ui.player.MiniPlayerBackgrounds.surface(appearanceSettings)
@@ -976,13 +977,18 @@ fun AuralisApp(
         ),
         label = "dockCollapse"
     )
-    val anyGlassContext = remember(combinedGlassBackdrop, glassIsDark, lightGlassEnabled) {
-        com.auralis.music.ui.glass.LiquidGlassContext(combinedGlassBackdrop, glassIsDark, dockCollapse, light = lightGlassEnabled)
+    val anyGlassContext = remember(combinedGlassBackdrop, glassIsDark, lightGlassEnabled, frostedLiquidEnabled) {
+        com.auralis.music.ui.glass.LiquidGlassContext(
+            combinedGlassBackdrop, glassIsDark, dockCollapse,
+            light = lightGlassEnabled, frostedLiquid = frostedLiquidEnabled
+        )
     }
     // The app style: real glass, or the same recordings drawn as Frost.
-    val appGlassContext = remember(anyGlassContext, frostEnabled) {
+    val appGlassContext = remember(anyGlassContext, frostEnabled, frostedLiquidEnabled) {
         if (frostEnabled) com.auralis.music.ui.glass.LiquidGlassContext(
-            combinedGlassBackdrop, glassIsDark, dockCollapse, frost = true, light = lightGlassEnabled) else anyGlassContext
+            combinedGlassBackdrop, glassIsDark, dockCollapse,
+            frost = true, light = lightGlassEnabled, frostedLiquid = false
+        ) else anyGlassContext
     }
     val glassContext = if (glassEnabled) appGlassContext else null
     // The selected mini-player background applies in both expanded and tucked forms; its own
@@ -1258,9 +1264,10 @@ fun AuralisApp(
                         val tabHeaderBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop(
                             onDraw = glassBackdropDraw
                         )
-                        val tabHeaderGlass = remember(tabHeaderBackdrop, glassIsDark, frostEnabled, lightGlassEnabled) {
+                        val tabHeaderGlass = remember(tabHeaderBackdrop, glassIsDark, frostEnabled, lightGlassEnabled, frostedLiquidEnabled) {
                             com.auralis.music.ui.glass.LiquidGlassContext(
-                                tabHeaderBackdrop, glassIsDark, dockCollapse, frost = frostEnabled, light = lightGlassEnabled
+                                tabHeaderBackdrop, glassIsDark, dockCollapse,
+                                frost = frostEnabled, light = lightGlassEnabled, frostedLiquid = frostedLiquidEnabled
                             )
                         }
 
@@ -2239,9 +2246,10 @@ fun AuralisApp(
                 val backdrop = com.kyant.backdrop.backdrops.rememberCombinedBackdrop(
                     combinedGlassBackdrop, playerBackgroundGlass, playerContentGlass
                 )
-                remember(backdrop, glassIsDark, frostEnabled, lightGlassEnabled) {
+                remember(backdrop, glassIsDark, frostEnabled, lightGlassEnabled, frostedLiquidEnabled) {
                     com.auralis.music.ui.glass.LiquidGlassContext(
-                        backdrop, glassIsDark, dockCollapse, frost = frostEnabled, light = lightGlassEnabled
+                        backdrop, glassIsDark, dockCollapse,
+                        frost = frostEnabled, light = lightGlassEnabled, frostedLiquid = frostedLiquidEnabled
                     )
                 }
             } else glassContext

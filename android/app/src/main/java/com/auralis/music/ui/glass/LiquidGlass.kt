@@ -46,6 +46,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 
 // BitChord LiquidGlass.kt, commit 04a4a83889bb8fa5bd6ee6f6097f0c6608671d68
@@ -78,10 +79,12 @@ class LiquidGlassContext(
     val collapse: State<Float>,
     /** App style Frost: a flat, heavily blurred veil instead of the lens, rim and shadow. */
     val frost: Boolean = false,
-    val light: Boolean = false
+    val light: Boolean = false,
+    /** OpenTune-style softly frosted Liquid Glass with deep edge lens, light split, and bright rim. */
+    val frostedLiquid: Boolean = false
 ) {
     /** The same look over another recording (page headers, dialogs, the player overlay). */
-    fun over(backdrop: Backdrop): LiquidGlassContext = LiquidGlassContext(backdrop, isDark, collapse, frost, light)
+    fun over(backdrop: Backdrop): LiquidGlassContext = LiquidGlassContext(backdrop, isDark, collapse, frost, light, frostedLiquid)
 }
 
 // Frost (after Melo's MeloGlass.kt, aarush-io/melo): heavier blur, a denser flat veil and a
@@ -245,6 +248,72 @@ fun Modifier.liquidGlass(
             if (glass.frost) Modifier.frostFinish(shape, accent, glass.isDark, selectedFrost)
             else Modifier.border(FROST_EDGE, frostEdgeColor(glass.isDark), shape)
         ).then(if (press != null) Modifier.glassPress(press) else Modifier)
+    }
+    if (glass.frostedLiquid) {
+        val frostedBlurPx = with(density) { 18.dp.toPx() } * GLASS_RESOLUTION_SCALE
+        val wantedDepthPx = with(density) { 30.dp.toPx() } * GLASS_RESOLUTION_SCALE
+        val film = if (tint.alpha < 1f) tint else (if (glass.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.20f))
+        val specularRim = Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (glass.isDark) 0.60f else 0.85f),
+            0.45f to Color.White.copy(alpha = if (glass.isDark) 0.14f else 0.30f),
+            1f to Color.White.copy(alpha = if (glass.isDark) 0.44f else 0.65f),
+        )
+        return this.drawBackdrop(
+            backdrop = glass.backdrop,
+            shape = { shape },
+            layerBlock = pressLayer,
+            effects = {
+                if (vibrant) vibrancy()
+                blur(frostedBlurPx)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val minSide = if (size.isSpecified && !size.isEmpty()) size.minDimension * GLASS_RESOLUTION_SCALE else 100f
+                    val depth = minOf(wantedDepthPx, minSide * 0.42f).coerceAtLeast(0f)
+                    val amount = depth * (62f / 30f)
+                    lens(
+                        refractionHeight = depth,
+                        refractionAmount = amount,
+                        depthEffect = true,
+                        chromaticAberration = true
+                    )
+                }
+            },
+            highlight = { edgeHighlight },
+            shadow = { Shadow.Default },
+            innerShadow = { InnerShadow.Default },
+            backdropScale = GLASS_RESOLUTION_SCALE,
+            onDrawSurface = {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline, film)
+                drawOutline(
+                    outline,
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (glass.isDark) 0.10f else 0.18f),
+                        0.5f to Color.Transparent
+                    )
+                )
+                drawOutline(
+                    outline,
+                    Brush.verticalGradient(
+                        0.72f to Color.Transparent,
+                        1f to Color.White.copy(alpha = if (glass.isDark) 0.07f else 0.12f)
+                    )
+                )
+                val pressed = press?.progress ?: 0f
+                if (pressed > 0f) {
+                    val touch = press?.touch?.takeIf { it.isSpecified } ?: center
+                    drawOutline(
+                        outline,
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.20f * pressed), Color.Transparent),
+                            center = touch,
+                            radius = size.minDimension * 1.2f
+                        ),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+            }
+        ).border(1.1.dp, specularRim, shape)
+            .then(if (press != null) Modifier.glassPress(press) else Modifier)
     }
     // 8dp blur / 24dp lens at one-third capture resolution.
     // Effects stay constant during presses; only the surface transform animates.

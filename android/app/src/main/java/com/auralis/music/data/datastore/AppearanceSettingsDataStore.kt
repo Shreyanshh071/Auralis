@@ -34,7 +34,7 @@ val Context.appearanceSettingsDataStore: DataStore<Preferences> by preferencesDa
 )
 
 internal enum class AppSurfaceStyle {
-    SOLID, GLASS, FROST, LIGHT
+    SOLID, GLASS, FROSTED_LIQUID, FROST, LIGHT
 }
 
 internal val AppearanceSettings.appSurfaceStyle: AppSurfaceStyle
@@ -42,6 +42,7 @@ internal val AppearanceSettings.appSurfaceStyle: AppSurfaceStyle
         !liquidGlass -> AppSurfaceStyle.SOLID
         lightGlass -> AppSurfaceStyle.LIGHT
         frostGlass -> AppSurfaceStyle.FROST
+        frostedLiquidGlass -> AppSurfaceStyle.FROSTED_LIQUID
         else -> AppSurfaceStyle.GLASS
     }
 
@@ -83,6 +84,7 @@ class AppearanceSettingsDataStore(
                 dynamicTheme = preferences[DYNAMIC_THEME] ?: defaults.dynamicTheme,
                 dynamicIconColors = preferences[DYNAMIC_ICON_COLORS] ?: defaults.dynamicIconColors,
                 liquidGlass = preferences[LIQUID_GLASS] ?: defaults.liquidGlass,
+                frostedLiquidGlass = preferences[FROSTED_LIQUID_GLASS] ?: defaults.frostedLiquidGlass,
                 frostGlass = preferences[FROST_GLASS] ?: defaults.frostGlass,
                 lightGlass = preferences[LIGHT_GLASS] ?: defaults.lightGlass,
                 progressiveHeaderBlur = preferences[PROGRESSIVE_HEADER_BLUR] ?: defaults.progressiveHeaderBlur,
@@ -188,6 +190,7 @@ class AppearanceSettingsDataStore(
         val DYNAMIC_THEME = booleanPreferencesKey("dynamic_theme")
         val DYNAMIC_ICON_COLORS = booleanPreferencesKey("dynamic_icon_colors")
         val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
+        val FROSTED_LIQUID_GLASS = booleanPreferencesKey("frosted_liquid_glass")
         val FROST_GLASS = booleanPreferencesKey("frost_glass")
         val LIGHT_GLASS = booleanPreferencesKey("light_glass")
         val PROGRESSIVE_HEADER_BLUR = booleanPreferencesKey("progressive_header_blur")
@@ -293,6 +296,7 @@ class AppearanceSettingsDataStore(
                 preferences[DYNAMIC_ICON_COLORS] = settings.dynamicIconColors
                 if (!preserveAppStyle) {
                     preferences[LIQUID_GLASS] = settings.liquidGlass
+                    preferences[FROSTED_LIQUID_GLASS] = settings.frostedLiquidGlass
                     preferences[FROST_GLASS] = settings.frostGlass
                     preferences[LIGHT_GLASS] = settings.lightGlass
                 }
@@ -366,6 +370,7 @@ class AppearanceSettingsDataStore(
         try {
             dataStore.edit { preferences ->
                 preferences[LIQUID_GLASS] = style != AppSurfaceStyle.SOLID
+                preferences[FROSTED_LIQUID_GLASS] = style == AppSurfaceStyle.FROSTED_LIQUID
                 preferences[FROST_GLASS] = style == AppSurfaceStyle.FROST
                 preferences[LIGHT_GLASS] = style == AppSurfaceStyle.LIGHT
             }
