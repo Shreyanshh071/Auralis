@@ -89,8 +89,17 @@ fun main() = application {
                 check(hit(original.left + brand.center.x.toInt(), original.top + brand.center.y.toInt()) == 2) {
                     "Logo/name must be a native drag area"
                 }
-                val maximize = native.maximizeBounds
-                check(hit(original.left + maximize.center.x.toInt(), original.top + maximize.center.y.toInt()) == 9)
+                for ((code, bounds) in listOf(8 to native.minimizeBounds, 9 to native.maximizeBounds, 20 to native.closeBounds)) {
+                    check(!bounds.isEmpty) { "Missing geometry for caption button $code" }
+                    val centerX = original.left + bounds.center.x.toInt()
+                    val centerY = original.top + bounds.center.y.toInt()
+                    val top = original.top + bounds.top.toInt()
+                    val right = original.left + bounds.right.toInt()
+                    check(hit(centerX, centerY) == code) { "Caption button $code missed its center" }
+                    check(hit(centerX, top - 1) == 1) { "Caption button $code captured the space above it" }
+                    check(hit(right + 1, centerY) == 1) { "Caption button $code captured the space to its right" }
+                    check(hit(right - 2, top + 2) == 1) { "Caption button $code captured a rounded corner" }
+                }
                 check(hit(original.left + 1, original.top + 1) == 13)
                 user.EnumChildWindows(hwnd, { child, _ ->
                     val packed = (original.left + caption.center.x.toInt()).toLong() and 0xffff or

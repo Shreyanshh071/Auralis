@@ -12,9 +12,11 @@ import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
@@ -65,6 +67,7 @@ private val CHROME_PILL_HEIGHT = 36.dp
 private val SHORTCUT_PILL_WIDTH = 136.dp
 private val ACCOUNT_PILL_WIDTH = 72.dp
 private val CAPTION_PILL_WIDTH = 108.dp
+private val CAPTION_BUTTON_SIZE = 30.dp
 private val RIGHT_PILL_GAP = 10.dp
 private val RIGHT_EDGE_PADDING = 12.dp
 
@@ -94,6 +97,9 @@ fun WindowTitleBar(
         onDispose {
             brandBounds(Rect.Zero)
             captionBounds(Rect.Zero)
+            minimizeBounds(Rect.Zero)
+            maximizeBounds(Rect.Zero)
+            closeBounds(Rect.Zero)
             trailingBounds(Rect.Zero)
             searchBounds(Rect.Zero)
         }
@@ -168,11 +174,11 @@ fun WindowTitleBar(
                 if (showCaptionButtons) {
                     Row(Modifier.width(CAPTION_PILL_WIDTH).chromeGlass()) {
                         CaptionButton(CaptionGlyph.Minimize, minimize, captionHover, 8,
-                            Modifier.weight(1f).onGloballyPositioned { minimizeBounds(it.boundsInWindow()) })
+                            Modifier.weight(1f), minimizeBounds)
                         CaptionButton(if (maximized) CaptionGlyph.Restore else CaptionGlyph.Maximize, maximize, captionHover, 9,
-                            Modifier.weight(1f).onGloballyPositioned { maximizeBounds(it.boundsInWindow()) })
+                            Modifier.weight(1f), maximizeBounds)
                         CaptionButton(CaptionGlyph.Close, close, captionHover, 20,
-                            Modifier.weight(1f).onGloballyPositioned { closeBounds(it.boundsInWindow()) })
+                            Modifier.weight(1f), closeBounds)
                     }
                 }
             }
@@ -202,14 +208,19 @@ private enum class CaptionGlyph { Minimize, Maximize, Restore, Close }
 /** The caption buttons also receive hover and press state from Windows' native hit testing. */
 @Composable
 private fun CaptionButton(glyph: CaptionGlyph, click: () -> Unit, native: CaptionHover, hitCode: Int,
-    modifier: Modifier = Modifier) {
+    modifier: Modifier, reportBounds: (Rect) -> Unit) {
     val interactions = remember { MutableInteractionSource() }
     val nativeHovered = native.button == hitCode
-    Box(modifier.fillMaxHeight()
-        .chromeButtonHighlight(interactions, nativeHovered = nativeHovered,
-            nativePressed = nativeHovered && native.pressed, close = glyph == CaptionGlyph.Close)
-        .clickable(interactionSource = interactions, indication = null, onClick = click)
-        .drawBehind { drawCaptionGlyph(glyph, Color(0xFFE8E4EB)) })
+    Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(CAPTION_BUTTON_SIZE)
+            .onGloballyPositioned { reportBounds(it.boundsInWindow()) }
+            .clip(CircleShape)
+            .chromeButtonHighlight(interactions, nativeHovered = nativeHovered,
+                nativePressed = nativeHovered && native.pressed, close = glyph == CaptionGlyph.Close,
+                fillBounds = true)
+            .clickable(interactionSource = interactions, indication = null, onClick = click)
+            .drawBehind { drawCaptionGlyph(glyph, Color(0xFFE8E4EB)) })
+    }
 }
 
 @Composable
@@ -218,7 +229,8 @@ private fun Modifier.chromeButtonHighlight(
     enabled: Boolean = true,
     nativeHovered: Boolean = false,
     nativePressed: Boolean = false,
-    close: Boolean = false
+    close: Boolean = false,
+    fillBounds: Boolean = false
 ): Modifier {
     val hovered by interactions.collectIsHoveredAsState()
     val pressed by interactions.collectIsPressedAsState()
@@ -235,8 +247,9 @@ private fun Modifier.chromeButtonHighlight(
         animationSpec = tween(if (active) 75 else 150)
     )
     return hoverable(interactions, enabled = enabled).drawBehind {
-        val diameter = minOf(30.dp.toPx(), (size.minDimension - 4.dp.toPx()).coerceAtLeast(0f))
-        if (fill.alpha > 0f) drawCircle(fill, radius = diameter / 2f)
+        val diameter = if (fillBounds) size.minDimension
+            else minOf(30.dp.toPx(), (size.minDimension - 4.dp.toPx()).coerceAtLeast(0f))
+        if (fill.alpha > 0f && (!fillBounds || active)) drawCircle(fill, radius = diameter / 2f)
     }
 }
 
