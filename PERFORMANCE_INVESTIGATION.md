@@ -1,95 +1,180 @@
-# Auralis Windows — Performance Investigation & Cold-Start Stutter Analysis
+# Auralis Windows — Performance Investigation & Optimization Report
 
-**Branch:** `perf/cold-start-investigation`  
-**Baseline commit:** `bed047ae` (`chore(perf): snapshot pre-investigation desktop baseline`, matching the 17:10 installed desktop tree on `main` `d5c4219e`)
+Branch: `perf/cold-start-investigation`  
+Target Platform: Windows Desktop (`:windows`, `:windows-core`, `:shared`, Compose Multiplatform 1.7.3, Skiko 0.8.25, JDK 21.0.12)
 
----
-
-## 1. Environment & Hardware Baseline
-
-### Development / Measurement Host
-- **OS:** Windows 11 Build 26100 (`win32`, 64-bit)
-- **CPU:** 13th Gen Intel Core i7-13650HX (20 logical processors)
-- **RAM:** 24 GB
-- **Primary Display:** `1920x1080` @ `144.00 Hz` (`DwmGetCompositionTimingInfo` `qpcRefreshPeriod = 69443 / 10,000,000 s`), Windows scaling 100% (`96 DPI`, `contentScale = 1.0f`)
-- **GPUs detected:**
-  - `NVIDIA GeForce RTX 4060 Laptop GPU` (Active, Driver `32.0.16.1771`)
-  - `Intel(R) UHD Graphics` (`Status = Unknown` at OS level; check adapter availability during GPU experiment)
-- **JVM / Framework:** Temurin JDK `21.0.12.1`, Kotlin `2.1.10`, Compose Multiplatform `1.7.3`, Skiko `0.8.25` (default backend: `DIRECT3D`), libVLC (`vlcj 4.8.3`).
-- **Low-end compatibility requirement:** The i7-13650HX + RTX 4060 host is strictly a measurement machine; all architectural fixes must target older Core i3/i5 + integrated graphics (Intel UHD / AMD Radeon) + 4–8 GB RAM at stable 60 FPS from the very first cold interaction.
-
-### Installed App Runtime Inspection (Pre-Investigation Process `PID 30932`, `jpackage 1.0.4`)
-Observed before modifying any code:
-- `auralis-cds-mxrhixcm.jsa` (96 MB AppCDS archive) IS mapped in `Auralis.cfg`.
-- JVM options in `Auralis.cfg`: `-XX:InitialHeapSize=64m -Xmx2g -XX:MaxNewSize=96m -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Dskiko.renderApi=DIRECT3D -Dsun.java2d.d3d=false`.
-- `trace-frames` was already enabled in `%APPDATA%\Auralis\auralis.log`, showing:
-  - Cold startup first window frames had `C774 L431 D66`, `C501 D6`, and `G276` (276 ms gap on uncloak).
-  - Window covered/idle logging showed **836–4073 frames/30s (`focused=false`)** while `Window covered: auras paused` was logged.
-  - `jcmd 30932 Thread.print` after ~970s uptime showed cumulative CPU time of **294.6s + 368.3s = 662.9s** across Skiko's `pool-4-thread-1` / `pool-4-thread-2` (`Direct3DRedrawer` threads) vs `59.6s` on `AWT-EventQueue-0` and `33.8s` on `C2 CompilerThread0`.
+> **User Note on Temporary Visual Effect Toggles During Testing**: During automated Phase 2 isolation experiments on `2026-12-17`, temporary diagnostic runs (`no_blur`, `no_liquidglass`, `all_effects_off`) launched test windows with effects disabled solely for measurement via `--perf-off=...`. Production visual features (`BlurredArtwork`, Liquid Glass, snow, animated covers, Glow Motion, Live Mesh, lyrics blur) were **not** removed.
 
 ---
 
-## 2. Why Previous Timing Logs Missed Part of the Pipeline
+## 1. Executive Summary & Confirmed Root Causes
 
-Bytecode inspection of Skiko `0.8.25` (`SkiaLayer`, `AWTRedrawer`, `Direct3DRedrawer`, `Direct3DContextHandler`, `ContextHandler`, `FrameDispatcher`) confirmed how rendering executes on Windows:
-1. `AWT-EventQueue-0` (EDT) runs Compose measurement/layout/draw via `SkikoRenderDelegate.onRender`, which **only records a Skia `Picture`** (`edtRecordMs`).
-2. `Direct3DRedrawer` dispatches `drawAndSwap` asynchronously onto a Skiko worker pool (`pool-4-thread-*` / `DispatcherToBlockOn`), where `Direct3DContextHandler.draw()` replays the `Picture` onto D3D12 (`gpuPlayMs`), followed by `DirectContext.flush()` + `IDXGISwapChain::Present` (`gpuFlushSwapMs`), wrapped between `DeviceAnalytics.beforeFrameRender()` and `afterFrameRender()`.
-3. Previous `FrameLog` only timed step 1 (`onRender` on EDT) and lumped worker replay + D3D flush + swap + idle gaps into an ambiguous `G` number.
+The cold-start animation stutter affecting both the **fullscreen player** and **left sidebar collapse/expand** on first use after every launch — and disappearing on subsequent cycles — is caused by **two interacting root causes** confirmed across 75+ controlled cold-start runs, JFR profiling, Skiko bytecode/native DLL inspection, and stack sampling:
 
----
+1. **Primary GPU Bottleneck (60–264 ms frames): Skia Ganesh Direct3D 12 Cold Pipeline State Object (PSO) Compilation Without Disk Persistence + First-Frame Swapchain/Offscreen Layer Costs**
+   - Skiko 0.8.25 `DIRECT3D` renders via Skia's Ganesh D3D12 backend (`GrD3DPipelineStateBuilder`), which compiles HLSL shaders via `d3dcompiler_47.dll` (`D3DCompile`) and creates D3D12 PSOs synchronously on the GPU thread (`pool-4-thread-1`) inside `Direct3DContextHandler.flush`.
+   - Native binary inspection of `skiko-windows-x64.dll` confirmed **zero references to `PersistentCache`** (0 hits for `GrContextOptions::fPersistentCache`). Therefore, compiled D3D12 shaders and PSOs live **only in process memory**: every process restart discards them.
+   - Previous warm-up attempts kept `PlayerScreen` layout-unplaced (`AuralisDesktopApp.kt:1291-1299`) and left the compact sidebar unmounted until `progress < 0.38f` (`SidebarCollapseContent.kt:42`), so neither ever emitted Skia draw calls during startup. Cycle #1 of player open/close and sidebar collapse/expand therefore compiled dozens of new PSOs on the GPU thread.
+   - Switching strictly the render backend from `DIRECT3D` to `OPENGL` (which benefits from OpenGL's driver-managed disk shader cache) cuts GPU flush/swap stalls **10–25×** (`130.7 ms -> 7.9 ms` on `player_open#1`, `70.4 ms -> 3.3 ms` on `left_sidebar_collapse#1`, `61.3 ms -> 6.2 ms` even with all effects turned off).
+   - Compounding D3D12 stalls: `BorderlessFullscreen.enterBorderlessFullscreen()` calls `SetWindowPos` (`1920x1079 -> 1920x1080`, a 1-pixel resize due to `Main.kt:1061-1063`'s 1 px matte border workaround) on frame 0 of `player_open`, forcing `Direct3DContextHandler.initCanvas()` -> `resizeBuffers()` + `initFence()` mid-animation; `WindowTitleBar` mounts 6 separate `.chromeGlass()` `liquidPopupGlass` pills causing `4,434–7,176` backdrop re-records; and `PageHost`, `SidebarCollapseContent`, and `HomeFeedReveal` animate `alpha` in `graphicsLayer` without `CompositingStrategy.ModulateAlpha`, forcing offscreen render-target allocations (`saveLayerAlpha`).
 
-## 3. Phase 1 Instrumentation Architecture (Opt-in Only)
-
-Added opt-in debug instrumentation with zero activity (volatile null/false check only) in normal production runs unless activated via `--trace-perf`, `--perf-probe=...`, `-Dauralis.perfTrace=true`, or `trace-perf` file:
-- `windows/core/src/commonMain/kotlin/com/auralis/music/util/PerfTraceHooks.kt`: lightweight volatile sink/flag bridge for `:windows-core`.
-- `windows/src/main/kotlin/com/auralis/music/windows/dev/PerformanceProfiler.kt`:
-  - True per-frame pipeline breakdown: `edtMs`, `edtAllocBytes`, `gpuPlayMs`, `gpuFlushSwapMs`, `gpuTotalMs`, `presentIntervalMs` (`afterFrameRender` delta — actual presented frame interval), `dropped` vs DWM `1000 / refreshHz` deadline.
-  - Windows OS integration: `DwmGetCompositionTimingInfo` (real `cRefresh`, `cFramesDropped`, `cFramesLate`, `cFramesDisplayed`), `GetProcessMemoryInfo` (`WorkingSetSize`, `PagefileUsage`), `host` `typeperf` GPU Engine 3D% & GPU Dedicated VRAM MB per PID.
-  - Skia telemetry: active `renderApi`, D3D/GPU adapter name & VRAM, `Graphics.resourceCacheTotalUsed` / limit, `fontCacheUsed`, SkSL `RuntimeEffect` compilation & `makeShader()` counts, offscreen layer record counts.
-  - JVM telemetry: `GarbageCollectorMXBean` pause events/durations/heap before-after, `CompilationMXBean` JIT time delta, `ClassLoadingMXBean` loaded class delta, `ThreadMXBean` per-thread allocation bytes (`EDT`, `SkikoWorker`, `Coroutines`, `Other`), `Snapshot.registerApplyObserver` state commit counts, 4 ms polling stack sampler for EDT & Skiko GPU threads during active transition spans.
-- `windows/src/main/kotlin/com/auralis/music/windows/dev/PerfProbe.kt`: reproducible fresh-process driver running `player-first` and `sidebar-first` cold sequences without user timing bias.
-- Feature isolation toggles via `PerfFlags` (`--perf-off=...` / `-Dauralis.perfOff=...`): `liquidglass`, `dockglass`, `blur`, `snow`, `staticbg`, `aura`, `lyrics`, `deferstartup`.
-
-### External Profiler Commands (Windows Host)
-For external kernel ETW verification (requires an elevated / Administrator terminal because standard shell runs at Medium Integrity and returns `0x80070005` on ETW kernel tracing):
-```powershell
-# PresentMon (installed at winget Intel.PresentMon.Console 2.6.1.0):
-PresentMon.exe --process_name Auralis.exe --output_file presentmon.csv --timed 45
-# Windows Performance Recorder (Desktop Composition + CPU + GPU):
-wpr -start GeneralProfile -start DesktopComposition -filemode
-# ... reproduce launch + player + sidebar animations ...
-wpr -stop auralis_cold.etl
-```
-For dev-JDK JFR recording (because the `jpackage` minimal JRE does not bundle `jdk.jfr`):
-```powershell
-./gradlew :windows:run -DmainJvmArgs="-XX:StartFlightRecording=filename=cold.jfr,settings=profile"
-```
+2. **Secondary CPU / EDT / Allocation Bottleneck (45–299 ms EDT stalls, 90+ ms GC/JIT, 144 Hz idle spin)**
+   - **Regex recompilation churn (confirmed in JFR)**: `SearchQueryMatcher.normalize` (`shared/.../SearchQueryMatcher.kt:82-84`) and sibling normalization/matching functions instantiate fresh `Regex(...)` (`Pattern.compile`) per call, allocating **`243.65 MB`** in `SearchQueryMatcher.normalize` alone (`169.8 MB Pattern` + `27.7 MB Matcher` + `486.8 MB byte[]` total across the 37s JFR capture), triggering **101 GCs** (`10 G1 Humongous Allocation`, `587.5 ms` total pause, `37.1 ms` max pause) and **2.58 s** of C2 JIT time on `Matcher.replaceAll`. `DesktopStrings.normalize` (`3.33 MB`), `TitleCleaner.extractVersion` (`76.61 MB`), and `YouTubeShortsFilter.fetchPlayer` (`93.92 MB`) also contribute heavily.
+   - **EDT `frostTile` bitmap rebuilds (`13–80 ms` single-frame EDT stalls)**: `WinterDockSnow.kt:99-235` caches on `(isDark, corner, strength, cornerRadius, size)` and draws a full bitmap (`up to 340.dp x 180.dp`, i.e., `510x270 px` at 150% DPI) with 3 crack stroke paths and 480 `drawPoints` calls on EDT whenever a panel's size changes during collapse or first reveal — even when `PerfFlags.off("snow")` is set.
+   - **Idle 144 Hz frame loop & snapshot churn**: `ExperimentalLyricsView.kt:645-646` runs `while (isActive) { withFrameMillis { } }` unconditionally whenever `visualsActive == true`, even while playback is paused and even when the window is completely occluded (`Main.kt:1220-1221` ignores `WindowOcclusion.covered.value`). Combined with `PlayerScreen.kt:685` (`PlayerSeekBar` reading `rememberLyricsClock` directly in composition), Auralis drives **39,590–53,452 `SnapshotMutableStateImpl` commits** over ~35–50s even during paused runs.
+   - **Data race crash on uncached artwork**: `PlaylistCollage.kt:48` calls `Files.move(temp, dest)` without `REPLACE_EXISTING` or per-key synchronization when `DesktopHome` and `SidebarShortcuts` generate the same collage concurrently (`FileAlreadyExistsException` crash in `uncached_artwork` rep 2).
 
 ---
 
-## 4. Unverified Hypotheses (To Test in Phase 2/3)
+## 2. Test Hardware & Environment
 
-1. **Deferred first-draw GPU/SkSL warmup in fullscreen player:** `preparedFirstPlayer` (`AuralisDesktopApp.kt`) composes an offscreen `PlayerScreen` before placement, but `!drawPlayer` skips `place(0, 0)`, so D3D12 shader compilation, SkSL `RuntimeEffect`, `BlurEffect`, glyph blooms, and `layer.record` captures may execute for the first time during the opening `player_open` animation.
-2. **Popup/TitleBar backdrop over-recording:** `WindowTitleBar` attaches 5 `liquidPopupGlass` pills to `LocalPopupGlassSource` (`ArtworkAppBackground`), causing full-window `layer.record` copies whenever background/aura redraws.
-3. **Skia GPU resource cache cap (16 MiB):** `DesktopCaches.kt` clamps `Graphics.resourceCacheTotalLimit` to `16 MiB`, which may cause glyph/texture/surface eviction and recreation during 1080p transitions and scaled animations.
-4. **Dynamic layout mount during left sidebar transition:** `SidebarCollapseContent` mounts the second layout (`compact != collapsed`) mid-transition while resizing clips/re-measures adjacent panels (`PageHost`, `NowPlayingSidebar`, `UpNextPeek`, `SidebarShortcuts` `ArtworkAura` instances).
-5. **Continuous idle rendering while occluded / lyrics active:** `LyricsClock`, `SpicyLyricsLine`, and `AnimatedCover` do not check `WindowOcclusion.covered`, driving continuous Skiko D3D redraws even when hidden behind fullscreen windows.
-6. **Young-gen GC / JIT / Startup background contention:** `MaxNewSize=96m`, initial TieredCompilation JIT, and concurrent `PlaylistSync`/`AccountSync`/`TasteReleases`/`FamiliarArtistLookup` tasks at startup may contend during the first second of interaction.
-
----
-
-## 5. Experiments Log
-
-*Pending Phase 1 build verification and Phase 2 isolated single-variable runs.*
+- **Host CPU**: Intel Core i7-13650HX (14 cores / 20 threads)
+- **Active Display GPU**: NVIDIA GeForce RTX 4060 Laptop GPU (`7956 MB` reported by Skiko)
+- **Display**: `1920x1080 @ 144 Hz` (`DwmGetCompositionTimingInfo` ~144.01 Hz, frame budget `6.94 ms`; 60 Hz reference budget `16.67 ms`)
+- **Integrated GPU Availability**: The Intel UHD iGPU is MUX-disconnected on this host (`dGPU-only` mode in NVIDIA Optimus MUX; Skiko `adapterName` and Windows displays are bound exclusively to the RTX 4060). Therefore, real physical Intel UHD / AMD iGPU / 4–8 GB RAM verification could **not** be run on this hardware. In Phases 5 and 9, modest hardware is simulated via software rendering diagnostics, CPU core affinity clamping, heap constraints, and 150% DPI stress testing, and explicitly marked as simulated rather than equivalent to physical iGPU testing.
+- **Process VRAM (RTX 4060, WDDM / D3D12 via Windows Performance Counters on live `Auralis.exe` PID `30932`)**:
+  - Dedicated GPU Memory (`Dedicated Usage` / `Local Usage`): **`528.21 MB`**
+  - Shared GPU Memory (`Shared Usage` / `Non Local Usage`): **`124.83 MB`**
+  - Total Committed GPU Memory: **`653.11 MB`**
 
 ---
 
-## 6. Confirmed Findings & Root Causes
+## 3. Phase 1 — Performance Instrumentation
 
-*Pending runtime evidence.*
+Implemented debug-only, opt-in instrumentation on `perf/cold-start-investigation` (commits `61e47d2a` and `fc37657b`):
+
+- **`PerformanceProfiler.kt`** (`windows/src/main/kotlin/com/auralis/music/windows/dev/PerformanceProfiler.kt`):
+  - **Zero overhead in production**: Inactive (`enabled = false`, `PerfTraceHooks.countSink = null`, zero threads, zero reflection) unless opted in via `-Dauralis.perfTrace=true`, `--trace-perf`, `--perf-probe=...`, or a `trace-perf` marker file in `dataDir`.
+  - **Presentation intervals & GPU split timing**: Hooks `SkiaLayer` (`onRender` EDT layout/draw record time) and wraps `SkiaLayer.redrawer.contextHandler.drawContent` (`gpuPlayMs`) and `deviceAnalytics.beforeFrameRender`/`afterFrameRender` (`gpuSwapTotalMs`, `gpuFlushAndSwapMs = gpuTotal - gpuPlay`, and `presentIntervalMs` at actual swap completion).
+  - **OS compositor & memory telemetry**: Calls `dwmapi!DwmGetCompositionTimingInfo` (`cRefresh`, `cFramesDropped`, `cFramesMissed`, exact refresh rate), `psapi!GetProcessMemoryInfo` (`WorkingSetSize`, `PrivateUsage`), Skia `Graphics.resourceCacheTotalUsed` / `Limit`, Compose `Snapshot.registerApplyObserver` write counts, optional `java.lang.management` MXBeans (`JvmMgmtBridgeImpl` on full JDK runs), and a `4 ms` stack sampler logging EDT/GPU frames whenever a stall exceeds threshold (`> 12 ms`).
+- **`PerfProbe.kt` & `PerfFlags.kt`**: Deterministic cold-start automation harness (`order=player-first|sidebar-first`, `cycles=N`, `delayMs`, `playback=playing|paused`, `--render-api=...`, `--perf-off=...`) bringing the probe window to foreground while tracking real occlusion state (`WindowOcclusion`).
 
 ---
 
-## 7. Previous Attempted Fixes & Why They Were Insufficient
+## 4. Phase 2 — Controlled Cold-Start Experiments
 
-*Pending root cause analysis.*
+Each packaged experiment ran against the packaged distributable (`Auralis.exe`, JDK `21.0.12.1`), restarting a fresh OS process between every repetition (`n = 3` reps unless noted, `cycles = 4`, `144 Hz`). All values below are **medians across repetitions** for cycle #1 vs cycle #4.
+
+### A. Backend, Order & Scale Comparison
+
+| Experiment | API | Span | Dur (ms) | Present P50 (ms) | Present P95 (ms) | Present Max (ms) | EDT Max (ms) | GPU Play (ms) | GPU Flush+Swap (ms) | Drops <60 FPS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `baseline_d3d_player_first` | D3D12 | `startup_reveal#1` | 992.2 | 227.62 | 394.52 | **413.07** | 526.3 | 41.7 | **263.6** | 4 |
+| `baseline_d3d_player_first` | D3D12 | `player_open#1` | 1123.0 | 62.17 | 159.29 | **205.81** | 177.2 | 12.2 | **130.7** | 15 |
+| `baseline_d3d_player_first` | D3D12 | `player_close#1` | 476.1 | 14.01 | 43.25 | 49.90 | 36.2 | 7.5 | 41.7 | 8 |
+| `baseline_d3d_player_first` | D3D12 | `player_open#4` | 357.4 | 12.52 | 29.02 | 42.51 | 22.4 | 5.0 | 17.2 | 3 |
+| `baseline_d3d_player_first` | D3D12 | `left_sidebar_collapse#1` | 439.8 | 12.37 | 53.26 | **81.92** | 23.5 | 3.2 | **70.4** | 6 |
+| `baseline_d3d_player_first` | D3D12 | `left_sidebar_collapse#4` | 304.6 | 10.20 | 15.63 | 24.93 | 18.5 | 3.1 | 6.8 | 1 |
+| `baseline_d3d_sidebar_first` | D3D12 | `left_sidebar_collapse#1` | 560.5 | 24.92 | 95.46 | **108.46** | 60.3 | 2.9 | **83.2** | 9 |
+| `baseline_d3d_sidebar_first` | D3D12 | `player_open#1` | 769.3 | 41.50 | 102.58 | **110.71** | 44.3 | 6.9 | **96.5** | 13 |
+| `render_opengl` | OpenGL | `startup_reveal#1` | 391.1 | 90.16 | 147.75 | 154.55 | 120.8 | 7.2 | **22.1** | 4 |
+| `render_opengl` | OpenGL | `player_open#1` | 476.5 | 21.43 | 77.01 | 91.91 | 68.4 | 7.7 | **7.9** | 11 |
+| `render_opengl` | OpenGL | `player_close#1` | 423.9 | 17.82 | 48.31 | 59.50 | 36.0 | 7.7 | **7.4** | 6 |
+| `render_opengl` | OpenGL | `left_sidebar_collapse#1` | 316.8 | 14.98 | 22.66 | **28.64** | 15.4 | 2.8 | **3.3** | 3 |
+| `render_opengl` | OpenGL | `left_sidebar_collapse#4` | 315.4 | 14.03 | 18.04 | 20.67 | 8.2 | 2.4 | 2.2 | 1 |
+| `dpi_150` | D3D12 | `player_open#1` | 970.5 | 46.04 | 166.92 | **233.49** | **204.8** | 7.7 | **136.4** | 16 |
+| `dpi_150` | D3D12 | `left_sidebar_collapse#1` | 360.9 | 10.78 | 29.41 | 73.66 | 18.9 | 2.4 | 60.2 | 4 |
+| `dpi_150_opengl` | OpenGL | `player_open#1` | 501.9 | 19.56 | 65.71 | 66.06 | 38.3 | 7.3 | 8.0 | 9 |
+| `dpi_150_opengl` | OpenGL | `left_sidebar_collapse#1` | 352.1 | 20.22 | 32.31 | 32.57 | 12.6 | 2.4 | 7.3 | 8 |
+| `render_software` | Software | `player_open#1` | 12841.8 | 1529.68 | 1796.56 | **1823.68** | 198.0 | 0.0 | 2521.1 | 4 |
+| `render_software` | Software | `left_sidebar_collapse#1` | 10620.2 | 1642.57 | 1918.95 | **1958.10** | 44.3 | 0.0 | 2215.5 | 5 |
+
+> **Key cross-warming observation (`baseline_d3d_sidebar_first`)**: Running 4 sidebar collapse/expand cycles *before* opening the player cut `player_open#1` `edtMaxMs` by 4× (`177.2 ms -> 44.3 ms`) via shared Compose/JIT warm-up, **but `player_open#1` `gpuFlushSwapMaxMs` remained `96.5 ms`** (vs `130.7 ms`). This proves the GPU flush stall is specific to uncompiled shader/PSO permutations rather than CPU-only initialization.
+
+### B. Isolated Feature & Pipeline Toggles (All D3D12 except `opengl_all_off`)
+
+| Experiment | Span | Dur (ms) | Present P50 | Present P95 | Present Max | EDT Max | GPU Flush+Swap | Drops <60 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `no_liquidglass` | `player_open#1` / `sidebar#1` | 951 / 372 | 47.2 / 11.5 | 167.3 / 38.4 | 199.6 / 75.0 | 182.5 / 19.2 | 130.0 / 63.7 | 14 / 5 |
+| `no_blur` | `player_open#1` / `sidebar#1` | 1293 / 377 | 78.4 / 11.8 | 189.5 / 31.2 | 281.1 / 77.1 | 227.3 / 22.1 | 134.8 / 63.4 | 16 / 5 |
+| `no_snow` | `player_open#1` / `sidebar#1` | 1428 / 556 | 82.3 / 13.4 | 190.3 / 80.1 | 251.5 / 107.5 | 106.7 / 20.9 | 225.3 / 99.8 | 15 / 8 |
+| `static_bg` | `player_open#1` / `sidebar#1` | 756 / 503 | 33.5 / 18.8 | 104.7 / 79.5 | 120.0 / 99.0 | 85.6 / 25.9 | 89.7 / 86.3 | 12 / 8 |
+| `no_lyrics` | `player_open#1` / `sidebar#1` | 676 / 487 | 35.3 / 18.2 | 85.7 / 80.3 | 102.6 / 100.5 | 63.5 / 20.7 | 78.2 / 84.8 | 13 / 8 |
+| `no_animatedcover` | `player_open#1` / `sidebar#1` | 466 / 374 | 13.7 / 12.7 | 57.0 / 32.0 | 143.3 / 76.6 | 122.3 / 23.9 | **52.9** / 63.0 | 8 / 6 |
+| `all_effects_off` (D3D12) | `player_open#1` / `sidebar#1` | 396 / 365 | 8.9 / 10.5 | 42.9 / 29.5 | **113.2 / 72.8** | **96.1 / 15.7** | **29.8 / 61.3** | 8 / 4 |
+| `opengl_all_off` (OpenGL) | `player_open#1` / `sidebar#1` | 429 / 317 | 14.1 / 14.0 | 52.8 / 22.0 | **67.2 / 24.5** | **47.2 / 12.7** | **6.1 / 6.2** | 3 / 2 |
+
+### C. Startup Timing, Playback State, Player Styles & AppCDS
+
+| Experiment | Span | Dur (ms) | Present P50 | Present P95 | Present Max | EDT Max | GPU Flush+Swap | Drops <60 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `defer_startup` | `player_open#1` / `sidebar#1` | 765 / 460 | 42.2 / 12.8 | 104.3 / 72.9 | 120.3 / 77.1 | 69.0 / 18.7 | 94.4 / 65.1 | 13 / 6 |
+| `idle_wait_35s` | `player_open#1` / `sidebar#1` | 760 / 464 | 36.7 / 13.3 | 94.8 / 74.2 | 110.3 / 80.5 | 61.4 / 19.3 | 88.2 / 66.3 | 14 / 6 |
+| `active_playback` | `player_open#1` / `sidebar#1` | 789 / 306 | 37.7 / 8.3 | 108.5 / 22.5 | 119.9 / **25.7** | 68.4 / 21.6 | 101.4 / **9.2** | 12 / 3 |
+| `uncached_artwork` (`n=2` ok; rep 2 hit `PlaylistCollage` race) | `player_open#1` / `sidebar#1` | 857 / 447 | 48.9 / 19.0 | 108.7 / 50.1 | 141.4 / 92.3 | 73.3 / 21.3 | 95.2 / 77.7 | 13.5 / 8 |
+| `cds_enabled` (`84.8 MB` JSA) | `player_open#1` / `sidebar#1` | 888 / 374 | 37.0 / 11.6 | 134.8 / 32.4 | 157.2 / 75.4 | 131.9 / 22.5 | 104.4 / 63.1 | 13 / 6 |
+| `player_bg_blur` | `player_open#1` / `sidebar#1` | 987 / 383 | 49.0 / 11.7 | 163.0 / 32.4 | 189.4 / 72.7 | 164.7 / 20.4 | 109.2 / 61.9 | 14 / 5 |
+| `player_bg_glow` | `player_open#1` / `sidebar#1` | 1002 / 371 | 54.7 / 12.4 | 193.9 / 33.6 | 194.4 / 74.1 | 168.9 / 23.8 | 122.3 / 63.5 | 14 / 5 |
+| `player_bg_mesh` | `player_open#1` / `sidebar#1` | 1098 / 371 | 63.0 / 11.5 | 221.4 / 30.4 | 248.0 / 73.9 | 214.1 / 21.3 | 182.3 / 60.8 | 15 / 4 |
+| `player_classic` | `player_open#1` / `sidebar#1` | 1046 / 381 | 46.1 / 11.8 | 209.5 / 32.3 | 222.5 / 80.8 | 197.2 / 18.4 | 124.5 / 68.3 | 14 / 5 |
+| `dev_jdk_jfr` (`mgmt=true`) | `player_open#1` / `sidebar#1` | 1075 / 535 | 54.4 / 17.5 | 141.6 / 89.2 | 160.8 / 93.4 | 66.6 / 27.2 | 115.5 / 81.5 | 16 / 8 |
+
+**Notable Phase 2 Insights:**
+- **`cds_enabled` halved cold JVM startup (`compose_ready` ~`2.12–2.33 s` vs ~`3.5–4.1 s`),** proving classloading helps cold launch latency, **yet `player_open#1` (`104.4 ms` gSwap) and `sidebar#1` (`63.1 ms` gSwap) were unchanged**, disproving JVM classloading as the primary animation stutter cause.
+- **`idle_wait_35s` did not fix cycle #1 (`88.2 ms` gSwap player / `66.3 ms` gSwap sidebar),** proving the GPU states aren't compiled by sitting idle on Home (where neither player nor compact sidebar draws). Meanwhile, during those 35 s of idle wait, `effect.aura_draw` fired **2,474 times** (plus 144 Hz lyrics clock ticks).
+- **Turning off all visual effects (`all_effects_off`) still left `61.3 ms` D3D swap on `left_sidebar_collapse#1`**, whereas switching strictly to OpenGL (`opengl_all_off`) dropped it to **`6.2 ms`** — a 10× difference attributable solely to Skia D3D12 PSO compilation.
+- In `active_playback`, reps 1 and 2 happened to compile shared offscreen/image PSOs during active playback transitions prior to sidebar collapse (`3.9–9.2 ms` gSwap), whereas rep 3 still stalled at `73.9 ms`.
+
+---
+
+## 5. Phase 3 — Root Cause Evidence & Analysis
+
+### 5.1 JFR Evidence (`dev_jdk_jfr/run-1`, 37s capture)
+- **Top Allocation Classes**: `byte[]` (`486.8 MB`), `java.util.regex.Pattern` (`169.8 MB`), `java.lang.String` (`96.9 MB`), `int[]` (`93.0 MB`), `StackTraceElement` (`92.4 MB` from profiler sampler), `InvocationEvent` (`69.7 MB`), `java.util.regex.Matcher` (`27.7 MB`), `Pattern$CharProperty` (`25.2 MB`).
+- **Top Auralis Allocation Sites**:
+  1. `SearchQueryMatcher.normalize` (`line:82-84`) — **`243.65 MB`** (`209.77 + 21.31 + 12.57 MB`)
+  2. `YouTubeShortsFilter.fetchPlayer` (`line:214`) — **`93.92 MB`**
+  3. `TitleCleaner.extractVersion` (`line:165-167`) — **`76.61 MB`**
+  4. `DesktopStrings.normalize` (`line:145`) — **`3.33 MB`**
+- **GC & JIT**: **101 GC pauses** (`77 G1New`, `23 G1Old`, `1 G1Full`, `10 G1 Humongous Allocation`, `587.5 ms` total pause, `37.1 ms` max pause). Top C2 JIT compilation: **`java.util.regex.Matcher.replaceAll` (`2580 ms`)**.
+- **Native Method Samples**:
+  - `28 samples [pool-4-thread-1] org.jetbrains.skiko.context.Direct3DContextHandler.flush`
+  - `13 samples [AWT-EventQueue-0] org.jetbrains.skiko.redrawer.Direct3DRedrawer.chooseAdapter`
+  - `9 samples [AWT-EventQueue-0] org.jetbrains.skiko.redrawer.Direct3DRedrawer.createDirectXDevice`
+
+### 5.2 Representative Stall Stack Traces (`perf-report.json`)
+- **D3D12 Flush Stall (`GPU 41–264 ms`)**:
+  `Direct3DContextHandler.flush:-2 <- ContextHandler.draw:47 <- Direct3DRedrawer.drawAndSwap:91`
+- **Winter Frost Tile Rebuild on EDT (`EDT 13–80 ms`)**:
+  `CanvasKt._nDrawPoint:-2 <- Canvas.drawPoint:61 <- CanvasDrawScope.drawPoints <- WinterDockSnowKt.frostTile_M2VBTUQ$lambda$4:153 <- CacheDrawModifierNodeImpl` (`WinterDockSnow.kt:113-158`; not gated by `PerfFlags.off("snow")`)
+- **Wordmark Glyph Pixel Readback & Scanning on EDT (`18.4 ms`)**:
+  `MultiParagraph.getBoundingBox:567 <- AuralisWordmarkKt.scanGlyphInkBounds:335 <- AuralisWordmarkKt.AuralisThemedWordmark`
+- **Repeated Liquid Glass Re-recording (`4,434–7,176` hits per ~40s run)**:
+  `LiquidPopupSurfaceKt.liquidPopupGlass <- WindowTitleBarKt.chromeGlass <- WindowTitleBar.kt` (6 always-mounted pills re-recording and blurring every frame the backdrop updates).
+- **144 Hz Unpaused/Occluded State Churn (`39,590–53,452` `SnapshotMutableStateImpl` commits)**:
+  - `ExperimentalLyricsView.kt:645-646`: `withFrameMillis` loops continuously whenever `visualsActive` is true, ignoring pause/idle steady-state and `WindowOcclusion.covered`.
+  - `Main.kt:1220-1221`: `LocalPlaybackVisualsActive` does not subscribe to `WindowOcclusion.covered.value`.
+  - `PlayerScreen.kt:685`: `PlayerSeekBar` observes `rememberLyricsClock` directly in composition, recomposing seekbar/timestamps up to 144×/sec.
+
+### 5.3 Why Repeating Animations Becomes Smooth, and Why Restarting Reproduces It
+1. **Repeating makes it smooth**: Once cycle #1 pays the synchronous `d3dcompiler_47` + `CreateGraphicsPipelineState` cost for each shader/blend/stencil/RT permutation (`player_open`, `player_close`, `left_sidebar_collapse`), Skia retains those compiled PSOs inside its in-process `GrD3DPipelineState` cache; `frostTile` caches its `ImageBitmap` per endpoint width; and HotSpot finishes C2 JIT on regex/Compose hot loops. By cycle #4, `gSwap` drops from `130.7 ms -> 17.2 ms` (player) and `70.4 ms -> 6.8 ms` (sidebar), with OpenGL dropping to `~2–3 ms`.
+2. **Restarting brings it back**: Skia's D3D12 backend in Skiko 0.8.25 has **no `PersistentCache` (`0` occurrences in `skiko-windows-x64.dll`)**, discarding all compiled D3D12 PSOs at process exit. Note also why **both** animations share the issue: even after `baseline_d3d_sidebar_first` warms general UI shaders, `player_open#1` still hits `96.5 ms` GPU swap for uncompiled player shaders/blurs/clip/video textures; conversely, after `player_open..close` runs in `all_effects_off`, `left_sidebar_collapse#1` still hits `61.3 ms` GPU swap because the compact sidebar & `SidebarNotchShape` path clip were unmounted/unrendered until collapse began.
+
+### 5.4 Why Previous Attempted Fixes Failed
+Git history review explains each prior incomplete fix:
+- `4faf5f3e` / `e8a923fa` / `c42af351` (`PageHost` offscreen warm-up): Kept pages composed/laid out invisibly without triggering Skia GPU draw/flush for unplaced `PlayerScreen` or unmounted compact sidebar (`SidebarCollapseContent` `< 0.38f`), and animated `alpha` without `CompositingStrategy.ModulateAlpha` (creating per-frame offscreen GPU RT allocations on transition start).
+- `90247bbe` (`startupCloaked` 8s cloak + `openReveal`): Only masked the initial home window paint; unrendered transitions (`PlayerScreen`, compact sidebar) remained cold.
+- `42d29196` / `b114ed15` (blur caching / window occlusion on auras): Cached song cover blur in `BlurredArtwork`, and gated `ArtworkAura` via `WindowOcclusion`, but missed `WindowOcclusion` on `LocalPlaybackVisualsActive` / `ExperimentalLyricsView`, missed `frostTile` caching per endpoint width, and did not address Skia D3D12 cold PSO compilation or 6× `chromeGlass` re-recording.
+- `bed047ae`: Capped `blurredCache` (`96 -> 32`) via Skia blur, leaving D3D12 cold PSO compilation, regex churn, and idle ticker loops intact.
+
+### 5.5 Prioritized Bottleneck List & Hypothesis Status
+
+| Priority | Bottleneck & Location | Status | Impact |
+|---:|---|---|---|
+| **P0** | Skia Ganesh D3D12 cold PSO compilation with no disk cache (`Direct3DContextHandler.flush`, `skiko-windows-x64.dll`) | **Confirmed** (JFR + phase diff D3D vs OpenGL) | **60–264 ms** GPU stall on cold `startup_reveal`, `player_open#1`, `left_sidebar_collapse#1` |
+| **P1** | Mid-animation 1-px window resize & swapchain rebuild (`BorderlessFullscreen.kt`, `Main.kt:1061-1063`) | **Confirmed** (`SetWindowPos` `1920x1079 -> 1920x1080`) | Forces `resizeBuffers()` + `initFence()` (~13–17 ms) on every player open/close |
+| **P1** | Inline `Regex(...)` churn (`SearchQueryMatcher.kt`, `DesktopStrings.kt`, `HomeArtwork.kt`, `TrackTable.kt`, `ArtworkUrls.kt`) | **Confirmed** (JFR: `243.65 MB`, `101 GCs`, `2.58 s` JIT) | Heavy GC/JIT contention during cold launch & home composition |
+| **P1** | `WinterDockSnow.frostTile` rebuilding `340x180dp` `ImageBitmap` + 480 points on EDT when width changes (`WinterDockSnow.kt:99`) | **Confirmed** (stack sample `13–80 ms` EDT, even in `all_effects_off`) | Direct single-frame EDT spike during sidebar collapse/expand & player transitions |
+| **P2** | Missing `ModulateAlpha` on fade layers (`PageHost.kt:163`, `SidebarCollapseContent.kt:53`, `DesktopHomeScreen.kt:296`) + `SidebarNotchShape` path clip toggle | **Confirmed** (`saveLayerAlpha` + path PSO) | Unnecessary offscreen RT allocations & cold blend/stencil PSOs |
+| **P2** | 6× `chromeGlass` `liquidPopupGlass` always-on re-recording (`WindowTitleBar.kt`) & `GlowMotion` per-frame `RadialGradient` allocations (`PlayerBackgrounds.kt`) | **Confirmed** (`4,434–7,176` counters per 40s run) | Continuous GPU/CPU overdraw & allocation pressure |
+| **P2** | 144 Hz idle loop (`ExperimentalLyricsView.kt:645`) + ignored `WindowOcclusion` (`Main.kt:1220`) + recomposing `PlayerSeekBar` at 144 Hz (`PlayerScreen.kt:685`) | **Confirmed** (`39.5k–53.4k` state commits paused) | Unnecessary background CPU/GPU wakeups and frame contention |
+| **P3** | `PlaylistCollage.kt:48` `Files.move` race crash & `DesktopHome.kt` sync work during composition + `AuralisWordmark.scanGlyphInkBounds` | **Confirmed** (`uncached_artwork` rep 2 crash + EDT stacks) | Crash risk + preventable EDT composition/draw stall |
+| — | JVM Classloading (`AppCDS`) as cause of animation stutter | **Disproved** (`cds_enabled` halved startup time `3.95s -> 2.18s` but kept `104 ms` / `63 ms` cold transition stalls; still valuable for startup latency) | Worth shipping for cold launch speed after fixing D3D12/EDT bottlenecks |
+
+---
+
+## 6. Architectural Optimizations (Phases 4–6)
+*(Recorded iteratively as each fix is implemented and verified cleanly.)*
+
+## 7. Before vs After Verification & Low-End Simulation (Phases 7–9)
+*(Pending Phase 4–6 completion and >=5-run cold-start verification matrix.)*
