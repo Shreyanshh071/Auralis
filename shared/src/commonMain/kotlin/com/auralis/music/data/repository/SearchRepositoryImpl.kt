@@ -1,6 +1,7 @@
 package com.auralis.music.data.repository
 
 import com.auralis.music.data.network.InnerTubeClient
+import com.auralis.music.data.network.ContentLocale
 import com.auralis.music.data.network.SearchSuggestionsClient
 import com.auralis.music.data.remote.InvidiousApi
 import com.auralis.music.data.remote.PipedApi
@@ -44,12 +45,15 @@ class SearchRepositoryImpl(
     private data class FinishedSearch(val timeMs: Long, val results: SearchResults)
     private val finishedSearches = java.util.concurrent.ConcurrentHashMap<String, FinishedSearch>()
 
-    override fun cachedSearch(query: String): SearchResults? =
-        finishedSearches[query.trim().lowercase()]?.takeIf { System.nanoTime() / 1_000_000 - it.timeMs < FINISHED_SEARCH_TTL_MS }?.results
+    private fun finishedSearchKey(query: String) =
+        "${query.trim().lowercase()}|${ContentLocale.hl()}|${ContentLocale.gl()}"
 
-    private fun rememberFinished(query: String, results: SearchResults) {
+    override fun cachedSearch(query: String): SearchResults? =
+        finishedSearches[finishedSearchKey(query)]?.takeIf { System.nanoTime() / 1_000_000 - it.timeMs < FINISHED_SEARCH_TTL_MS }?.results
+
+    private fun rememberFinished(key: String, results: SearchResults) {
         if (finishedSearches.size >= 32) finishedSearches.entries.minByOrNull { it.value.timeMs }?.let { finishedSearches.remove(it.key, it.value) }
-        finishedSearches[query.lowercase()] = FinishedSearch(System.nanoTime() / 1_000_000, results)
+        finishedSearches[key] = FinishedSearch(System.nanoTime() / 1_000_000, results)
     }
 
     /** The release-card lookups started early for the song most likely to become the top result. */
@@ -83,6 +87,7 @@ class SearchRepositoryImpl(
     override suspend fun search(query: String, onResults: (SearchResults) -> Unit): SearchResults = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext SearchResults()
+        val cacheKey = finishedSearchKey(trimmed)
         // A recent search shows straight away and refreshes quietly: no previews or half-built
         // results replace it, only the refreshed result at the end.
         val cached = cachedSearch(trimmed)
@@ -184,7 +189,7 @@ class SearchRepositoryImpl(
                 if (next == null) {
                     if (waitMs > 0 && previewDueMs() <= 0) {
                         previewsShown = true
-                        searchPreview(trimmed, received).takeIf { it.isNotEmpty() }?.let(emit)
+                        searchPreview(trimmed, received, coreRequests[3].getCompletedOrNull()).takeIf { it.isNotEmpty() }?.let(emit)
                         continue
                     }
                     break
@@ -195,7 +200,7 @@ class SearchRepositoryImpl(
                     firstUsefulNs = System.nanoTime()
                     previewsShown = true
                 }
-                if (previewsShown) searchPreview(trimmed, received).takeIf { it.isNotEmpty() }?.let(emit)
+                if (previewsShown) searchPreview(trimmed, received, coreRequests[3].getCompletedOrNull()).takeIf { it.isNotEmpty() }?.let(emit)
             }
             if (received.size == coreRequests.size && received.all { it.isEmpty() } && received.any { it.requestFailed }) {
                 throw IOException("Search could not reach the music service")
@@ -211,7 +216,9 @@ class SearchRepositoryImpl(
             val generalResults = core[3]
 
             val cardTrack = (generalResults.topResult as? SearchTopResult.SongResult)?.track
-            val allSongs: List<Track> = (officialSongs + generalResults.songs + suggestionSongs + listOfNotNull(cardTrack)).distinctBy { it.id }
+            val allSongs = (mergeSongResults(officialSongs, generalResults.songs) + suggestionSongs + listOfNotNull(cardTrack))
+                .distinctBy { it.id }
+            val videoIds = generalResults.videos.mapTo(hashSetOf()) { it.id }
             val allAlbums: List<PlaylistResult> = (officialAlbums + generalResults.albums + generalResults.playlists.filter { it.id.startsWith("MPRE") }).distinctBy { it.id }
 
             // 1. Partition matched songs and supplementary recommendations
@@ -528,7 +535,14 @@ class SearchRepositoryImpl(
                 }
                 if (artistPlays > topPlays) resolvedTopResult = SearchTopResult.ArtistResult(namedArtist)
             }
-            val runnerUp = selectAlsoMatching(trimmed, resolvedTopResult, featuredRanking, albumCounts)
+            val providerTop = generalResults.topResult
+            if (providerTop != null) resolvedTopResult = providerTop
+            val runnerUp = if (providerTop != null) {
+                selectMostPlayedExactTrack(trimmed, providerTop, allSongs)
+                    ?.let { SearchTopResult.SongResult(upgradeTrackThumb(it)) }
+            } else {
+                selectAlsoMatching(trimmed, resolvedTopResult, featuredRanking, albumCounts)
+            }
             val runnerUpAlbumPlays = (runnerUp as? SearchTopResult.AlbumResult)?.let { albumCounts[it.album.id] }
                 ?: (resolvedTopResult as? SearchTopResult.AlbumResult)?.let { albumCounts[it.album.id] } ?: 0L
 
@@ -816,7 +830,7 @@ class SearchRepositoryImpl(
             // Searching an artist ("radiohead") means their songs, most played first, not uploads
             // that only mention the name in their title ("Radiohead - Creep // Español + Lyrics").
             val searchedArtist = (resolvedTopResult as? SearchTopResult.ArtistResult)?.artist
-            val orderedSongs = if (searchedArtist == null) finalSongsWithAlbums else {
+            val rankedSongs = if (searchedArtist == null) finalSongsWithAlbums else {
                 val norm = SearchQueryMatcher.normalize(searchedArtist.name)
                 val byArtist = { t: Track ->
                     com.auralis.music.domain.recommendations.SimilarSeedPlanner.splitArtistCredit(t.artist)
@@ -831,10 +845,13 @@ class SearchRepositoryImpl(
                     .distinctBy { SearchQueryMatcher.normalize(AlbumMetadataResolver.cleanTrackTitle(it.title)) }
                 ownSongs + finalSongsWithAlbums.filterNot { song -> ownSongs.any { it.id == song.id } }
             }
+            val enrichedById = rankedSongs.associateBy { it.id }
+            val orderedSongs = (generalResults.songs.map { enrichedById[it.id] ?: it } + rankedSongs)
+                .distinctBy { it.id }.filterNot { it.id in videoIds }
 
             return SearchResults(
                 topResult = resolvedTopResult,
-                recommendations = finalRecommendations.filterNot { rec -> orderedSongs.any { it.id == rec.id } },
+                recommendations = finalRecommendations.filterNot { rec -> rec.id in videoIds || orderedSongs.any { it.id == rec.id } },
                 songs = orderedSongs,
                 albums = finalAlbums,
                 artists = finalArtists,
@@ -846,7 +863,8 @@ class SearchRepositoryImpl(
                 albumPlays = runnerUpAlbumPlays,
                 albumPlayCounts = albumCounts,
                 requestFailed = requestFailed,
-                releaseTypes = knownReleaseTypes
+                releaseTypes = knownReleaseTypes,
+                videos = generalResults.videos
             )
             }
 
@@ -906,7 +924,7 @@ class SearchRepositoryImpl(
         com.auralis.music.util.Log.i(InnerTubeClient.SEARCH_LOG_TAG, "search '$trimmed' done in ${(System.nanoTime() - startedNs) / 1_000_000}ms" +
             (if (cached != null) " (cached result shown first)" else "") + "; failed=${fresh.requestFailed}; " +
             timings.entries.sortedBy { it.key }.joinToString { "${it.key}=${it.value}" })
-        if (!fresh.requestFailed) rememberFinished(trimmed, fresh)
+        if (!fresh.requestFailed) rememberFinished(cacheKey, fresh)
         // A refresh that lost a request never replaces a complete earlier result.
         if (fresh.requestFailed && cached != null) cached else fresh
     }

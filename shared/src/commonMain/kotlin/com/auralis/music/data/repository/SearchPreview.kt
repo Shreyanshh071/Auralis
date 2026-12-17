@@ -6,7 +6,7 @@ import com.auralis.music.domain.recommendations.SimilarSeedPlanner
 import com.auralis.music.domain.search.SearchQueryMatcher
 
 /** Rank only metadata already received. Extra lookups must never delay the first visible result. */
-fun searchPreview(query: String, sources: List<SearchResults>): SearchResults {
+fun searchPreview(query: String, sources: List<SearchResults>, generalResults: SearchResults? = null): SearchResults {
     val candidates = sources.flatMap { it.songs + listOfNotNull((it.topResult as? SearchTopResult.SongResult)?.track) }
         .distinctBy { it.id }
     val (songs, recommendations) = SearchQueryMatcher.partitionResults(candidates, query)
@@ -17,7 +17,7 @@ fun searchPreview(query: String, sources: List<SearchResults>): SearchResults {
     val exactAlbum = albums.firstOrNull { SearchQueryMatcher.normalize(it.title) == SearchQueryMatcher.normalize(query) }
     val topSong = songs.firstOrNull()
     val exactSong = topSong?.let { SearchQueryMatcher.evaluateMatch(it, query)?.tier == SearchQueryMatcher.MatchTier.EXACT_TITLE } == true
-    val top = when {
+    val top = generalResults?.topResult ?: when {
         exactSong -> SearchTopResult.SongResult(topSong!!)
         exactArtist != null -> SearchTopResult.ArtistResult(exactArtist)
         exactAlbum != null -> SearchTopResult.AlbumResult(exactAlbum)
@@ -39,7 +39,14 @@ fun searchPreview(query: String, sources: List<SearchResults>): SearchResults {
     val album = (top as? SearchTopResult.AlbumResult)?.album ?: track?.takeIf {
         !it.albumId.isNullOrBlank() && !AlbumMetadataResolver.needsResolving(it.album, it.title)
     }?.let { PlaylistResult(it.albumId!!, it.album!!, thumbnail = it.thumbnail.ifBlank { null }, author = it.artist) }
-    return SearchResults(topResult = top, songs = songs, recommendations = recommendations, albums = albums,
+    val videos = generalResults?.videos.orEmpty()
+    val videoIds = videos.mapTo(hashSetOf()) { it.id }
+    val orderedSongs = (generalResults?.songs.orEmpty() + songs).distinctBy { it.id }.filterNot { it.id in videoIds }
+    val runnerUp = generalResults?.topResult?.let { providerTop ->
+        selectMostPlayedExactTrack(query, providerTop, candidates)?.let { SearchTopResult.SongResult(it) }
+    }
+    return SearchResults(topResult = top, runnerUp = runnerUp, songs = orderedSongs,
+        recommendations = recommendations.filterNot { rec -> rec.id in videoIds || orderedSongs.any { it.id == rec.id } }, albums = albums,
         artists = artists, primaryArtist = artist, primaryAlbum = album,
-        playlists = sources.flatMap { it.playlists }.distinctBy { it.id }, isComplete = false)
+        playlists = sources.flatMap { it.playlists }.distinctBy { it.id }, isComplete = false, videos = videos)
 }

@@ -27,9 +27,10 @@ data class SearchResults(
     // Release id -> "single" / "ep" / "album" as YouTube Music labels it, so a song row can say
     // "Single" or name its album even when the album shares the song's title.
     val releaseTypes: Map<String, String> = emptyMap(),
-    val isComplete: Boolean = true
+    val isComplete: Boolean = true,
+    val videos: List<Track> = emptyList()
 ) {
-    fun isEmpty(): Boolean = topResult == null && rankedMatches.isEmpty() && songs.isEmpty() && albums.isEmpty() && recommendations.isEmpty() && artists.isEmpty() && playlists.isEmpty() && primaryArtist == null && primaryAlbum == null
+    fun isEmpty(): Boolean = topResult == null && rankedMatches.isEmpty() && songs.isEmpty() && albums.isEmpty() && recommendations.isEmpty() && artists.isEmpty() && playlists.isEmpty() && videos.isEmpty() && primaryArtist == null && primaryAlbum == null
     fun isNotEmpty(): Boolean = !isEmpty()
 
     /**

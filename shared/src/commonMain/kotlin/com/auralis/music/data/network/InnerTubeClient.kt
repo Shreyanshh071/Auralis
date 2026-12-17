@@ -19,14 +19,17 @@ open class InnerTubeClient(
 ) {
     private data class CachedSearch(val timeMs: Long, val results: SearchResults)
     private val recentSearches = java.util.concurrent.ConcurrentHashMap<String, CachedSearch>()
-    private fun cachedSearch(query: String, params: String?): SearchResults? =
-        recentSearches[query.lowercase() + "|" + params.orEmpty()]?.takeIf {
+    private fun searchCacheKey(query: String, params: String?, context: JSONObject): String =
+        "${query.lowercase()}|${params.orEmpty()}|$context"
+
+    private fun cachedSearch(key: String): SearchResults? =
+        recentSearches[key]?.takeIf {
             System.nanoTime() / 1_000_000 - it.timeMs < 60_000L
         }?.results
-    private fun rememberSearch(query: String, params: String?, results: SearchResults): SearchResults {
+    private fun rememberSearch(key: String, results: SearchResults): SearchResults {
         if (results.isNotEmpty()) {
             if (recentSearches.size >= 48) recentSearches.entries.minByOrNull { it.value.timeMs }?.let { recentSearches.remove(it.key, it.value) }
-            recentSearches[query.lowercase() + "|" + params.orEmpty()] = CachedSearch(System.nanoTime() / 1_000_000, results)
+            recentSearches[key] = CachedSearch(System.nanoTime() / 1_000_000, results)
         }
         return results
     }
@@ -110,10 +113,11 @@ open class InnerTubeClient(
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext SearchResults()
 
-        cachedSearch(trimmed, params)?.let { return@withContext it }
+        val requestBody = createWebRemixContext(trimmed, params)
+        val key = searchCacheKey(trimmed, params, requestBody.getJSONObject("context"))
+        cachedSearch(key)?.let { return@withContext it }
         val startedNs = System.nanoTime()
         try {
-            val requestBody = createWebRemixContext(trimmed, params)
             val request = Request.Builder()
                 .url("$YT_MUSIC_API/search?prettyPrint=false")
                 .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -122,7 +126,7 @@ open class InnerTubeClient(
                 .build()
 
             val body = client.searchBody(request, 15_000L)
-            rememberSearch(trimmed, params, parseYtMusicSearchResults(JSONObject(body)))
+            rememberSearch(key, parseYtMusicSearchResults(JSONObject(body)))
         } catch (e: Exception) {
             kotlin.coroutines.coroutineContext.ensureActive()
             // Which of the four searches failed, how long it waited and why ("Some results could
@@ -137,15 +141,17 @@ open class InnerTubeClient(
     open suspend fun searchLive(query: String, params: String? = null): SearchResults = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext SearchResults()
-        cachedSearch(trimmed, params)?.let { return@withContext it }
+        val requestBody = createWebRemixContext(trimmed, params)
+        val key = searchCacheKey(trimmed, params, requestBody.getJSONObject("context"))
+        cachedSearch(key)?.let { return@withContext it }
         try {
             val request = Request.Builder()
                 .url("$YT_MUSIC_API/search?prettyPrint=false")
-                .post(createWebRemixContext(trimmed, params).toString().toRequestBody(JSON_MEDIA_TYPE))
+                .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .header("Referer", "https://music.youtube.com/")
                 .header("Origin", "https://music.youtube.com")
                 .build()
-            rememberSearch(trimmed, params, parseYtMusicSearchResults(JSONObject(client.searchBody(request, 15_000L))))
+            rememberSearch(key, parseYtMusicSearchResults(JSONObject(client.searchBody(request, 15_000L))))
         } catch (e: Exception) {
             // Query cancellation must propagate so abandoned requests cannot publish results.
             kotlin.coroutines.coroutineContext.ensureActive()
@@ -1579,6 +1585,7 @@ open class InnerTubeClient(
     fun parseYtMusicSearchResults(root: JSONObject): SearchResults {
         var topResult: SearchTopResult? = null
         val songs = mutableListOf<Track>()
+        val videos = mutableListOf<Track>()
         val albums = mutableListOf<PlaylistResult>()
         val artists = mutableListOf<Artist>()
         val playlists = mutableListOf<PlaylistResult>()
@@ -1591,7 +1598,9 @@ open class InnerTubeClient(
                 ?.optJSONObject("tabRenderer")
                 ?.optJSONObject("content")
                 ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents") ?: JSONArray()
+                ?.optJSONArray("contents")
+                ?: root.optJSONObject("contents")?.optJSONObject("sectionListRenderer")?.optJSONArray("contents")
+                ?: JSONArray()
 
             for (i in 0 until sectionList.length()) {
                 val section = sectionList.optJSONObject(i)
@@ -1604,7 +1613,7 @@ open class InnerTubeClient(
                     val cardContents = cardShelf.optJSONArray("contents") ?: JSONArray()
                     for (j in 0 until cardContents.length()) {
                         cardContents.optJSONObject(j)?.optJSONObject("musicResponsiveListItemRenderer")?.let {
-                            parseMusicListItem(it, songs, artists, albums, playlists)
+                            parseMusicListItem(it, songs, artists, albums, playlists, videos)
                         }
                     }
                 }
@@ -1614,9 +1623,7 @@ open class InnerTubeClient(
                     val shelfContents = shelf.optJSONArray("contents") ?: JSONArray()
                     for (j in 0 until shelfContents.length()) {
                         val item = shelfContents.optJSONObject(j)?.optJSONObject("musicResponsiveListItemRenderer")
-                        if (item != null) {
-                            parseMusicListItem(item, songs, artists, albums, playlists)
-                        }
+                        if (item != null) parseMusicListItem(item, songs, artists, albums, playlists, videos)
                     }
                 }
                 // Current general search wraps each result in itemSectionRenderer rather than
@@ -1624,8 +1631,15 @@ open class InnerTubeClient(
                 val items = section?.optJSONObject("itemSectionRenderer")?.optJSONArray("contents")
                 if (items != null) {
                     for (j in 0 until items.length()) {
-                        items.optJSONObject(j)?.optJSONObject("musicResponsiveListItemRenderer")?.let {
-                            parseMusicListItem(it, songs, artists, albums, playlists)
+                        val row = items.optJSONObject(j)
+                        row?.optJSONObject("musicResponsiveListItemRenderer")?.let {
+                            parseMusicListItem(it, songs, artists, albums, playlists, videos)
+                        }
+                        val nested = row?.optJSONObject("musicShelfRenderer")?.optJSONArray("contents") ?: continue
+                        for (k in 0 until nested.length()) {
+                            nested.optJSONObject(k)?.optJSONObject("musicResponsiveListItemRenderer")?.let {
+                                parseMusicListItem(it, songs, artists, albums, playlists, videos)
+                            }
                         }
                     }
                 }
@@ -1639,7 +1653,8 @@ open class InnerTubeClient(
             songs = songs,
             albums = albums,
             artists = artists,
-            playlists = playlists
+            playlists = playlists,
+            videos = videos.distinctBy { it.id }
         )
     }
 
@@ -1768,7 +1783,8 @@ open class InnerTubeClient(
         songs: MutableList<Track>,
         artists: MutableList<Artist>,
         albums: MutableList<PlaylistResult> = mutableListOf(),
-        playlists: MutableList<PlaylistResult> = mutableListOf()
+        playlists: MutableList<PlaylistResult> = mutableListOf(),
+        videos: MutableList<Track>? = null
     ) {
         val flexColumns = item.optJSONArray("flexColumns") ?: return
         val col0Runs = flexColumns.optJSONObject(0)
@@ -2008,22 +2024,27 @@ open class InnerTubeClient(
         } else if (!videoId.isNullOrBlank()) {
             // Podcast episodes ("Episode • Sep 17 • Show") are not songs.
             if (itemType == "episode" || itemType == "podcast") return
-            if (songs.none { it.id == videoId }) {
-                songs.add(
-                    Track(
-                        id = videoId,
-                        title = TitleCleaner.cleanTitle(title),
-                        artist = cleanArtist,
-                        album = cleanAlbum,
-                        albumId = albumIdStr,
-                        duration = durationSec,
-                        thumbnail = thumbUrl,
-                        views = viewsStr,
-                        source = TrackSource.YOUTUBE,
-                        artists = ArtistRuns.forItem(col1Runs, title)
-                    )
-                )
+            val track = Track(
+                id = videoId,
+                title = TitleCleaner.cleanTitle(title),
+                artist = cleanArtist,
+                album = cleanAlbum,
+                albumId = albumIdStr,
+                duration = durationSec,
+                thumbnail = thumbUrl,
+                views = viewsStr,
+                source = TrackSource.YOUTUBE,
+                artists = ArtistRuns.forItem(col1Runs, title)
+            )
+            val videoType = (navEndpoint?.optJSONObject("watchEndpoint") ?: itemNav?.optJSONObject("watchEndpoint"))
+                ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")
+            val isMusicVideo = videoType == "MUSIC_VIDEO_TYPE_OMV" || videoType == "MUSIC_VIDEO_TYPE_UGC"
+            if (itemType == "video" || (itemType != "song" && isMusicVideo)) {
+                videos?.add(track)
             }
+            if (songs.none { it.id == videoId }) songs.add(track)
         }
     }
 
@@ -2082,9 +2103,7 @@ open class InnerTubeClient(
         return JSONObject().apply {
             put("query", query)
             if (!params.isNullOrBlank()) put("params", params)
-            put("context", createClientContext().apply {
-                getJSONObject("client").put("hl", "en").put("gl", "US")
-            })
+            put("context", createClientContext(localizedLabels = true))
         }
     }
 
