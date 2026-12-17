@@ -36,7 +36,7 @@ import com.auralis.music.data.network.RecordingMatches
 class DesktopPlaybackController(
     private val player: VlcAudioPlayer,
     private val scope: CoroutineScope,
-    private val offlineFile: (String) -> java.io.File? = DEFAULT_OFFLINE,
+    private val offlineFile: (String) -> java.io.File? = { com.auralis.music.desktop.library.DesktopDownloads.instance.localFile(it) },
     volumeStore: com.auralis.music.util.KeyValueStore? = null,
     resolveJioSaavn: (suspend (Track) -> String?)? = null,
     resolveSoundCloud: (suspend (Track) -> String?)? = null,
@@ -85,9 +85,7 @@ class DesktopPlaybackController(
         } else null
     /** Stream lookups with their reasons; tests' plain resolvers are wrapped (null = unknown failure). */
     private val resolveDetailed: suspend (String, RequestPriority) -> ResolutionResult =
-        if (resolveStream === DEFAULT_RESOLVE) { id, priority ->
-            DesktopStreamResolver.resolveResult(id, priority, allowDirectStart = priority == RequestPriority.FOREGROUND)
-        }
+        if (resolveStream === DEFAULT_RESOLVE) { id, priority -> DesktopStreamResolver.resolveResult(id, priority) }
         else { id, _ ->
             resolveStream(id)?.let { ResolutionResult.Resolved(PlaybackResource.fromUrl(id, it)) }
                 ?: ResolutionResult.Failed(com.auralis.music.data.network.PlaybackFailure(com.auralis.music.data.network.FailureCategory.UNKNOWN, "resolve"))
@@ -455,10 +453,10 @@ class DesktopPlaybackController(
 
     /**
      * The current song's source, what YouTube said about it, and every source this intent already
-     * tried. [failureHandled] lets only one terminal event advance or replace the source.
+     * tried. [failureHandled] lets only one of the error and stall paths move the song on.
      */
     private class ActiveSource(val trackId: String, val source: AudioSource, val youtubeResult: ResolutionResult?,
-        val tried: Set<AudioSource>, val refusedItags: Set<Int> = emptySet(), val changedUpload: Boolean = false) {
+        val tried: Set<AudioSource>) {
         val failureHandled = java.util.concurrent.atomic.AtomicBoolean()
     }
     @Volatile private var activeSource: ActiveSource? = null
@@ -515,21 +513,25 @@ class DesktopPlaybackController(
                     return@launch
                 }
                 val expectedEnd = length.takeIf { it > 0L } ?: expectedDurationMs(track.duration)
-                if (streamEndedEarly(position, expectedEnd, hasUpstreamFailure = upstream != null)) {
+                if (expectedEnd - position > EARLY_END_MS) {
                     com.auralis.music.util.Log.w("DesktopPlayback", "${track.id} ended at ${position}ms of ${expectedEnd}ms")
                     recover(track, position, upstream)
                     return@launch
                 }
-                completeTrack(finishedSource)
+                if (roomControl != null) {
+                    if (_queue.value.hasNext) next()
+                } else {
+                    val q = _queue.value
+                    val withCurrentHeard = q.copy(listenedIndices = q.listenedIndices + q.index)
+                    val next = withCurrentHeard.afterFinished(_repeatMode.value)
+                    if (next != null) load(next) else autoRadio.request(advanceWhenLoaded = true)
+                }
             }
         }
         scope.launch {
             player.positionMs.collect { position ->
                 val track = _queue.value.current ?: return@collect
                 if (lengthTrackId.value != track.id || isTruncatedStream(track.duration, player.lengthMs.value)) return@collect
-                // Retire the bookmark when VLC reaches it even if no UI is reading the clock.
-                // A later interruption should resume where audio stopped, not at the old seek.
-                if (resumeAnchor != null) resumePosition()
                 val remaining = player.lengthMs.value - position
                 if (crossfadeSeconds > 0 && roomControl == null && _repeatMode.value != RepeatMode.ONE &&
                     player.state.value == VlcAudioPlayer.State.PLAYING && !_resolving.value && _queue.value.hasNext &&
@@ -558,23 +560,6 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun completeTrack(source: ActiveSource, stopStalledPlayer: Boolean = false) {
-        val q = _queue.value
-        if (source !== activeSource || q.current?.id != source.trackId ||
-            !source.failureHandled.compareAndSet(false, true)
-        ) return
-
-        if (stopStalledPlayer && player.state.value != VlcAudioPlayer.State.ENDED) player.stop()
-        if (roomControl != null) {
-            if (q.hasNext) next()
-            return
-        }
-
-        val withCurrentHeard = q.copy(listenedIndices = q.listenedIndices + q.index)
-        val next = withCurrentHeard.afterFinished(_repeatMode.value)
-        if (next != null) load(next) else autoRadio.request(advanceWhenLoaded = true)
-    }
-
     private fun skipTruncatedSource(track: Track, source: ActiveSource, position: Long, length: Long) {
         if (source !== activeSource || source.failureHandled.get()) return
         val detail = "${source.source.name.lowercase()} stream is ${length}ms for a ${track.duration}s track"
@@ -599,7 +584,7 @@ class DesktopPlaybackController(
                 com.auralis.music.data.network.FailureCategory.PLAYER, "playback"))
             return
         }
-        if (upstream.category != FailureCategory.MEDIA_FORBIDDEN && !upstream.category.networkWide && retriedTrackId != track.id &&
+        if (!upstream.category.networkWide && retriedTrackId != track.id &&
             budget?.tryTransition("re-resolve ${track.id} after ${upstream.category}") != false) {
             retriedTrackId = track.id
             DesktopStreamResolver.invalidate(track.id)
@@ -636,8 +621,6 @@ class DesktopPlaybackController(
         if (current != null && !current.failureHandled.compareAndSet(false, true)) return
         val position = (resumeAnchor?.takeIf { it.trackId == track.id }?.positionMs ?: positionMs).coerceAtLeast(0L)
         val from = current?.source ?: AudioSource.YOUTUBE
-        val interrupted = (current?.youtubeResult as? ResolutionResult.Resolved)?.resource
-        val duration = player.lengthMs.value.takeIf { it > 0L } ?: expectedDurationMs(track.duration)
         val tried = current?.tried.orEmpty() + from
         val youtubeResult = current?.youtubeResult?.takeIf { it !is ResolutionResult.Resolved } ?: ResolutionResult.Failed(failure)
         lengthTrackId.value = null
@@ -655,55 +638,6 @@ class DesktopPlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             _resolving.value = true
-            if (from == AudioSource.YOUTUBE || from == AudioSource.SOUNDCLOUD ||
-                (from == AudioSource.JIOSAAVN && AudioSource.YOUTUBE in tried)) {
-                val local = availableDownload(track)
-                if (local != null) {
-                    _resolving.value = false
-                    startSource(track, ActiveSource(track.id, AudioSource.OFFLINE, youtubeResult, tried + AudioSource.OFFLINE),
-                        local.file.absolutePath, position, intentBudget)
-                    return@launch
-                }
-            }
-            // A fresh link could not repair this byte range. Open a separate decoder stream
-            // for the next ranked encoding so no bytes from the two formats are mixed.
-            if (current != null && from == AudioSource.YOUTUBE && failure.category == FailureCategory.MEDIA_FORBIDDEN &&
-                interrupted?.itag != null && intentBudget != null && !intentBudget.exhausted &&
-                intentBudget.tryTransition("different audio format for ${track.id} after 403")
-            ) {
-                val refused = current.refusedItags + interrupted.itag
-                val fraction = if (duration > 0L) (position.toDouble() / duration).coerceIn(0.0, 1.0) else 0.0
-                val replacement = try {
-                    withContext(com.auralis.music.data.network.PlaybackIntentContext(intentBudget)) {
-                        if (resolveStream === DEFAULT_RESOLVE) {
-                            val result = DesktopStreamResolver.resolveOtherFormat(interrupted.videoId,
-                                DesktopStreamResolver.FormatRecovery(refused, fraction))
-                            if (current.changedUpload || result.category !in setOf(
-                                    FailureCategory.MEDIA_FORBIDDEN, FailureCategory.CONTENT_UNAVAILABLE
-                                )) result
-                            else recoverMatchingUpload(track, interrupted.videoId, fraction) ?: result
-                        } else resolveDetailed(interrupted.videoId, RequestPriority.FOREGROUND)
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    com.auralis.music.util.Log.w("DesktopPlayback", "Format recovery failed for ${track.id}: ${e.javaClass.simpleName}")
-                    null
-                }
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (activeSource !== current || _queue.value.current?.id != track.id) return@launch
-                if (replacement is ResolutionResult.Resolved &&
-                    (replacement.resource.videoId != interrupted.videoId || replacement.resource.itag !in refused)) {
-                    val differentUpload = replacement.resource.videoId != interrupted.videoId
-                    val startAt = resumeAnchor?.takeIf { it.trackId == track.id }?.positionMs ?: position
-                    com.auralis.music.util.Log.i("DesktopPlayback", "Resuming ${track.id} at ${startAt}ms on itag ${replacement.resource.itag} after ${interrupted.itag} was refused")
-                    _resolving.value = false
-                    startSource(track, ActiveSource(track.id, from, replacement, tried,
-                        if (differentUpload) emptySet() else refused, current.changedUpload || differentUpload),
-                        replacement.resource.url, startAt, intentBudget)
-                    return@launch
-                }
-            }
             if (from == AudioSource.LOSSLESS) {
                 val previous = com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(track.id)
                 if (previous != null && previous.remainingMuzoUrls.isNotEmpty()) {
@@ -750,21 +684,6 @@ class DesktopPlaybackController(
             com.auralis.music.util.Log.w("DesktopPlayback", "Switching ${track.id} from ${from.name.lowercase()} to ${alternate.source.name.lowercase()} at ${position}ms: $failure")
             startSource(track, ActiveSource(track.id, alternate.source, youtubeResult, tried + lookup.attempted), alternate.url, position, intentBudget)
         }
-    }
-
-    // A CDN refusal can affect every format of one upload. Keep this match local to
-    // playback so a temporary failure never changes the saved identity of the song.
-    private suspend fun recoverMatchingUpload(track: Track, failedId: String, fraction: Double): ResolutionResult? {
-        var result: ResolutionResult? = null
-        DesktopPlaybackMatch.alternative(track, failedId, rememberMatch = false) { candidate ->
-            if (result?.category?.networkWide == true || candidate == track.id ||
-                RecordingMatches.getMatchedVideoId(candidate) == failedId) return@alternative null
-            val resolved = DesktopStreamResolver.resolveOtherFormat(candidate,
-                DesktopStreamResolver.FormatRecovery(emptySet(), fraction))
-            result = resolved
-            resolved.url
-        }
-        return result
     }
 
     fun playSingle(track: Track) = playFrom(track, listOf(track), automatic = true)
@@ -1061,8 +980,10 @@ class DesktopPlaybackController(
         player.warmOutput()
         loadJob = scope.launch {
             _resolving.value = true
+            val download = offlineFile(track.id)?.takeIf { track.id !in brokenDownloads }
             val choice = try {
-                chooseStream(track, intentBudget)
+                if (download != null) Choice(AudioSource.OFFLINE, download.absolutePath, null, setOf(AudioSource.OFFLINE))
+                else chooseStream(track, intentBudget)
             } finally {
                 _resolving.value = false
             }
@@ -1082,37 +1003,28 @@ class DesktopPlaybackController(
 
     private val hasAlternates: Boolean get() = resolveJioSaavn != null || resolveSoundCloud != null
 
-    private fun availableDownload(track: Track): DownloadAudio? {
-        if (track.id in brokenDownloads) return null
-        if (offlineFile === DEFAULT_OFFLINE) return com.auralis.music.desktop.library.DesktopDownloads.instance.bestDownload(track.id)
-        val file = offlineFile(track.id) ?: return null
-        return DownloadAudio(file, averageKbps(file.length(), track.duration))
-    }
-
+    /**
+     * High quality gives a verified 320 kbps JioSaavn recording priority. On a miss, try the
+     * configured lossless sources and then YouTube. Hedge a slow YouTube lookup with other catalogs.
+     */
     private suspend fun chooseStream(
         track: Track,
         intentBudget: com.auralis.music.data.network.RequestBudget,
         tried: Set<AudioSource> = emptySet()
-    ): Choice {
-        val download = availableDownload(track) ?: return chooseOnline(track, intentBudget, tried)
-        val local = Choice(AudioSource.OFFLINE, download.file.absolutePath, null, tried + AudioSource.OFFLINE)
-        val quality = DesktopStreamResolver.quality
-        if (download.lossless || quality == AudioQuality.LOW || quality == AudioQuality.STANDARD ||
-            (resolveStream === DEFAULT_RESOLVE && !hasNetworkInterface())) return local
-        // Bound the wait for an upgrade when the network is unreachable.
-        val online = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
-            chooseOnline(track, intentBudget, tried, download)
-        } ?: return local
-        return if (online.url == null) local else online
-    }
-
-    private suspend fun chooseOnline(
-        track: Track,
-        intentBudget: com.auralis.music.data.network.RequestBudget,
-        tried: Set<AudioSource>,
-        download: DownloadAudio? = null
     ): Choice = kotlinx.coroutines.coroutineScope {
         val quality = DesktopStreamResolver.quality
+        if (tried.isEmpty() && quality == AudioQuality.HIGH && track.duration > 0L &&
+            track.title.isNotBlank() && RecordingMatch.artistNames(track).isNotEmpty()
+        ) {
+            val preferred = kotlinx.coroutines.withTimeoutOrNull(PREFERRED_JIOSAAVN_TIMEOUT_MS) {
+                resolvePreferredJioSaavn?.invoke(track)
+            }
+            if (preferred != null) {
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                com.auralis.music.util.Log.i("DesktopPlayback", "Selected JioSaavn 320 kbps for ${track.id}")
+                return@coroutineScope Choice(AudioSource.JIOSAAVN, preferred, null, setOf(AudioSource.JIOSAAVN))
+            }
+        }
         if (AudioSource.LOSSLESS !in tried && resolveLossless != null && quality != AudioQuality.LOW) {
             val resolved = try {
                 resolveLossless.invoke(track)
@@ -1129,39 +1041,7 @@ class DesktopPlaybackController(
             }
         }
         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
-        if (download != null && download.preferLocal(320)) {
-            return@coroutineScope Choice(AudioSource.OFFLINE, download.file.absolutePath, null, tried + AudioSource.OFFLINE)
-        }
-        if (AudioSource.JIOSAAVN !in tried && AudioSource.YOUTUBE !in tried &&
-            (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO) && track.duration > 0L &&
-            track.title.isNotBlank() && RecordingMatch.artistNames(track).isNotEmpty()
-        ) {
-            val preferred = try {
-                kotlinx.coroutines.withTimeoutOrNull(PREFERRED_JIOSAAVN_TIMEOUT_MS) {
-                    resolvePreferredJioSaavn?.invoke(track)
-                }
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                null
-            } catch (error: Exception) {
-                com.auralis.music.util.Log.w("DesktopPlayback", "JioSaavn quality lookup failed for ${track.id}: ${error.javaClass.simpleName}")
-                null
-            }
-            if (preferred != null) {
-                com.auralis.music.util.Log.i("DesktopPlayback", "Selected JioSaavn 320 kbps for ${track.id}")
-                return@coroutineScope Choice(AudioSource.JIOSAAVN, preferred, null, tried + AudioSource.JIOSAAVN)
-            }
-        }
         val youtubeTried = tried + AudioSource.YOUTUBE
-        if (download != null) {
-            val local = Choice(AudioSource.OFFLINE, download.file.absolutePath, null, tried + AudioSource.OFFLINE)
-            if (download.preferLocal(256)) return@coroutineScope local
-            val result = lookUpYouTube(track, intentBudget) as? ResolutionResult.Resolved ?: return@coroutineScope local
-            val resource = result.resource
-            val kbps = streamKbps(resource.url, resource.itag) ?: averageKbps(resource.contentLength, track.duration)
-            if (download.preferLocal(kbps)) return@coroutineScope local
-            return@coroutineScope Choice(AudioSource.YOUTUBE, resource.url, result, youtubeTried)
-        }
         val youtube = async { lookUpYouTube(track, intentBudget) }
         val quick = if (hasAlternates) kotlinx.coroutines.withTimeoutOrNull(HEDGE_AFTER_MS) { youtube.await() } else youtube.await()
         if (quick != null) {
@@ -1213,7 +1093,7 @@ class DesktopPlaybackController(
         player.setVolume(_volume.value)
         val local = when {
             source.source == AudioSource.OFFLINE -> url
-            source.source == AudioSource.YOUTUBE && intentBudget != null -> LocalStreamRelay.register(url, refresh = relayRefresh(track, source, intentBudget),
+            source.source == AudioSource.YOUTUBE && intentBudget != null -> LocalStreamRelay.register(url, refresh = relayRefresh(track, intentBudget),
                 tag = com.auralis.music.data.network.YouTubeTraffic.Tag(intentBudget.correlationId, "play", intentBudget))
             source.source == AudioSource.LOSSLESS &&
                 com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(track.id)?.headers?.isNotEmpty() == true ->
@@ -1294,12 +1174,10 @@ class DesktopPlaybackController(
      * How the relay gets a new link for [track] when YouTube stops serving the current one: only
      * while [track] is still the song playing, and only with the intent's recovery allowance.
      */
-    private fun relayRefresh(track: Track, source: ActiveSource, intentBudget: com.auralis.music.data.network.RequestBudget): (LocalStreamRelay.Refresh) -> String? = { refresh ->
-        if (_queue.value.current?.id != track.id || budget !== intentBudget || resolveStream !== DEFAULT_RESOLVE) null
-        else if (refresh.failure.category == FailureCategory.MEDIA_FORBIDDEN && intentBudget.transitionsLeft <= 1) null
+    private fun relayRefresh(track: Track, intentBudget: com.auralis.music.data.network.RequestBudget): (LocalStreamRelay.Refresh) -> String? = { refresh ->
+        if (_queue.value.current?.id != track.id) null
         else if (!intentBudget.tryTransition("fresh link for ${track.id} after ${refresh.failure.category}")) null
-        else DesktopStreamResolver.refreshBlocking((source.youtubeResult as? ResolutionResult.Resolved)?.resource?.videoId ?: track.id,
-            refresh.failedUrl, refresh.failure, intentBudget)
+        else DesktopStreamResolver.refreshBlocking(track.id, refresh.failedUrl, refresh.failure, intentBudget)
     }
 
     /**
@@ -1402,22 +1280,11 @@ class DesktopPlaybackController(
                 val resumeAt = if (lastPosition < 0) (resumeAnchor?.takeIf { it.trackId == track.id }?.positionMs ?: 0L) else position
                 val local = currentLocalUrl
                 val upstream = local?.let(LocalStreamRelay::failureFor)
-                val current = activeSource?.takeIf { it.trackId == track.id }
-                if (current == null || current.failureHandled.get()) return@launch
-                val length = player.lengthMs.value
-                if (lastPosition > 0 && lengthTrackId.value == track.id && upstream == null &&
-                    stalledAtTrackEnd(track.duration, length, position)
-                ) {
-                    com.auralis.music.util.Log.i("DesktopPlayback", "${track.id} finished after a near-end stall at ${position}ms (stream length ${length}ms)")
-                    completeTrack(current, stopStalledPlayer = true)
-                    return@launch
-                }
-
                 val stalled = upstream ?: com.auralis.music.data.network.PlaybackFailure(
                     com.auralis.music.data.network.FailureCategory.TRANSIENT, "playback", detail = "stalled")
                 com.auralis.music.util.Log.w("DesktopPlayback", "${track.id} stalled ${if (lastPosition < 0) "before starting" else "at ${position}ms"} ${upstream ?: ""}")
                 // Another catalog's stream: reopen it once, then the next source.
-                val source = current.source
+                val source = activeSource?.takeIf { it.trackId == track.id }?.source ?: AudioSource.YOUTUBE
                 if (source != AudioSource.YOUTUBE) {
                     if (local != null && reopenOnce(track, source, local, resumeAt, watch = false)) {
                         lastPosition = -1L
@@ -1428,7 +1295,7 @@ class DesktopPlaybackController(
                     return@launch
                 }
                 // YouTube refusing this network (or two recoveries already spent): other catalogs.
-                if (upstream?.category == FailureCategory.MEDIA_FORBIDDEN || upstream?.category?.networkWide == true || stallRetries >= 2) {
+                if ((upstream != null && upstream.category.networkWide) || stallRetries >= 2) {
                     switchSource(track, resumeAt, stalled)
                     return@launch
                 }
@@ -1465,16 +1332,20 @@ class DesktopPlaybackController(
         const val PREFERRED_JIOSAAVN_TIMEOUT_MS = 5_000L
         /** How long YouTube may take before the other catalogs are asked alongside it. */
         const val HEDGE_AFTER_MS = 8_000L
+        /** Audio left when a stream "finishes" that means it was cut short, not that it ended. */
+        const val EARLY_END_MS = 5_000L
         /** What a YouTube lookup canceled for being slow counts as, should every other source fail. */
         val SLOW_YOUTUBE: ResolutionResult = ResolutionResult.Failed(com.auralis.music.data.network.PlaybackFailure(
             com.auralis.music.data.network.FailureCategory.TRANSIENT, "resolve", detail = "slow"))
-        val DEFAULT_OFFLINE: (String) -> java.io.File? = { com.auralis.music.desktop.library.DesktopDownloads.instance.localFile(it) }
         val DEFAULT_RESOLVE: suspend (String) -> String? = { DesktopStreamResolver.resolve(it) }
     }
 
     /**
-     * Keep the queue at the current song if it was interrupted, or if the failure is temporary
-     * and could affect the next song as well. An unavailable track can still be skipped at startup.
+     * The song couldn't start. When YouTube is refusing this network (rate limit, verification,
+     * offline) or the attempt ran out of time or allowance, every song would fail alike: keep the
+     * queue, the song and its position, say why, and send nothing more until play is pressed.
+     * A failure specific to this song moves on as before (at most three in a row). [tried] names
+     * the sources that were asked, so the message can say the other catalogs couldn't help either.
      */
     private fun unavailable(track: Track, result: ResolutionResult, positionMs: Long, tried: Set<AudioSource> = emptySet()) {
         val failure = when (result) {
@@ -1483,32 +1354,24 @@ class DesktopPlaybackController(
             else -> return
         }
         val category = failure.category
-        if (!shouldHoldFailedPlayback(category, positionMs, isDeferred = result is ResolutionResult.Deferred)) {
-            return failed(track, failure, tried)
-        }
+        val keep = result is ResolutionResult.Deferred || category.networkWide ||
+            category == com.auralis.music.data.network.FailureCategory.TRANSIENT ||
+            category == com.auralis.music.data.network.FailureCategory.BUDGET_EXHAUSTED
+        if (!keep) return failed(track, failure, tried)
+        // A failed crossfade lookup can leave the outgoing song alive. Stop it so its
+        // eventual end event cannot advance the queue past the song we are holding.
+        player.stop()
         val wait = (result as? ResolutionResult.Deferred)?.retryInMs ?: YouTubeBackoff.retryInMs()
         com.auralis.music.util.Log.w("DesktopPlayback", "Holding ${track.id} at ${positionMs}ms: $failure ${budget ?: ""}")
-        pendingResumeMs = positionMs.takeIf { it > 0L }
+        pendingResumeMs = positionMs.coerceAtLeast(0L).takeIf { it > 0L }
         resumeAnchor = null
-        // Stop any audio left behind by a failed fallback. The saved position is already available
-        // to the playback clock when the player publishes its stopped state.
-        player.stop()
         val fallback = if (category == com.auralis.music.data.network.FailureCategory.VERIFICATION_CHALLENGE) {
             val videoId = RecordingMatches.getMatchedVideoId(track.id) ?: track.id
             videoId.takeIf(DesktopPlaybackMatch::isVideoId)?.let {
                 YouTubeFallback(track.id, it, positionMs.coerceAtLeast(0L) / 1000L)
             }
         } else null
-        val message = if (positionMs > 0L && category == FailureCategory.MEDIA_FORBIDDEN) {
-            "YouTube stopped serving audio for “${track.title}”. Your place is saved. Press play to retry."
-        } else if (positionMs > 0L && !category.networkWide &&
-            category != FailureCategory.TRANSIENT && category != FailureCategory.BUDGET_EXHAUSTED
-        ) {
-            "${messageFor(track, failure, wait, tried)} Your place is saved. Press play to retry."
-        } else {
-            messageFor(track, failure, wait, tried)
-        }
-        _errors.tryEmit(PlaybackError(message, fallback))
+        _errors.tryEmit(PlaybackError(messageFor(track, failure, wait, tried), fallback))
     }
 
     private fun failed(track: Track, failure: com.auralis.music.data.network.PlaybackFailure? = null, tried: Set<AudioSource> = emptySet()) {
@@ -1560,7 +1423,3 @@ class DesktopPlaybackController(
         }
     }
 }
-
-internal fun shouldHoldFailedPlayback(category: FailureCategory, positionMs: Long, isDeferred: Boolean): Boolean =
-    positionMs > 0L || isDeferred || category.networkWide ||
-        category == FailureCategory.TRANSIENT || category == FailureCategory.BUDGET_EXHAUSTED

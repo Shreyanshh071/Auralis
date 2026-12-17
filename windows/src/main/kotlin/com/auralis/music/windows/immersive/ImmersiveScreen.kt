@@ -116,8 +116,6 @@ import com.auralis.music.windows.player.PlayerBackdrop
 import com.auralis.music.windows.player.rememberPlayerLyricsAppearance
 import com.auralis.music.windows.player.rememberShownPosition
 import com.auralis.music.windows.search.DesktopArtwork
-import com.auralis.music.windows.player.QueuePreviews
-import com.auralis.music.windows.player.showPreviews
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import kotlin.math.abs
@@ -229,20 +227,14 @@ internal fun ImmersiveScreen(
                             }
                         }
                     }
-                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        val stack = queue.showPreviews && maxWidth < 1050.dp
-                        val inset = if (queue.showPreviews && !stack) 206.dp else 16.dp
-                        QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.TopCenter).padding(top = 7.dp),
-                            dockSource = dockBackdrop)
-                        CompositionLocalProvider(LocalPopupGlassSource provides dockBackdrop) {
-                            ImmersiveControls(
-                                track, view, onView, playback, displays, shownDisplays, thisDisplay, onToggleDisplay, onLeave,
-                                Modifier.padding(start = inset, end = inset, top = if (stack) 85.dp else 6.dp, bottom = 16.dp)
-                                    .hoverable(dockInteraction),
-                                artwork = highRes,
-                                onOpenInApp = onOpenInApp
-                            )
-                        }
+                    CompositionLocalProvider(LocalPopupGlassSource provides dockBackdrop) {
+                        ImmersiveControls(
+                            track, view, onView, playback, displays, shownDisplays, thisDisplay, onToggleDisplay, onLeave,
+                            Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)
+                                .hoverable(dockInteraction),
+                            artwork = highRes,
+                            onOpenInApp = onOpenInApp
+                        )
                     }
                 }
             }

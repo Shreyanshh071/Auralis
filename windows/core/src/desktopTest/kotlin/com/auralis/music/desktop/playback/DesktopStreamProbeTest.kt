@@ -69,18 +69,9 @@ class DesktopStreamProbeTest {
         assertFalse(DesktopStreamProbe.playable(-1))
     }
 
-    @Test fun onlyFreshDirectVisionOsLinksCanSkipTheProbe() {
-        val url = "https://edge.googlevideo.com/videoplayback?c=VISIONOS&clen=32768&expire=200"
-        assertEquals(true, PlaybackResource.canStartDirectly(url, nowMs = 100_000))
-        assertFalse(PlaybackResource.canStartDirectly(url, nowMs = 140_000))
-        assertFalse(PlaybackResource.canStartDirectly(url.replace("clen=32768", "clen=0"), nowMs = 100_000))
-        assertFalse(PlaybackResource.canStartDirectly(url.replace("VISIONOS", "IOS"), nowMs = 100_000))
-        assertFalse(PlaybackResource.canStartDirectly(url.replace("googlevideo.com", "example.com"), nowMs = 100_000))
-    }
-
     @Test fun playbackReusesTheProbeBytesWithoutAnotherUpstreamRequest() {
         val url = "$base/valid?clen=32768"
-        assertEquals(206, DesktopStreamProbe.check(client, url, "test", firstBlock = LocalStreamRelay::offerFirstBlock))
+        assertEquals(206, DesktopStreamProbe.check(client, url, "test", LocalStreamRelay::offerFirstBlock))
         val local = LocalStreamRelay.register(url)
         val connection = URL(local).openConnection() as HttpURLConnection
         connection.setRequestProperty("Range", "bytes=0-32767")

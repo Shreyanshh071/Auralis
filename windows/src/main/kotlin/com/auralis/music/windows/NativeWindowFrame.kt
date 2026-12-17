@@ -163,7 +163,6 @@ internal class NativeWindowFrame(private val window: Window, handle: Long,
                     root && (message == 0x00A1 || message == 0x00A3) && w.toInt() in CAPTION_BUTTONS -> {
                         // AWT has no native caption buttons (DefWindowProc would paint classic ones).
                         // Capture until release so dragging off a button cancels the click, like Windows.
-                        onCaptionPress?.let { java.awt.EventQueue.invokeLater(it) }
                         pressedButton = w.toInt()
                         hoverCaption(pressedButton)
                         nativeUser.getFunction("SetCapture").invokePointer(arrayOf(hwnd))

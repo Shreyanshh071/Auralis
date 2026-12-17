@@ -607,6 +607,7 @@ private fun DownloadSongCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (onAddToQueue != null) com.auralis.music.ui.components.TrackQueueShortcut(hovered, onAddToQueue)
                 com.auralis.music.ui.components.ArtworkCard(
                     url = entry.track.thumbnail.takeIf { it.isNotBlank() } ?: entry.coverUrl,
                     fallbackTrack = entry.track,
@@ -660,7 +661,6 @@ private fun DownloadSongCard(
                     }
                 }
 
-                if (onAddToQueue != null) com.auralis.music.ui.components.TrackQueueShortcut(hovered, onAddToQueue)
                 Box(
                     modifier = Modifier
                         .size(30.dp)

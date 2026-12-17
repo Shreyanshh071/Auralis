@@ -1,6 +1,5 @@
 package com.auralis.music.windows.player
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -18,49 +17,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.swing.Swing
 import kotlin.test.*
-
-class SidebarLyricsWheelRoutingTest {
-    @Test fun wheelOverLyricsStaysInLyricsWhileTheRestOfTheSidebarScrolls() {
-        val sidebar = ScrollState(0)
-        val lyrics = LazyListState()
-        val scene = ImageComposeScene(320, 320, coroutineContext = Dispatchers.Unconfined) {
-            Column(Modifier.fillMaxSize().desktopNestedVerticalScroll(sidebar)) {
-                Spacer(Modifier.height(64.dp))
-                LazyColumn(
-                    state = lyrics,
-                    modifier = Modifier.fillMaxWidth().height(160.dp).then(lyricsWheelScroll(lyrics) {})
-                ) {
-                    items(30) { Spacer(Modifier.height(48.dp)) }
-                }
-                Spacer(Modifier.height(400.dp))
-            }
-        }
-        try {
-            var frame = 0L
-            fun frames(count: Int) = repeat(count) { scene.render(frame++ * 16_666_667L).close() }
-            fun wheel(y: Float, delta: Float) = scene.sendPointerEvent(PointerEventType.Scroll, Offset(100f, y),
-                scrollDelta = Offset(0f, delta), timeMillis = frame * 1000 / 60, type = PointerType.Mouse)
-            frames(4)
-            wheel(140f, .5f)
-            frames(35)
-            assertTrue(lyrics.firstVisibleItemScrollOffset > 0)
-            val before = lyrics.firstVisibleItemScrollOffset
-            wheel(140f, 1f)
-            frames(35)
-            assertTrue(lyrics.firstVisibleItemIndex > 0 || lyrics.firstVisibleItemScrollOffset > before)
-            assertEquals(0, sidebar.value)
-            wheel(140f, 100f)
-            frames(50)
-            assertFalse(lyrics.canScrollForward)
-            wheel(140f, 1f)
-            frames(20)
-            assertEquals(0, sidebar.value, "Reaching the end of the lyrics must not scroll the sidebar")
-            wheel(32f, 1f)
-            frames(40)
-            assertTrue(sidebar.value > 0, "Wheel input outside the lyrics should still scroll the sidebar")
-        } finally { scene.close() }
-    }
-}
 
 class LyricsScrollBehaviourTest {
     @Test fun pausedLyricsReturnAfterIdleAndNewWheelInputImmediatelyInterruptsTheReturn() {

@@ -1,6 +1,5 @@
 package com.auralis.music.desktop.playback
 
-import com.auralis.music.domain.model.AudioQuality
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.test.Test
@@ -10,15 +9,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopSignedInStreamTest {
-    @Test
-    fun `premium browser lookup requires opt in and high or auto quality`() {
-        for (quality in AudioQuality.entries) {
-            assertEquals("", DesktopStreamResolver.premiumProfile(quality, false))
-            val supported = quality == AudioQuality.HIGH || quality == AudioQuality.AUTO
-            assertEquals(supported, DesktopStreamResolver.premiumProfile(quality, true).isNotEmpty())
-        }
-    }
-
     private val remix = DesktopSignedInStream.CLIENTS.first()
 
     @Test

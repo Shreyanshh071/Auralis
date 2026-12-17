@@ -128,14 +128,6 @@ fun BrowsePages(
                         isLoading = page.isLoading,
                         loadFailed = page.loadFailed,
                         onRetry = browse::retryArtist,
-                        artistMotion = {
-                            val visible by androidx.compose.runtime.remember(listState) {
-                                androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex == 0 }
-                            }
-                            if (visible && !reducedMotion) {
-                                com.auralis.music.windows.player.rememberArtistMotion(page.page.artist.name)
-                            } else null
-                        },
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         userPlaylists = libraryState.playlists,

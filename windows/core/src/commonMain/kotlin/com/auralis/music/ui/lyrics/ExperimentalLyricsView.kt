@@ -519,8 +519,7 @@ fun ExperimentalLyricsView(
     footerContent: (@Composable () -> Unit)? = null,
     track: Track? = null,
     standardLyricsBlur: Boolean = com.auralis.music.ui.theme.LocalAppearanceSettings.current.standardLyricsBlur,
-    showCredits: Boolean = true,
-    bottomInset: Dp = 12.dp
+    showCredits: Boolean = true
 ) {
     val lyricsUi = LocalLyricsUi.current
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
@@ -972,7 +971,7 @@ fun ExperimentalLyricsView(
             }
     }
 
-    Column(modifier.fillMaxSize().padding(bottom = bottomInset)) {
+    Column(modifier.fillMaxSize().padding(bottom = 12.dp)) {
     BoxWithConstraints(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier.weight(1f).fillMaxWidth()

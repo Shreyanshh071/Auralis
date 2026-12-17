@@ -39,8 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -126,7 +125,6 @@ internal fun PlayerScreen(
     stageChoice: StagePlaybackChoice,
     playerVisible: Boolean,
     drawControls: Boolean,
-    entranceProgress: () -> Float = { 1f },
     queueSongMenu: @Composable (Track, (() -> Unit)?, () -> Unit) -> Unit,
     onOpenArtist: (com.auralis.music.domain.model.Artist) -> Unit = {},
     onOpenAlbum: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {}
@@ -223,39 +221,25 @@ internal fun PlayerScreen(
         }
 
         if (drawControls) {
-        QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-            backdrop = glassBackdrop)
-        val contentBottomInset = if (queue.showPreviews) 96.dp else 32.dp
-        // Keep the lyrics footer close to the edge while clearing the 77.dp queue pills.
-        val lyricsBottomInset = if (queue.showPreviews) 88.dp else 8.dp
-        BoxWithConstraints(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 32.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 32.dp)) {
             val wide = maxWidth > 900.dp && prefs.bool("stagePlayer",true)
             val leftWidth = if (wide) maxWidth * 0.44f else maxWidth
             // Spicy Lyrics' layout: the cover with room around it, the seek bar under it, then
             // the title block; playback controls and volume appear on the cover while hovered.
-            val coverSize = minOf(leftWidth - 24.dp, maxHeight - contentBottomInset - 180.dp, 640.dp)
-                .coerceAtLeast(160.dp)
-            Row(Modifier.fillMaxSize().graphicsLayer {
-                // Let only the contents overshoot. The window edges and drag handle stay fixed.
-                val lift = (entranceProgress() - 1f).coerceIn(-.15f, .035f)
-                translationY = -lift * 220.dp.toPx()
-                scaleX = 1f + lift * .48f
-                scaleY = scaleX
-            }, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+            val coverSize = minOf(leftWidth - 24.dp, maxHeight - 180.dp, 640.dp).coerceAtLeast(160.dp)
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxHeight()
                         .then(if (wide) Modifier.width(leftWidth) else Modifier.weight(1f))
-                        .padding(bottom = contentBottomInset)
                 ) {
                     // Keep the tile solid for the start of the dissolve, while the stage underneath fills in.
                     stageTransition.AnimatedVisibility(visible = { !it }, enter = fadeIn(fade),
                         exit = fadeOut(tween(500, delayMillis = 120, easing = FastOutSlowInEasing))) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.offset(y = 12.dp)) {
+                            Box(Modifier.offset(y = 12.dp).layerBackdrop(seekArtwork)) {
                                 CoverWithControls(
-                                    artworkBackdrop = seekArtwork,
                                     playback = playback,
                                     track = track,
                                     artworkUrl = artworkUrl,
@@ -296,12 +280,10 @@ internal fun PlayerScreen(
                         if(prefs.bool("tabbedPlayer",true)) PlayerPanelTabs(panel, onSelect = onPanelChange)
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if (!prefs.bool("tabbedPlayer", true)) {
-                                Column(Modifier.fillMaxSize().padding(bottom = contentBottomInset)) {
-                                    Box(Modifier.weight(.65f)) { LyricsPanel(playback, lyrics, bottomInset = 0.dp) }
-                                    HorizontalDivider()
-                                    Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
-                                }
+                            if(!prefs.bool("tabbedPlayer",true)) Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(.65f)) {LyricsPanel(playback,lyrics)}
+                                HorizontalDivider()
+                                Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
                             } else PageHost(
                                 target = panel,
                                 motion = { _, _ -> PageMotion.Switch },
@@ -309,11 +291,8 @@ internal fun PlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             ) { visiblePanel ->
                                 when (visiblePanel) {
-                                    PlayerPanel.LYRICS -> LyricsPanel(
-                                        playback, lyrics, bottomInset = lyricsBottomInset
-                                    )
-                                    PlayerPanel.QUEUE -> QueueView(playback,
-                                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = contentBottomInset),
+                                    PlayerPanel.LYRICS -> LyricsPanel(playback, lyrics)
+                                    PlayerPanel.QUEUE -> QueueView(playback, Modifier.padding(horizontal = 16.dp),
                                         animateEntrance = false, songMenu = queueSongMenu)
                                 }
                             }
@@ -323,42 +302,17 @@ internal fun PlayerScreen(
             }
         }
 
-        // Gesture handling lives outside the moving layer so the pointer stays in window coordinates.
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(36.dp, 4.dp)
-            .background(Color.White.copy(alpha = .32f), RoundedCornerShape(2.dp)))
-
         IconButton(onClick = onClose, modifier = Modifier.padding(12.dp).align(Alignment.TopStart)) {
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = desktopText("Close player"), tint = Color.White, modifier = Modifier.size(32.dp))
         }
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(12.dp)
-                .frostedPlayerPill(glassBackdrop)
-                .padding(horizontal = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (track != null) key(track.id) {
-                var options by remember { mutableStateOf(false) }
-                IconButton(onClick = { options = true }) {
-                    Icon(Icons.Rounded.MoreHoriz, desktopText("Song options"), tint = Color.White)
-                }
-                com.auralis.music.windows.AnimatedModalSlot(options) { visible, finished ->
-                    CompositionLocalProvider(com.auralis.music.ui.components.LocalOptionsSheetHost provides { dismiss, content ->
-                        com.auralis.music.windows.library.OptionsMenuPopup(
-                            onDismiss = dismiss, visible = visible, onExitComplete = finished, content = content
-                        )
-                    }) {
-                        queueSongMenu(track, null) { options = false }
-                    }
-                }
-                PlaybackStatsButton(playback, track.id, Color.White)
-            }
+        Row(Modifier.padding(12.dp).align(Alignment.TopEnd)) {
+            if (track != null) PlaybackStatsButton(playback, track.id, Color.White)
             if (canvasStage && track != null && canvasPrefs.spotifyCanvas) {
                 val stageVideo = stageChoice.current(canvasPrefs, songVisual)
                 SongVisualMenu(track, songVisual, spotifyCanvasId, canvasPrefs, stageVideo, playerVisible)
             }
             IconButton(onClick = onImmersive) {
-                Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White)
+                Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White, modifier = Modifier.size(28.dp))
             }
         }
         }
@@ -386,7 +340,7 @@ private fun SongVisualMenu(
     }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Rounded.Movie, contentDescription = desktopText("Visual for this song"), tint = Color.White)
+            Icon(Icons.Rounded.MoreVert, contentDescription = desktopText("Visual for this song"), tint = Color.White)
         }
         // The same liquid-glass menu as the rest of the app (Device Sync's popup, the account menu).
         com.auralis.music.windows.GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -610,8 +564,7 @@ internal fun LyricsPanel(
     playback: DesktopPlaybackController,
     lyrics: DesktopLyricsController,
     showCredits: Boolean = true,
-    textScale: Float = 1f,
-    bottomInset: Dp = 12.dp
+    textScale: Float = 1f
 ) {
     val playerAppearance = rememberPlayerLyricsAppearance()
     val appearance = playerAppearance.copy(lyricsTextSize = playerAppearance.lyricsTextSize * textScale)
@@ -648,8 +601,7 @@ internal fun LyricsPanel(
                 lyricsClockSource = playback.clock,
                 track = queue.current,
                 modifier = Modifier.fillMaxSize(),
-                showCredits = showCredits,
-                bottomInset = bottomInset
+                showCredits = showCredits
             )
         }
     }
@@ -802,7 +754,6 @@ private fun CanvasPlayerDock(
                         tint = Color.White, modifier = Modifier.size(12.dp))
                 }
                 HoverSlider(value = volume, onValueChange = playback::setVolume,
-                    backdrop = backdrop, inactiveColor = Color.Transparent,
                     thin = 2.dp, thick = 3.dp, hitSize = 20.dp, modifier = Modifier.width(36.dp))
             }
         }
@@ -822,7 +773,6 @@ private val BlankCursor: PointerIcon by lazy {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun CoverWithControls(
-    artworkBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     playback: DesktopPlaybackController, track: com.auralis.music.domain.model.Track?,
     artworkUrl: String?, size: Dp, scale: ContentScale, animateCover: Boolean = true
 ) {
@@ -863,10 +813,9 @@ private fun CoverWithControls(
             pointerDown = false
         }
         .then(if (hovered && !showControls) Modifier.pointerHoverIcon(BlankCursor, overrideDescendants = true) else Modifier)) {
-        // Record only the artwork. Sampling a layer containing its own slider would feed it back.
         AnimatedCover(
             track = track,
-            modifier = Modifier.fillMaxSize().layerBackdrop(artworkBackdrop),
+            modifier = Modifier.fillMaxSize(),
             playbackClock = playback.clock,
             enabled = animateCover
         ) {
@@ -884,7 +833,7 @@ private fun CoverWithControls(
                     .hoverable(volumeHover), contentAlignment = Alignment.BottomCenter) {
                     HoverSlider(value = volume, onValueChange = playback::setVolume, vertical = true,
                         thin = 20.dp, thick = 24.dp, hitSize = 30.dp,
-                        backdrop = artworkBackdrop, inactiveColor = Color.Black.copy(alpha = .22f),
+                        inactiveColor = Color.Black.copy(alpha = .22f),
                         onDraggingChanged = { adjustingVolume = it })
                     IconButton(onClick = playback::toggleMute, modifier = Modifier.size(26.dp)) {
                         Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,

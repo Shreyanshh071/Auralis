@@ -1,7 +1,5 @@
 package com.auralis.music.windows.home
 
-import com.auralis.music.windows.library.playlistShortcutTarget
-
 import androidx.compose.runtime.*
 import com.auralis.music.desktop.browse.DesktopBrowseState
 import com.auralis.music.desktop.playback.DesktopPlaybackController
@@ -43,7 +41,6 @@ internal fun DesktopHome(
     tasteShelf: DesktopHomeShelf? = null,
     /** The listener's most-played songs (Quick picks). */
     quickPicks: List<Track> = emptyList(),
-    listenedTimeBySong: Map<String, Long> = emptyMap(),
     /** The listener's most-played artists (Familiar Artists). */
     familiarArtists: List<FamiliarArtist> = emptyList(),
     /** The listener's name for the greeting above Recents; null greets without one. */
@@ -64,11 +61,6 @@ internal fun DesktopHome(
         viewModel.uiState.collect { state -> value = com.auralis.music.desktop.home.musicHomeState(state) }
     }
     val queue = playback?.queue?.collectAsState()?.value
-    val playbackSession = playback?.session?.collectAsState()?.value ?: 0L
-    val remotePlayback = playback?.connectRemote?.collectAsState()?.value
-    // A restored queue is available at launch before any local playback session starts.
-    val clockArtwork = (remotePlayback?.track ?: queue?.current?.takeIf { playbackSession > 0L })
-        ?.thumbnail?.takeIf { it.isNotBlank() }
     val playing = playback?.state?.collectAsState()?.value == VlcAudioPlayer.State.PLAYING
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     var menuPlaylist by remember { mutableStateOf<Playlist?>(null) }
@@ -153,7 +145,6 @@ internal fun DesktopHome(
         state = state,
         moreSections = pageState.sections,
         currentTrackId = queue?.current?.id,
-        clockArtwork = clockArtwork,
         isPlaying = playing,
         onPlay = { track, _ -> if (playback != null) playback.playSingle(track) else showMessage("Playback needs VLC") },
         onShortcut = { item ->
@@ -286,18 +277,9 @@ internal fun DesktopHome(
         serviceRecents = accountFeed.recents,
         serviceLoading = if (youtubeSignedIn || newcomer) remoteState.loading else state.isLoading,
         serviceError = if (youtubeSignedIn || newcomer) remoteState.error else null,
-        libraryShelf = remember(playlists, savedAlbums, listenedTimeBySong) {
-            playlists.filterNot { com.auralis.music.ui.library.isAlbumPlaylist(it, savedAlbums) }
-                .map { playlist ->
-                    val time = playlist.tracks.asSequence()
-                        .map { com.auralis.music.desktop.library.DesktopListeningStats.songKey(it) }
-                        .distinct()
-                        .sumOf { listenedTimeBySong[it] ?: 0L }
-                    playlist to time
-                }
-                .sortedByDescending { (_, time) -> time }
-                .map { (playlist, _) -> playlistShortcutTarget(playlist) }
-        },
+        libraryShelf = if (!personal) emptyList() else playlists.filter { it.isCustom }.map { PlaylistResult("local:${it.id}", it.title,
+                it.coverUrl ?: collageUrls[it.id] ?: it.tracks.firstOrNull()?.thumbnail, "Playlist · ${it.tracks.size} tracks") } +
+            savedAlbums.map { PlaylistResult(it.id, it.title, it.thumbnail, it.artist) },
         loadingMore = if (youtubeSignedIn || newcomer) remoteState.loadingMore else pageState.loading,
         canLoadMore = if (youtubeSignedIn || newcomer) remoteState.token != null else pageState.canLoadMore,
         loadMoreFailed = if (youtubeSignedIn || newcomer) remoteState.error != null else pageState.failed,

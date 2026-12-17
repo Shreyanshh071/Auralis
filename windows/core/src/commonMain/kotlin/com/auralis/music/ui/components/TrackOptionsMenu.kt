@@ -49,7 +49,18 @@ data class SongPresentationActions(
 
 val LocalSongPresentationActions = staticCompositionLocalOf<SongPresentationActions?> { null }
 
-/** Song ratings, playback actions, and the playlist picker share the same menu host. */
+/**
+ * YouTube Music style Modal Bottom Sheet for Track Options:
+ * - Compact drag handle
+ * - Artwork, Title, Subtitle (Artist), Favorite heart
+ * - Quick Action Buttons: [ Play next ], [ Add ], [ Share ]
+ * - Action Group 1: Add to queue
+ * - Action Group 2: Pin to Speed dial
+ * - Action Group 3: Add to library / Remove from library
+ * - Action Group 4: Download
+ * - Action Group 5: View artist, View album (with authentic album metadata)
+ * - Action Group 6: Recommend to room (Listen Together, if in room)
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackOptionsMenu(
@@ -83,14 +94,12 @@ fun TrackOptionsMenu(
     val dynamicPrimary = MaterialTheme.colorScheme.primary
     // The sheet always sits on the song's own colour field (the immersive player's backdrop,
     // built from this song's cover); the cards are translucent so it reads through them.
+    val actionCardColor = Color.White.copy(alpha = 0.08f)
     val background: @Composable () -> Unit = sheetBackground ?: { CoverSheetBackground(track.thumbnail) }
     // Long-pressed in liquid glass mode: the small glass menu pops from the song instead.
     val glassAnchor = rememberContextMenuAnchor()
     val desktopMenu = LocalTrackContextMenu.current
-    val optionsHost = LocalOptionsSheetHost.current
-    var useGlassMenu by remember(glassAnchor, desktopMenu, optionsHost) {
-        mutableStateOf(optionsHost == null && (glassAnchor != null || desktopMenu != null))
-    }
+    var useGlassMenu by remember { mutableStateOf(glassAnchor != null || desktopMenu != null) }
 
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
@@ -106,16 +115,31 @@ fun TrackOptionsMenu(
             onDismiss()
         }
     }
-    fun selectArtist(name: String) {
-        onGoToArtist?.invoke(name)
-        onDismiss()
+    if (showArtistPicker) {
+        DesktopAlertDialog(
+            onDismissRequest = { showArtistPicker = false },
+            title = { Text(str(Strings.choose_artist)) },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    creditedArtists.forEach { artistName ->
+                        TextButton(
+                            onClick = {
+                                showArtistPicker = false
+                                onGoToArtist?.invoke(artistName)
+                                onDismiss()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(artistName, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showArtistPicker = false }) { Text(str(Strings.cancel)) } }
+        )
     }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
-    val ratings = LocalSongRatings.current
-    val liked = ratings?.liked?.contains(track.id) ?: isFavorite
-    var localIsFavorite by remember(track.id, liked) { mutableStateOf(liked) }
-    val disliked = ratings?.disliked?.contains(track.id) == true
+    var localIsFavorite by remember(isFavorite) { mutableStateOf(isFavorite) }
     var localIsPinned by remember(track.id, isPinned) { mutableStateOf(isPinned) }
 
     // Authentic Album Resolution (Apple Music / iTunes query for true parent album)
@@ -201,13 +225,8 @@ fun TrackOptionsMenu(
     fun toggleFavorite() {
         val newFav = !localIsFavorite
         localIsFavorite = newFav
-        if (ratings != null) ratings.like(track, newFav) else onToggleFavorite()
-    }
-
-    fun toggleDislike() {
-        if (ratings == null) return
-        if (!disliked) localIsFavorite = false
-        ratings.toggleDislike(track)
+        onToggleFavorite()
+        platform.showMessage(if (newFav) str(Strings.saved_to_library) else str(Strings.removed_from_library))
     }
 
     fun togglePin() {
@@ -230,7 +249,7 @@ fun TrackOptionsMenu(
         )
     }
 
-    if (useGlassMenu && !showPlaylistPicker && (glassAnchor != null || desktopMenu != null)) {
+    if (useGlassMenu && (glassAnchor != null || desktopMenu != null)) {
         val isDownloaded = platform.isDownloaded(track.id)
         val isDownloading = platform.isDownloading(track.id)
         val glassItems = buildList {
@@ -251,11 +270,11 @@ fun TrackOptionsMenu(
                 showPlaylistPicker = true
                 useGlassMenu = desktopMenu != null
             })
-            add(GlassMenuItem(if (localIsFavorite) str(Strings.unlike) else str(Strings.like),
-                if (localIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                tint = if (localIsFavorite) Color(0xFFFF698A) else null) { toggleFavorite() })
-            if (ratings != null) add(GlassMenuItem(if (disliked) "Undo dislike" else "Dislike",
-                Icons.Default.ThumbDown, tint = if (disliked) Color(0xFFFF947D) else null) { toggleDislike() })
+            add(GlassMenuItem(
+                if (localIsFavorite) str(Strings.remove_from_library) else str(Strings.add_to_library),
+                if (localIsFavorite) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd,
+                tint = if (localIsFavorite) Color(0xFFFF4081) else null
+            ) { toggleFavorite() })
             add(GlassMenuItem(
                 if (isDownloaded) str(Strings.remove_download) else if (isDownloading) str(Strings.downloading_2) else str(Strings.download),
                 if (isDownloaded) Icons.Default.DownloadDone else if (isDownloading) Icons.Default.CloudDownload else Icons.Default.Download,
@@ -287,17 +306,19 @@ fun TrackOptionsMenu(
             }
             add(GlassMenuItem(str(Strings.share), Icons.Default.Share) { shareTrack() })
         }
-        val page = if (showArtistPicker) {
-            listOf(GlassMenuItem(str(Strings.back), Icons.AutoMirrored.Filled.ArrowBack, dismisses = false) {
-                showArtistPicker = false
-            }) + creditedArtists.map { name ->
-                GlassMenuItem(name, Icons.Default.Person, dismisses = false) { selectArtist(name) }
-            }
-        } else glassItems
         if (desktopMenu != null) {
-            desktopMenu(page, background, onDismiss)
+            val items = if (showPlaylistPicker) buildList {
+                add(GlassMenuItem(str(Strings.back), Icons.AutoMirrored.Filled.ArrowBack, dismisses = false) { showPlaylistPicker = false })
+                add(GlassMenuItem(str(Strings.new_playlist), Icons.Default.Add, dismisses = false) { showCreatePlaylistDialog = true })
+                userPlaylists.forEach { playlist ->
+                    val contains = playlist.tracks.any { it.id == track.id }
+                    add(GlassMenuItem(playlist.title, if (contains) Icons.Default.Check else Icons.AutoMirrored.Filled.PlaylistAdd,
+                        enabled = !contains) { onAddToPlaylist(playlist) })
+                }
+            } else glassItems
+            desktopMenu(items, background, onDismiss)
         } else if (glassAnchor != null) {
-            GlassContextMenu(anchor = glassAnchor, items = page, onDismiss = onDismiss)
+            GlassContextMenu(anchor = glassAnchor, items = glassItems, onDismiss = onDismiss)
         }
     } else CoverSheetTheme {
 
@@ -310,19 +331,14 @@ fun TrackOptionsMenu(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = modifier
     ) {
-        val compactMenu = LocalOptionsSheetInMenu.current
-        val actionCardColor = if (compactMenu) Color.Transparent else Color.White.copy(alpha = .08f)
-        val actionShape = RoundedCornerShape(if (compactMenu) 10.dp else 16.dp)
-        val menuWidth = if (compactMenu) Modifier.width(CompactPlaylistPickerWidth)
-            else Modifier.fillMaxWidth()
-        Box(modifier = menuWidth) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         // The colour field fills the sheet behind the content; the sheet's shape clips it.
         Box(modifier = Modifier.matchParentSize()) { background() }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (compactMenu) 10.dp else 20.dp)
+                .padding(horizontal = 20.dp)
         ) {
             // ── DRAG HANDLE ── (not in the Windows menu)
             if (!com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) Box(
@@ -340,49 +356,25 @@ fun TrackOptionsMenu(
                 )
             }
 
-            if (showArtistPicker) {
-                Box(Modifier.fillMaxWidth().height(36.dp)) {
-                    IconButton(onClick = { showArtistPicker = false },
-                        modifier = Modifier.align(Alignment.CenterStart).size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, str(Strings.back), Modifier.size(17.dp))
-                    }
-                    Text(str(Strings.choose_artist), Modifier.align(Alignment.Center).padding(horizontal = 38.dp),
-                        fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f))
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)) {
-                    items(creditedArtists) { name ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { selectArtist(name) })
-                            .heightIn(min = 42.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.Person, null, Modifier.size(18.dp))
-                            Text(name, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Default.ChevronRight, null, Modifier.size(16.dp).alpha(.6f))
-                        }
-                    }
-                }
-            } else if (!showPlaylistPicker) {
+            if (!showPlaylistPicker) {
+                // ── HEADER ROW (Artwork, Title, Subtitle: Artist, Favorite Heart) ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (compactMenu) 4.dp else 0.dp, bottom = 6.dp),
+                        .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ArtworkCard(
                         url = track.thumbnail,
                         modifier = Modifier
-                            .size(if (compactMenu) 50.dp else 54.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
                         cornerRadius = 10.dp,
                         contentDescription = track.title
                     )
 
-                    Spacer(modifier = Modifier.width(if (compactMenu) 10.dp else 14.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -402,11 +394,25 @@ fun TrackOptionsMenu(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    IconButton(
+                        onClick = { toggleFavorite() },
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (localIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (localIsFavorite) str(Strings.saved) else str(Strings.save),
+                            tint = if (localIsFavorite) Color(0xFFFF4081) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(top = 5.dp, bottom = if (compactMenu) 8.dp else 14.dp)
+                    modifier = Modifier.padding(top = 8.dp, bottom = 14.dp)
                 )
 
                 // ── SCROLLABLE ACTIONS CONTENT ──
@@ -414,28 +420,119 @@ fun TrackOptionsMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(if (compactMenu) 2.dp else 10.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RatingButton(if (localIsFavorite) str(Strings.liked) else str(Strings.like),
-                            if (localIsFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            localIsFavorite, Color(0xFFFF698A)) { toggleFavorite() }
-                        RatingButton(if (disliked) "Disliked" else "Dislike", Icons.Default.ThumbDown,
-                            disliked, Color(0xFFFF947D), enabled = ratings != null) { toggleDislike() }
+                    // Play next / Add / Share action row.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Pill 1: Play next
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(actionCardColor)
+                                .clickable {
+                                    onPlayNext()
+                                    onDismiss()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = str(Strings.play_next),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = str(Strings.play_next),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        }
+
+                        // Pill 2: Add
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(actionCardColor)
+                                .clickable {
+                                    showPlaylistPicker = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = str(Strings.add),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = str(Strings.add),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        }
+
+                        // Pill 3: Share
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(actionCardColor)
+                                .clickable {
+                                    shareTrack()
+                                    onDismiss()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = str(Strings.share),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = str(Strings.share),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        }
                     }
-                    TrackOptionRow(Icons.AutoMirrored.Filled.PlaylistAdd, str(Strings.add_to_playlist)) {
-                        showPlaylistPicker = true
-                    }
-                    TrackOptionRow(Icons.AutoMirrored.Filled.PlaylistPlay, str(Strings.play_next)) {
-                        onPlayNext()
-                        onDismiss()
-                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     // ── GROUP 1: ADD TO QUEUE ──
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(actionCardColor)
                     ) {
                         TrackOptionRow(
@@ -469,7 +566,7 @@ fun TrackOptionsMenu(
                     if (!queueReferenceStyle) Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(actionCardColor)
                     ) {
                         TrackOptionRow(
@@ -483,9 +580,24 @@ fun TrackOptionsMenu(
                         )
                     }
 
-                    TrackOptionRow(Icons.Default.Share, str(Strings.share)) {
-                        shareTrack()
-                        onDismiss()
+                    // ── GROUP 3: ADD TO LIBRARY ──
+                    if (!queueReferenceStyle) Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(actionCardColor)
+                    ) {
+                        TrackOptionRow(
+                            icon = if (localIsFavorite) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd,
+                            title = if (localIsFavorite) str(Strings.remove_from_library) else str(Strings.add_to_library),
+                            subtitle = if (localIsFavorite) str(Strings.remove_from_your_library) else str(Strings.save_to_your_library),
+                            iconTint = if (localIsFavorite) Color(0xFFFF4081) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                            titleColor = if (localIsFavorite) Color(0xFFFF4081) else MaterialTheme.colorScheme.onSurface,
+                            onClick = {
+                                toggleFavorite()
+                                onDismiss()
+                            }
+                        )
                     }
 
                     // ── GROUP 3B: REMOVE FROM PLAYLIST (WHEN IN PLAYLIST CONTEXT) ──
@@ -493,7 +605,7 @@ fun TrackOptionsMenu(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(actionCardColor)
                         ) {
                             TrackOptionRow(
@@ -512,7 +624,7 @@ fun TrackOptionsMenu(
 
                     // ── GROUP 4: DOWNLOAD ──
                     presentationActions?.takeIf { it.isNowPlaying(track) }?.let { actions ->
-                        Column(Modifier.fillMaxWidth().clip(actionShape).background(actionCardColor)) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(actionCardColor)) {
                             actions.openListenTogether?.let { open ->
                                 TrackOptionRow(icon = Icons.Default.Groups, title = str(Strings.listen_together), subtitle = null,
                                     onClick = { onDismiss(); open(track) })
@@ -531,7 +643,7 @@ fun TrackOptionsMenu(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(actionCardColor)
                     ) {
                         TrackOptionRow(
@@ -555,7 +667,7 @@ fun TrackOptionsMenu(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(actionCardColor)
                     ) {
                         TrackOptionRow(
@@ -593,7 +705,7 @@ fun TrackOptionsMenu(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(actionCardColor)
                         ) {
                             TrackOptionRow(
@@ -610,18 +722,6 @@ fun TrackOptionsMenu(
 
                     if (!com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) Spacer(modifier = Modifier.height(18.dp))
                 }
-            } else if (compactMenu) {
-                CompactPlaylistPicker(
-                    playlists = userPlaylists,
-                    onBack = { showPlaylistPicker = false },
-                    onCreate = { showCreatePlaylistDialog = true },
-                    isAdded = { playlist -> playlist.tracks.any { it.id == track.id } },
-                    onAdd = { playlist ->
-                        onAddToPlaylist(playlist)
-                        showPlaylistPicker = false
-                        onDismiss()
-                    }
-                )
             } else {
                 // ── PLAYLIST PICKER VIEW ──
                 Row(
@@ -806,24 +906,6 @@ fun TrackOptionsMenu(
 }
 
 @Composable
-private fun RowScope.RatingButton(
-    label: String, icon: ImageVector, selected: Boolean, accent: Color,
-    enabled: Boolean = true, onClick: () -> Unit
-) {
-    val tint = if (selected) accent else Color.White
-    Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(11.dp))
-        .background(if (selected) accent.copy(alpha = .14f) else Color.White.copy(alpha = .08f))
-        .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-        .padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(7.dp))
-        Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-            lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 private fun TrackOptionRow(
     icon: ImageVector,
     title: String,
@@ -833,12 +915,6 @@ private fun TrackOptionRow(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    if (com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) {
-        com.auralis.music.ui.components.CompactOptionRow(icon, title, iconTint, titleColor, enabled,
-            detail = subtitle.takeIf { icon == Icons.Default.Person || icon == Icons.Default.Album },
-            onClick = onClick)
-        return
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

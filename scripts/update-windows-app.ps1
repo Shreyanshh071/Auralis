@@ -149,23 +149,7 @@ function Copy-AppImage([string]$destination) {
         $target = Join-Path $destination $folder
         $vlcAncestor = @{ '' = 'app'; 'app' = 'resources'; 'app\resources' = 'vlc' }[$folder]
         Get-ChildItem -LiteralPath $source | Where-Object Name -NE $vlcAncestor | ForEach-Object {
-            if ($folder -eq '' -and $_.Name -eq 'runtime') {
-                # A stopped JVM can briefly keep an unchanged runtime DLL mapped.
-                $sourceRuntime = $_.FullName
-                $targetRuntime = Join-Path $target 'runtime'
-                foreach ($file in Get-ChildItem -LiteralPath $sourceRuntime -Recurse -File) {
-                    $relative = $file.FullName.Substring($sourceRuntime.Length + 1)
-                    $installed = Join-Path $targetRuntime $relative
-                    if ((Test-Path -LiteralPath $installed -PathType Leaf) -and
-                        (Get-FileHash -LiteralPath $file.FullName).Hash -eq (Get-FileHash -LiteralPath $installed).Hash) {
-                        continue
-                    }
-                    New-Item -ItemType Directory -Path (Split-Path -Parent $installed) -Force | Out-Null
-                    Copy-Item -LiteralPath $file.FullName -Destination $installed -Force
-                }
-            } else {
-                Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force
-            }
+            Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force
         }
     }
     if (Test-Path -LiteralPath $sourceVlc -PathType Container) {

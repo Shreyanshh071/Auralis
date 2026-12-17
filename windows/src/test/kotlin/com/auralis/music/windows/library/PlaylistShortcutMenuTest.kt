@@ -45,10 +45,9 @@ class PlaylistShortcutMenuTest {
                 val bytes = scene.render(frame++ * 16_666_667L).use { it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
                 File("build/screens/playlist-pin").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
             }
-            // Header and paired actions are followed by the first compact option row.
             fun click() {
-                scene.sendPointerEvent(PointerEventType.Press, Offset(170f, 130f), type = PointerType.Mouse)
-                scene.sendPointerEvent(PointerEventType.Release, Offset(170f, 130f), type = PointerType.Mouse)
+                scene.sendPointerEvent(PointerEventType.Press, Offset(170f,185f), type = PointerType.Mouse)
+                scene.sendPointerEvent(PointerEventType.Release, Offset(170f,185f), type = PointerType.Mouse)
             }
             render("pin")
             click(); render("unpin")

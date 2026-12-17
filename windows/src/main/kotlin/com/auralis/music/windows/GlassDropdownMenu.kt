@@ -38,25 +38,31 @@ internal fun GlassDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, 
         val density = LocalDensity.current
         val window = LocalWindowInfo.current.containerSize
         val margin = with(density) { 8.dp.roundToPx() }
-        var pivot by remember { mutableStateOf(TransformOrigin.Center) }
         val provider = remember(margin, aboveAnchor) {
             object : PopupPositionProvider {
                 override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-                    layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-                    val position = if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
+                    layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =
+                    if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
                     else glassDropdownPosition(anchorBounds, windowSize, popupContentSize, margin, layoutDirection)
-                    pivot = menuPivot(anchorBounds.center, position, popupContentSize)
-                    return position
-                }
             }
         }
-        val motion = rememberMenuMotion(targetVisible, onExitComplete)
+        val motion = rememberOverlayMotion(
+            visible = targetVisible,
+            enterDurationMs = 140,
+            exitDurationMs = 110,
+            waitForFirstDraw = true,
+            onExitComplete = onExitComplete
+        )
         Popup(popupPositionProvider = provider, onDismissRequest = { if (targetVisible) onDismissRequest() },
             properties = PopupProperties(focusable = true)) {
             Box(
                 Modifier
                     .notifyFirstOverlayDraw(motion)
-                    .menuPopupMotion(motion) { pivot }
+                    .menuPopupMotion(
+                        progress = motion.value,
+                        minScale = 0.94f,
+                        origin = TransformOrigin(0.5f, if (aboveAnchor) 1f else 0f)
+                    )
             ) {
                 LiquidPopupSurface(
                     Modifier.width(with(density) { (window.width - margin * 2).coerceAtLeast(1).toDp() }.coerceAtMost(280.dp))

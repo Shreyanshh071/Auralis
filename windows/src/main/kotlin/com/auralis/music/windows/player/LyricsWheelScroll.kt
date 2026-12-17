@@ -29,23 +29,10 @@ internal fun Modifier.desktopVerticalScroll(state: ScrollState): Modifier =
     then(desktopListScroll(state)).verticalScroll(state)
 
 @Composable
-internal fun Modifier.desktopNestedVerticalScroll(state: ScrollState): Modifier {
-    val scroll = verticalScroll(state)
-    if (com.auralis.music.ui.theme.LocalReducedMotion.current) return scroll
-    // The child consumes wheel input first. The inner handler runs before Compose's fallback scroll.
-    return scroll.then(wheelScrollWithPass(state, null, false, null, PointerEventPass.Main))
-}
-
-@Composable
-internal fun desktopListScroll(state: ScrollableState, deferWheel: ((Float) -> Boolean)? = null): Modifier {
+internal fun desktopListScroll(state: ScrollableState): Modifier {
     if (com.auralis.music.ui.theme.LocalReducedMotion.current) return Modifier
-    return wheelScroll(state, null, deferWheel = deferWheel)
+    return wheelScroll(state, null)
 }
-
-@Composable
-internal fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?,
-    horizontal: Boolean = false, deferWheel: ((Float) -> Boolean)? = null): Modifier =
-    wheelScrollWithPass(state, onUserScroll, horizontal, deferWheel, PointerEventPass.Initial)
 
 /**
  * Wheel and touchpad travel in display pixels, proportional to the input. Every delta adds its
@@ -55,11 +42,7 @@ internal fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?,
  * never accelerated. Notches from a fast-spun mouse wheel travel progressively farther each.
  */
 @Composable
-private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Unit)?,
-    horizontal: Boolean, deferWheel: ((Float) -> Boolean)?,
-    eventPass: PointerEventPass): Modifier {
-    val defer by rememberUpdatedState(deferWheel)
-    val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
+private fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?): Modifier {
     val density = LocalDensity.current
     val lyrics = onUserScroll != null
     val unit = with(density) { 48.dp.toPx() }
@@ -105,23 +88,15 @@ private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Uni
             }
         }
     }
-    return Modifier.pointerInput(state, unit, horizontal, reduced, eventPass) {
+    return Modifier.pointerInput(state, unit) {
         awaitPointerEventScope {
             while (true) {
-                val event = awaitPointerEvent(eventPass)
-                if (event.type != PointerEventType.Scroll) continue
-                if (event.changes.any { it.isConsumed }) {
-                    if (eventPass == PointerEventPass.Main) motion.stop()
-                    continue
-                }
-                val dy = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
-                val dx = event.changes.sumOf { it.scrollDelta.x.toDouble() }.toFloat()
-                val delta = if (horizontal && abs(dx) > abs(dy)) dx else dy
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll || event.changes.any { it.isConsumed }) continue
+                val delta = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
                 if (!delta.isFinite() || delta == 0f) continue
                 val wheel = event.nativeEvent as? MouseWheelEvent
-                if (wheel?.isControlDown == true && !lyrics || defer?.invoke(delta) == true) continue
-                if (horizontal && !(if (delta > 0) state.canScrollForward else state.canScrollBackward)) continue
-                if (!horizontal && !lyrics && (wheel?.isShiftDown == true ||
+                if (!lyrics && (wheel?.isShiftDown == true || wheel?.isControlDown == true ||
                         event.changes.any { abs(it.scrollDelta.x) > abs(it.scrollDelta.y) })) continue
                 callback?.invoke()
                 val time = event.changes.first().uptimeMillis
@@ -138,7 +113,7 @@ private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Uni
                 if (reversed) motion.stop()
                 // Precision gestures already include OS inertia. Let Compose handle the original
                 // event and cancel any outstanding wheel tail, even on a change of input device.
-                if (!horizontal && !lyrics && motion.precise) {
+                if (!lyrics && motion.precise) {
                     motion.stop()
                     continue
                 }
@@ -148,17 +123,11 @@ private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Uni
                     (motion.boost + (1f + rate * (MAX_NOTCH_BOOST - 1f))) / 2f
                 }
                 val travel = if (wheel?.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL) {
-                    val pageSize = if (horizontal) size.width else (state as? ScrollState)?.viewportSize ?: size.height
-                    delta * pageSize * .85f
+                    delta * size.height * .85f
                 } else {
                     // Honour Windows' "lines per notch"; 48dp is the default three lines.
                     val lines = wheel?.scrollAmount?.takeIf { it > 0 } ?: 3
                     delta * unit * (lines / 3f) * motion.boost
-                }
-                if (horizontal && reduced) {
-                    state.dispatchRawDelta(travel)
-                    event.changes.forEach { it.consume() }
-                    continue
                 }
                 motion.pending += travel
                 event.changes.forEach { it.consume() }

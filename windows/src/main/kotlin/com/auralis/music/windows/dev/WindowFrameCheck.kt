@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.auralis.music.windows.NativeWindowFrame
-import com.auralis.music.windows.borderlessDecoration
 import com.auralis.music.windows.TitleBarActions
 import com.auralis.music.windows.WindowTitleBar
 import com.sun.jna.NativeLibrary
@@ -20,12 +19,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
 /** An isolated native-frame integration check. No music, network, or user data. */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main() = application {
     val state = rememberWindowState(size = DpSize(1000.dp, 650.dp))
-    var fullscreen by remember { mutableStateOf(false) }
-    Window(onCloseRequest = ::exitApplication, title = "Auralis window-frame check",
-        decoration = borderlessDecoration(state.placement, fullscreen), state = state) {
+    Window(onCloseRequest = ::exitApplication, title = "Auralis window-frame check", undecorated = true, state = state) {
         var frame by remember { mutableStateOf<NativeWindowFrame?>(null) }
         DisposableEffect(window) {
             window.minimumSize = java.awt.Dimension(900, 600)
@@ -131,8 +127,6 @@ fun main() = application {
                     "Client $client at ${origin.x},${origin.y} does not match work area ${monitor.rcWork}"
                 }
                 check(state.placement == WindowPlacement.Maximized) { "Compose did not track native maximize" }
-                check(window.undecoratedResizerThickness == 0.dp) { "Maximized Compose resize handles still active" }
-                check(hit(origin.x, origin.y + client.bottom / 2) == 1)
                 user.EnumChildWindows(hwnd, { child, _ ->
                     val childRect = RECT().also { user.GetWindowRect(child, it) }
                     check(childRect.left == origin.x && childRect.top == origin.y &&
@@ -149,18 +143,6 @@ fun main() = application {
                 check(restored.left == original.left && restored.top == original.top &&
                     restored.right == original.right && restored.bottom == original.bottom) { "Restore changed floating bounds" }
                 println("PASS: restore returns to original bounds")
-                check(window.undecoratedResizerThickness > 0.dp)
-                fullscreen = true
-                native.fullscreen = true
-                delay(400)
-                check(window.undecoratedResizerThickness == 0.dp) { "Fullscreen Compose resize handles still active" }
-                check(hit(restored.left + 1, restored.top + 1) == 1)
-                fullscreen = false
-                native.fullscreen = false
-                delay(400)
-                check(window.undecoratedResizerThickness > 0.dp)
-                check(hit(restored.left + 1, restored.top + 1) == 13)
-                println("PASS: resize handles disabled when maximized and fullscreen, restored when floating")
                 user.SendMessage(hwnd, 0x00A1, WPARAM(9), LPARAM(0))
                 user.SendMessage(hwnd, 0x0202, WPARAM(0), LPARAM(0))
                 delay(300)

@@ -222,8 +222,6 @@ compose.desktop {
                 // JVM allowed a quarter of the PC's RAM (6 GB on 24 GB) and kept what it grew to. A 2 GB
                 // ceiling is still ~20x the need; idle periodic collections and a low free ratio hand
                 // unused heap back to Windows instead of keeping it committed.
-                // Start smaller on large-memory PCs without raising the minimum heap or reducing headroom.
-                "-XX:InitialHeapSize=64m",
                 "-Xmx2g",
                 "-XX:G1PeriodicGCInterval=60000",
                 "-XX:MinHeapFreeRatio=10",

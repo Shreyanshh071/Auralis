@@ -59,14 +59,7 @@ internal fun Modifier.recordPopupGlass(source: PopupGlassSource): Modifier = thi
             drawLayer(source.layer)
             source.ready.value = true
             source.frame.longValue = source.counter.incrementAndGet()
-        } else {
-            if (source.ready.value) {
-                // Drop the last popup's display list and its references to full-window artwork.
-                source.layer.record(IntSize(1, 1)) {}
-                source.ready.value = false
-            }
-            drawContent()
-        }
+        } else drawContent()
     }
 
 private class RecordedGlassKey {

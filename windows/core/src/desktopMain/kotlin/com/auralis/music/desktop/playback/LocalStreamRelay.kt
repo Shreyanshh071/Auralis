@@ -23,9 +23,14 @@ import java.util.concurrent.TimeUnit
 /**
  * A loopback HTTP server between libVLC and YouTube's stream servers.
  *
- * Follow libVLC's continuous read with one upstream response, caching aligned blocks for seeks.
- * If that response is refused or cut short, resume with bounded requests at the first missing
- * block. Only 127.0.0.1 can reach the relay.
+ * libVLC asks for "everything from byte N" in one request. YouTube intermittently refuses such
+ * open-ended or large requests (HTTP 403) on stream URLs it otherwise serves, while requests for
+ * a few hundred kilobytes succeed. The relay answers libVLC's request itself and fetches the
+ * stream in [CHUNK_BYTES] pieces, retrying a refused piece. Some URLs only ever serve their first
+ * megabyte; when a piece stays refused the relay gets a fresh URL for the song (up to
+ * [MAX_REFRESHES] times) and carries on from the same byte, so libVLC doesn't notice. Seeking still
+ * works: libVLC sends a new ranged request and the relay starts from there. Only 127.0.0.1 can
+ * reach it.
  */
 object LocalStreamRelay {
     private const val TAG = "LocalStreamRelay"
@@ -56,9 +61,6 @@ object LocalStreamRelay {
         @Volatile var refreshes = 0
         /** The last upstream failure, until a later piece arrives; null while reads succeed. */
         @Volatile var lastFailure: PlaybackFailure? = null
-        // Read-ahead and VLC seeks can complete out of order. A successful read of another
-        // block must not erase a repeated refusal before VLC drains its buffered audio.
-        @Volatile var refusedBlock: Pair<Long, PlaybackFailure>? = null
         val generation = AtomicLong()
         val blocks = object : LinkedHashMap<Long, ByteArray>(CACHE_BLOCKS, .75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?) = size > CACHE_BLOCKS
@@ -141,7 +143,7 @@ object LocalStreamRelay {
 
     /** The stream already registered for [upstreamUrl], or a new one with its first piece warming. */
     private fun tokenFor(upstreamUrl: String, refresh: ((Refresh) -> String?)?, tag: YouTubeTraffic.Tag?): String {
-        streams.entries.firstOrNull { it.value.url == upstreamUrl && it.value.refusedBlock == null }?.let { existing ->
+        streams.entries.firstOrNull { it.value.url == upstreamUrl }?.let { existing ->
             // A preloaded stream becoming the playing one takes playback's refresh and attribution.
             if (refresh != null) existing.value.refresh = refresh
             if (tag != null) existing.value.tag = tag
@@ -199,13 +201,11 @@ object LocalStreamRelay {
         val out = exchange.responseBody
         var position = start
         var prefetchStarted = false
-        val continuous = if (end == total - 1 && bodyLength > CHUNK_BYTES) ContinuousRead(stream) else null
         try {
             while (position <= end) {
                 val blockStart = position / CHUNK_BYTES * CHUNK_BYTES
                 val blockEnd = minOf(blockStart + CHUNK_BYTES - 1, total - 1)
-                val reader = if (blockStart == 0L && PlaybackResource.canStartDirectly(stream.url)) null else continuous
-                val bytes = cachedBlock(stream, blockStart, blockEnd, reader)
+                val bytes = cachedBlock(stream, blockStart, blockEnd)
                     ?: refreshAndFetch(stream, blockStart, blockEnd)?.also { storeBlock(stream, blockStart, it) }
                     ?: throw IOException("YouTube kept refusing bytes $blockStart-$blockEnd")
                 val offset = (position - blockStart).toInt()
@@ -213,7 +213,7 @@ object LocalStreamRelay {
                 out.write(bytes, offset, count)
                 out.flush()
                 position += count
-                if (!prefetchStarted && continuous?.fallback == true) {
+                if (!prefetchStarted) {
                     prefetchStarted = true
                     prefetch(stream, blockStart + CHUNK_BYTES, generation)
                 }
@@ -221,76 +221,21 @@ object LocalStreamRelay {
         } catch (e: IOException) {
             // libVLC closes the connection when it seeks or stops; that is not an error.
             if (e.message?.startsWith("YouTube") == true) Log.w(TAG, e.message!!)
-        } finally {
-            continuous?.close()
-        }
-    }
-
-    // Owned by one VLC request. A seek gets its own response and cannot move this cursor.
-    private class ContinuousRead(private val stream: Stream) : java.io.Closeable {
-        private var response: okhttp3.Response? = null
-        private var next = -1L
-        var fallback = false
-            private set
-
-        fun read(from: Long, to: Long): ByteArray? {
-            if (fallback) return fetchChunk(stream, from, to)
-            try {
-                if (next != from) {
-                    close()
-                    val request = Request.Builder().url(stream.url)
-                        .header("User-Agent", USER_AGENT)
-                        .header("Accept-Encoding", "identity")
-                        .header("Range", "bytes=$from-").build()
-                    val call = client.newCall(request)
-                    val result = stream.tag?.let { YouTubeTraffic.withTag(it) { call.execute() } } ?: call.execute()
-                    response = result
-                    if (result.code == 429) {
-                        stream.lastFailure = FailureClassifier.classifyMedia(result.code, stream.url,
-                            retryAfter = result.header("Retry-After"))
-                        return null
-                    }
-                    val valid = when (result.code) {
-                        206 -> result.header("Content-Range") == "bytes $from-${stream.length - 1}/${stream.length}"
-                        200 -> from == 0L && result.body?.contentLength() == stream.length
-                        else -> false
-                    }
-                    if (!valid) throw IOException("Unexpected continuous response ${result.code}")
-                }
-                val count = (to - from + 1).toInt()
-                val bytes = response?.body?.byteStream()?.readNBytes(count)
-                if (bytes?.size != count) throw IOException("Short continuous response")
-                next = to + 1
-                stream.lastFailure = null
-                return bytes
-            } catch (e: IOException) {
-                close()
-                fallback = true
-                Log.w(TAG, "Continuous read stopped at $from (${e.javaClass.simpleName}), trying bounded ranges")
-                return fetchChunk(stream, from, to)
-            }
-        }
-
-        override fun close() {
-            response?.close()
-            response = null
         }
     }
 
     private fun storeBlock(stream: Stream, start: Long, bytes: ByteArray) {
         synchronized(stream.blocks) { stream.blocks[start] = bytes }
-        if (stream.refusedBlock?.first == start) stream.refusedBlock = null
     }
 
     /** One fetch per aligned block, shared by playback, prefetch and overlapping seek requests. */
-    private fun cachedBlock(stream: Stream, start: Long, end: Long, continuous: ContinuousRead? = null): ByteArray? {
+    private fun cachedBlock(stream: Stream, start: Long, end: Long): ByteArray? {
         synchronized(stream.blocks) { stream.blocks[start] }?.let { return it }
         val result = CompletableFuture<ByteArray?>()
         stream.pending.putIfAbsent(start, result)?.let { return it.get() }
         try {
             // A completed download may have arrived between the first lookup and claiming it.
-            val bytes = synchronized(stream.blocks) { stream.blocks[start] }
-                ?: if (continuous != null) continuous.read(start, end) else fetchChunk(stream, start, end)
+            val bytes = synchronized(stream.blocks) { stream.blocks[start] } ?: fetchChunk(stream, start, end)
             if (bytes != null) storeBlock(stream, start, bytes)
             result.complete(bytes)
             return bytes
@@ -323,57 +268,44 @@ object LocalStreamRelay {
     private fun refreshAndFetch(stream: Stream, from: Long, to: Long): ByteArray? {
         val failedUrl = stream.url
         synchronized(stream.refreshLock) {
-            if (stream.refusedBlock != null) return null
-            if (stream.url != failedUrl) fetchChunk(stream, from, to)?.let { return it }
-            val refresh = stream.refresh ?: return null
-            while (stream.refreshes < MAX_REFRESHES) {
-                val failure = stream.lastFailure ?: PlaybackFailure(FailureCategory.UNKNOWN, "media")
-                if (failure.category == FailureCategory.RATE_LIMITED) return null
-                stream.refreshes++
-                val current = stream.url
-                val fresh = refresh(Refresh(current, failure)) ?: break
-                val freshLength = clenOf(fresh)
-                if ((freshLength > 0 && stream.length > 0 && freshLength != stream.length) ||
-                    !PlaybackResource.sameMedia(current, fresh)
-                ) {
-                    Log.w(TAG, "Fresh URL is different media (itag ${PlaybackResource.itagOf(fresh)} vs ${PlaybackResource.itagOf(current)}, " +
-                        "$freshLength vs ${stream.length} bytes); not switching")
-                    break
-                }
-                Log.i(TAG, "Bytes $from-$to failed (${failure.category}); switched to a fresh URL (${stream.refreshes}/$MAX_REFRESHES)")
-                stream.url = fresh
-                fetchChunk(stream, from, to)?.let { return it }
-                // A second refusal of these bytes needs a new encoding and a new VLC stream.
-                if (failure.category == FailureCategory.MEDIA_FORBIDDEN) break
+        if (stream.url != failedUrl) fetchChunk(stream, from, to)?.let { return it }
+        val refresh = stream.refresh ?: return null
+        while (stream.refreshes < MAX_REFRESHES) {
+            val failure = stream.lastFailure ?: PlaybackFailure(FailureCategory.UNKNOWN, "media")
+            // A rate-limited CDN isn't helped by asking YouTube for another link right away.
+            if (failure.category == FailureCategory.RATE_LIMITED) return null
+            stream.refreshes++
+            val current = stream.url
+            val fresh = refresh(Refresh(current, failure)) ?: return null
+            val freshLength = clenOf(fresh)
+            // A different file (another format) would corrupt the stream mid-song.
+            if ((freshLength > 0 && stream.length > 0 && freshLength != stream.length) || !PlaybackResource.sameMedia(current, fresh)) {
+                Log.w(TAG, "Fresh URL is different media (itag ${PlaybackResource.itagOf(fresh)} vs ${PlaybackResource.itagOf(current)}, " +
+                    "$freshLength vs ${stream.length} bytes); not switching")
+                return null
             }
-            stream.lastFailure?.takeIf { it.category == FailureCategory.MEDIA_FORBIDDEN }?.let {
-                stream.refusedBlock = from to it
-            }
-            return null
+            Log.i(TAG, "Bytes $from-$to failed (${failure.category}); switched to a fresh URL (${stream.refreshes}/$MAX_REFRESHES)")
+            stream.url = fresh
+            fetchChunk(stream, from, to)?.let { return it }
+        }
+        return null
         }
     }
 
     /** The upstream failure behind the relay URL [localUrl], if its last read failed. */
     fun failureFor(localUrl: String): PlaybackFailure? =
-        streams[localUrl.substringAfter("/s/", "")]?.let { stream ->
-            val last = stream.lastFailure
-            if (last?.category?.networkWide == true) last else stream.refusedBlock?.second ?: last
-        }
+        streams[localUrl.substringAfter("/s/", "")]?.lastFailure
 
     /** Total bytes already known to the relay, without making a network request. */
     internal fun contentLengthFor(localUrl: String): Long? =
         streams[localUrl.substringAfter("/s/", "")]?.length?.takeIf { it > 0 }
 
     /** Bytes [from]..[to] of the stream, retrying a failed request once; refusals aren't retried here. */
-    private fun fetchChunk(stream: Stream, from: Long, to: Long): ByteArray? {
-        val tag = stream.tag ?: return fetchChunkTagged(stream, from, to)
-        return YouTubeTraffic.withTag(tag) { fetchChunkTagged(stream, from, to) }
-    }
+    private fun fetchChunk(stream: Stream, from: Long, to: Long): ByteArray? =
+        stream.tag?.let { YouTubeTraffic.withTag(it) { fetchChunkTagged(stream, from, to) } } ?: fetchChunkTagged(stream, from, to)
 
     private fun fetchChunkTagged(stream: Stream, from: Long, to: Long): ByteArray? {
-        val directStartup = from == 0L && PlaybackResource.canStartDirectly(stream.url)
-        val attempts = if (directStartup) 1 else CHUNK_ATTEMPTS
-        repeat(attempts) { attempt ->
+        repeat(CHUNK_ATTEMPTS) { attempt ->
             val url = stream.url
             try {
                 val request = Request.Builder()
@@ -382,15 +314,8 @@ object LocalStreamRelay {
                     .header("Range", "bytes=$from-$to")
                     .header("Accept-Encoding", "identity")
                     .build()
-                val call = client.newCall(request)
-                if (directStartup) call.timeout().timeout(4L, TimeUnit.SECONDS)
-                call.execute().use { response ->
+                client.newCall(request).execute().use { response ->
                     if (response.code == 206 || response.code == 200) {
-                        val type = response.header("Content-Type").orEmpty().lowercase()
-                        if (directStartup && (type.startsWith("text/") || type.contains("json"))) {
-                            stream.lastFailure = PlaybackFailure(FailureCategory.TRANSIENT, "media", detail = "non-audio response")
-                            return null
-                        }
                         response.header("Content-Type")?.let { stream.contentType = it }
                         // Never accept a whole-file 200 response as a nonzero range: that
                         // would feed the decoder bytes from the wrong timestamp.
@@ -421,7 +346,7 @@ object LocalStreamRelay {
                 stream.lastFailure = FailureClassifier.classify(e, "media")
                 Log.w(TAG, "Bytes $from-$to failed (attempt ${attempt + 1}): ${e.javaClass.simpleName}")
             }
-            if (attempt + 1 < attempts) Thread.sleep(250L * (attempt + 1))
+            Thread.sleep(250L * (attempt + 1))
         }
         return null
     }

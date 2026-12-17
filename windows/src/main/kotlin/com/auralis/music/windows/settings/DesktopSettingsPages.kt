@@ -49,12 +49,6 @@ fun DesktopAudioSettings(onDismiss: () -> Unit) {
             SettingsPage("Player & audio", onDismiss) {
         item { Choice("Streaming quality (next song)", settings.audioQuality.name, AudioQuality.entries.map { it.name }) { choice -> scope.launch { stores.settings.setAudioQuality(AudioQuality.valueOf(choice)) } } }
         item {
-            val prefs = DesktopPreferences.store
-            Toggle("YouTube Premium audio (High or Auto, uses a hidden browser)", prefs.bool("youtubePremiumAudio")) {
-                prefs.set("youtubePremiumAudio", it)
-            }
-        }
-        item {
             val activeCount = lossless.sources.count { it.enabled }
             val primaryColor = MaterialTheme.dynamicPrimary
             SettingsHoverSurface(

@@ -92,18 +92,3 @@ internal fun desktopHomeContent(
     feed(moreSections, "more")
     return DesktopHomeContent(personalized, shortcuts, picks, shelves, recents)
 }
-
-/** Negative feedback affects suggested songs only. Keep history, playlists and saved albums accessible. */
-internal fun filterSongRecommendations(shelves: List<DesktopHomeShelf>, disliked: Set<String>): List<DesktopHomeShelf> {
-    if (disliked.isEmpty()) return shelves
-    return shelves.mapNotNull { shelf ->
-        val kept = shelf.tracks.filterNot { it.id in disliked }
-        when {
-            kept.size == shelf.tracks.size -> shelf
-            kept.isEmpty() && shelf.albums.isEmpty() -> null
-            else -> shelf.copy(tracks = kept, order = shelf.order.filterNot {
-                it.startsWith("track:") && it.removePrefix("track:") in disliked
-            })
-        }
-    }
-}

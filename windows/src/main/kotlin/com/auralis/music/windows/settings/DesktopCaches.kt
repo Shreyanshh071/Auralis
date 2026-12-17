@@ -16,21 +16,15 @@ import okio.Path.Companion.toOkioPath
 import java.io.File
 
 object DesktopCaches {
-    private const val MIB = 1024L * 1024L
-    private const val DECODED_BUDGET = 96L * MIB
-    private const val BACKGROUND_BUDGET = 32L * MIB
-    @Volatile private var loader: ImageLoader? = null
-
-    // Evict only idle cache entries. Visible painters keep their references and disk artwork stays intact.
-    fun trimBackgroundArtwork() {
-        loader?.memoryCache?.trimToSize(BACKGROUND_BUDGET)
-    }
-
+    private var loader: ImageLoader? = null
     fun install(maxImageMb: Int = 512) {
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                // Decoded pixels are native allocations. Keep about 150 square 400px tiles hot.
-                .memoryCache { MemoryCache.Builder().maxSizeBytes(DECODED_BUDGET).build() }
+                // A fixed budget, not a share of the heap: decoded covers live outside the Java heap,
+                // and a quarter of the default heap (a quarter of the PC's RAM) let them grow past
+                // 1.5 GB on a 24 GB PC. 256 MB holds ~400 grid covers (400x400), so scrolling back
+                // through a long playlist still finds them decoded; older ones reload from disk at once.
+                .memoryCache { MemoryCache.Builder().maxSizeBytes(256L * 1024 * 1024).build() }
                 .diskCache {
                     DiskCache.Builder().directory(File(desktopAppDataDir(), "artwork-cache").toOkioPath())
                         .maxSizeBytes(maxImageMb.coerceIn(128, 2048) * 1024L * 1024L).build()

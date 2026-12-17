@@ -1,11 +1,7 @@
 package com.auralis.music.desktop.playback
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asComposeImageBitmap
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.auralis.music.util.Log
 import java.nio.ByteBuffer
 
@@ -64,13 +60,12 @@ object CanvasVideoEngine {
                     if (now - lastFrame < 33_000_000L || width <= 0 || height <= 0) return
                     lastFrame = now
                     val buffer = nativeBuffers[0]
-                    val length = width * height * 4
-                    buffer.rewind()
-                    if (buffer.remaining() < length) return
-                    if (bytes.size != length) bytes = ByteArray(length)
-                    buffer.get(bytes, 0, length)
-                    val frame = canvasFrame(bytes, width, height) ?: return
-                    onFrame(frame)
+                    if (bytes.size != width * height * 4) bytes = ByteArray(width * height * 4)
+                    buffer.rewind(); buffer.get(bytes, 0, minOf(bytes.size, buffer.remaining()))
+                    val image = org.jetbrains.skia.Image.makeRaster(
+                        org.jetbrains.skia.ImageInfo(width, height, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.OPAQUE),
+                        bytes, width * 4)
+                    onFrame(image.toComposeImageBitmap())
                     if (firstFrameShown.compareAndSet(false, true))
                         Log.i("AnimatedCovers", "First video frame in ${(System.nanoTime() - started) / 1_000_000L}ms (local=${java.io.File(url).isFile})")
                 }
@@ -110,18 +105,3 @@ object CanvasVideoEngine {
     }
 }
 
-// Install RV32 directly in the bitmap Compose draws. Going through Image.makeRaster and
-// toComposeImageBitmap allocated a second full frame and canvas on every video callback.
-internal fun canvasFrame(bytes: ByteArray, width: Int, height: Int): ImageBitmap? {
-    // RV32 leaves the fourth byte undefined. Pixel readers may still inspect it
-    // even when the bitmap is marked opaque. Normalize the reusable copy buffer.
-    for (index in 3 until bytes.size step 4) bytes[index] = 0xFF.toByte()
-    val bitmap = Bitmap()
-    val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-    if (!bitmap.installPixels(info, bytes, width * 4)) {
-        bitmap.close()
-        return null
-    }
-    bitmap.setImmutable()
-    return bitmap.asComposeImageBitmap()
-}

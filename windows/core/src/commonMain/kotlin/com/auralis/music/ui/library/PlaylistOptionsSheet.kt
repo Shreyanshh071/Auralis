@@ -302,9 +302,6 @@ fun PlaylistOptionsBottomSheet(
             dragHandle = null,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
-            val compactMenu = com.auralis.music.ui.components.LocalOptionsSheetInMenu.current
-            val rowColor = if (compactMenu) Color.Transparent else Color.White.copy(alpha = .08f)
-            val actionShape = RoundedCornerShape(if (compactMenu) 10.dp else 16.dp)
             Box(modifier = Modifier.fillMaxWidth()) {
             // The playlist's own cover colours fill the sheet behind its content.
             Box(modifier = Modifier.matchParentSize()) {
@@ -314,7 +311,7 @@ fun PlaylistOptionsBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = if (compactMenu) 10.dp else 20.dp)
+                    .padding(horizontal = 20.dp)
             ) {
                 // ── DRAG HANDLE ── (not in the Windows menu)
                 if (!com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) Box(
@@ -342,14 +339,14 @@ fun PlaylistOptionsBottomSheet(
                     ArtworkCard(
                         url = coverUrl,
                         modifier = Modifier
-                            .size(if (compactMenu) 42.dp else 54.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
                         cornerRadius = 10.dp,
                         contentDescription = playlist.title
                     )
 
-                    Spacer(modifier = Modifier.width(if (compactMenu) 10.dp else 14.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -373,7 +370,7 @@ fun PlaylistOptionsBottomSheet(
 
                 HorizontalDivider(
                     color = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(top = 5.dp, bottom = if (compactMenu) 8.dp else 14.dp)
+                    modifier = Modifier.padding(top = 8.dp, bottom = 14.dp)
                 )
 
                 val isSmartPlaylist = playlist.id.startsWith("smart_")
@@ -382,7 +379,7 @@ fun PlaylistOptionsBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(if (compactMenu) 2.dp else 10.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // ── QUICK ACTIONS ROW: ADD TO QUEUE & SHARE PILLS ──
                     Row(
@@ -393,8 +390,8 @@ fun PlaylistOptionsBottomSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (compactMenu) 40.dp else 48.dp)
-                                .clip(actionShape)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
                                 .clickable {
                                     onDismiss()
@@ -410,14 +407,14 @@ fun PlaylistOptionsBottomSheet(
                                     imageVector = Icons.Default.PlaylistAdd,
                                     contentDescription = str(Strings.add_to_queue),
                                     tint = Color.White,
-                                    modifier = Modifier.size(if (compactMenu) 17.dp else 20.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = str(Strings.add_to_queue),
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (compactMenu) 14.sp else 15.sp
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -426,8 +423,8 @@ fun PlaylistOptionsBottomSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (compactMenu) 40.dp else 48.dp)
-                                .clip(actionShape)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
                                 .clickable {
                                     onDismiss()
@@ -447,14 +444,14 @@ fun PlaylistOptionsBottomSheet(
                                     imageVector = Icons.Default.Share,
                                     contentDescription = str(Strings.share),
                                     tint = Color.White,
-                                    modifier = Modifier.size(if (compactMenu) 17.dp else 20.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = str(Strings.share),
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (compactMenu) 14.sp else 15.sp
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -463,7 +460,7 @@ fun PlaylistOptionsBottomSheet(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     if (!isSmartPlaylist && shortcutActions != null) {
-                        Column(Modifier.fillMaxWidth().clip(actionShape).background(rowColor)) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .08f))) {
                             PlaylistActionRow(icon = Icons.Default.GridView, title = shortcutTitle,
                                 subtitle = if (isShortcutPinned) "Remove from the sidebar" else "Keep this in your sidebar",
                                 onClick = { shortcutActions.toggle(playlist); onDismiss() })
@@ -477,8 +474,8 @@ fun PlaylistOptionsBottomSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
-                            .background(rowColor)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
                     ) {
                         if (!isSmartPlaylist) {
                             PlaylistActionRow(
@@ -515,8 +512,8 @@ fun PlaylistOptionsBottomSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
-                                .background(rowColor)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             PlaylistActionRow(
                                 icon = if (isAllDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
@@ -541,8 +538,8 @@ fun PlaylistOptionsBottomSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
-                                .background(rowColor)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             PlaylistActionRow(
                                 icon = Icons.Default.Delete,
@@ -559,8 +556,8 @@ fun PlaylistOptionsBottomSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
-                                .background(rowColor)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             PlaylistActionRow(
                                 icon = Icons.Default.Delete,
@@ -1015,10 +1012,6 @@ private fun PlaylistActionRow(
     titleColor: Color = Color.White,
     onClick: () -> Unit
 ) {
-    if (com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) {
-        com.auralis.music.ui.components.CompactOptionRow(icon, title, iconTint, titleColor, onClick = onClick)
-        return
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

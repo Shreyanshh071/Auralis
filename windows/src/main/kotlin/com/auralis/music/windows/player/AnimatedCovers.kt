@@ -297,43 +297,6 @@ internal object CanvasLookup {
         return null
     }
 
-    suspend fun artistMotion(name: String): String? = withContext(Dispatchers.IO) {
-        val key = "artist-motion|${name.trim().lowercase()}"
-        lookupLocks[key.hashCode().ushr(1) % lookupLocks.size].withLock {
-            found[key]?.let { return@withLock it.ifBlank { null } }
-            val search = get("https://itunes.apple.com/search?term=${enc(name)}&entity=musicArtist&limit=8")
-                ?: return@withLock null
-            val results = JSONObject(search).optJSONArray("results") ?: return@withLock null
-            val artist = (0 until results.length()).mapNotNull { results.optJSONObject(it) }
-                .firstOrNull { it.optString("artistName").trim().equals(name.trim(), ignoreCase = true) }
-                ?: return@withLock null
-            val page = artist.optString("artistLinkUrl").substringBefore('?')
-            if (!page.startsWith("https://music.apple.com/")) return@withLock null
-            val id = artist.optString("artistId")
-            if (id.isBlank() || page.substringAfterLast('/') != id) return@withLock null
-            val html = get(page) ?: return@withLock null
-            val data = html.substringAfter("id=\"serialized-server-data\"", "")
-                .substringAfter('>', "").substringBefore("</script>")
-            if (data.isBlank()) return@withLock null
-            val sections = JSONObject(data).optJSONArray("data")?.optJSONObject(0)
-                ?.optJSONObject("data")?.optJSONArray("sections") ?: return@withLock null
-            for (index in 0 until sections.length()) {
-                val header = sections.optJSONObject(index)?.optJSONArray("items")?.optJSONObject(0) ?: continue
-                val headerId = header.optJSONObject("contentDescriptor")?.optJSONObject("identifiers")
-                    ?.optString("storeAdamID")
-                if (headerId != id) continue
-                val wide = header.optJSONObject("wideVideoArtwork")?.optJSONObject("dictionary")
-                val square = header.optJSONObject("videoArtwork")?.optJSONObject("dictionary")
-                val url = listOf(wide?.optJSONObject("motionArtistFullscreen16x9"),
-                    wide?.optJSONObject("motionArtistWide16x9"), square?.optJSONObject("motionArtistSquare1x1"))
-                    .firstNotNullOfOrNull { it?.optString("video")?.takeIf { link -> link.startsWith("https://") } }
-                found[key] = url.orEmpty()
-                return@withLock url
-            }
-            null
-        }
-    }
-
     private fun apple(track: Track, preferTall: Boolean = false): String? {
         val token = appleToken() ?: return null
         val auth = mapOf("Authorization" to "Bearer $token", "Origin" to "https://music.apple.com", "Referer" to "https://music.apple.com/")

@@ -72,10 +72,7 @@ fun AlbumOptionsMenu(
     val actionCardColor = Color.White.copy(alpha = 0.08f)
     // Long-pressed in liquid glass mode: the small glass menu pops from the album instead.
     val glassAnchor = rememberContextMenuAnchor()
-    val optionsHost = LocalOptionsSheetHost.current
-    var useGlassMenu by remember(glassAnchor, optionsHost) {
-        mutableStateOf(optionsHost == null && glassAnchor != null)
-    }
+    var useGlassMenu by remember { mutableStateOf(glassAnchor != null) }
 
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -128,19 +125,14 @@ fun AlbumOptionsMenu(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = modifier
     ) {
-        val compactMenu = LocalOptionsSheetInMenu.current
-        val rowColor = if (compactMenu) Color.Transparent else actionCardColor
-        val actionShape = RoundedCornerShape(if (compactMenu) 10.dp else 16.dp)
-        val menuWidth = if (compactMenu && showPlaylistPicker) Modifier.width(CompactPlaylistPickerWidth)
-            else Modifier.fillMaxWidth()
-        Box(modifier = menuWidth) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         // The album cover's own colours fill the sheet behind its content.
         Box(modifier = Modifier.matchParentSize()) { CoverSheetBackground(album.thumbnail) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = if (compactMenu) 10.dp else 20.dp)
+                .padding(horizontal = 20.dp)
         ) {
             // ── DRAG HANDLE ── (not in the Windows menu)
             if (!com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) Box(
@@ -169,14 +161,14 @@ fun AlbumOptionsMenu(
                     ArtworkCard(
                         url = album.thumbnail,
                         modifier = Modifier
-                            .size(if (compactMenu) 42.dp else 54.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
                         cornerRadius = 10.dp,
                         contentDescription = album.title
                     )
 
-                    Spacer(modifier = Modifier.width(if (compactMenu) 10.dp else 14.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -222,7 +214,7 @@ fun AlbumOptionsMenu(
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(top = 5.dp, bottom = if (compactMenu) 8.dp else 14.dp)
+                    modifier = Modifier.padding(top = 8.dp, bottom = 14.dp)
                 )
 
                 // ── SCROLLABLE ACTIONS CONTENT ──
@@ -230,7 +222,7 @@ fun AlbumOptionsMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(if (compactMenu) 2.dp else 10.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // ── QUICK ACTIONS ROW: SHUFFLE & SHARE PILLS ──
                     Row(
@@ -241,8 +233,8 @@ fun AlbumOptionsMenu(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (compactMenu) 40.dp else 48.dp)
-                                .clip(actionShape)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(actionCardColor)
                                 .clickable {
                                     onShuffle()
@@ -258,14 +250,14 @@ fun AlbumOptionsMenu(
                                     imageVector = Icons.Default.Shuffle,
                                     contentDescription = str(Strings.shuffle),
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(if (compactMenu) 17.dp else 20.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = str(Strings.shuffle),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (compactMenu) 14.sp else 15.sp
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -274,8 +266,8 @@ fun AlbumOptionsMenu(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (compactMenu) 40.dp else 48.dp)
-                                .clip(actionShape)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(actionCardColor)
                                 .clickable {
                                     onShare()
@@ -291,14 +283,14 @@ fun AlbumOptionsMenu(
                                     imageVector = Icons.Default.Share,
                                     contentDescription = str(Strings.share),
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(if (compactMenu) 17.dp else 20.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = str(Strings.share),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (compactMenu) 14.sp else 15.sp
+                                    fontSize = 15.sp
                                 )
                             }
                         }
@@ -310,8 +302,8 @@ fun AlbumOptionsMenu(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
-                            .background(rowColor)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(actionCardColor)
                     ) {
                         AlbumOptionRow(
                             icon = Icons.AutoMirrored.Filled.QueueMusic,
@@ -372,8 +364,8 @@ fun AlbumOptionsMenu(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
-                            .background(rowColor)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(actionCardColor)
                     ) {
                         AlbumOptionRow(
                             icon = if (localIsPinned) Icons.Default.PushPin else Icons.Default.Add,
@@ -390,8 +382,8 @@ fun AlbumOptionsMenu(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(actionShape)
-                            .background(rowColor)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(actionCardColor)
                     ) {
                         AlbumOptionRow(
                             icon = Icons.Default.Download,
@@ -410,8 +402,8 @@ fun AlbumOptionsMenu(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(actionShape)
-                                .background(rowColor)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(actionCardColor)
                         ) {
                             AlbumOptionRow(
                                 icon = Icons.Default.Person,
@@ -427,17 +419,6 @@ fun AlbumOptionsMenu(
 
                     if (!com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) Spacer(modifier = Modifier.height(18.dp))
                 }
-            } else if (compactMenu) {
-                CompactPlaylistPicker(
-                    playlists = userPlaylists,
-                    onBack = { showPlaylistPicker = false },
-                    onCreate = { showCreatePlaylistDialog = true },
-                    onAdd = { playlist ->
-                        onAddToPlaylist(playlist)
-                        showPlaylistPicker = false
-                        onDismiss()
-                    }
-                )
             } else {
                 // ── PLAYLIST PICKER VIEW ──
                 Row(
@@ -616,11 +597,6 @@ private fun AlbumOptionRow(
     subtitle: String?,
     onClick: () -> Unit
 ) {
-    if (com.auralis.music.ui.components.LocalOptionsSheetInMenu.current) {
-        com.auralis.music.ui.components.CompactOptionRow(icon, title, MaterialTheme.colorScheme.onSurface.copy(alpha = .9f),
-            MaterialTheme.colorScheme.onSurface, detail = subtitle.takeIf { icon == Icons.Default.Person }, onClick = onClick)
-        return
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

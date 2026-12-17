@@ -1,13 +1,12 @@
 package com.auralis.music.windows
 
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
@@ -25,13 +26,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 data class TitleBarActions(
     val canGoBack: Boolean = false,
@@ -59,25 +62,7 @@ data class TitleBarActions(
 )
 
 /** The window's title bar height; tall enough to grab and drag to the top edge to maximize. */
-val TITLE_BAR_HEIGHT = 56.dp
-internal val TITLE_SEARCH_HEIGHT = 40.dp
-private val CHROME_PILL_HEIGHT = 36.dp
-private val SHORTCUT_PILL_WIDTH = 136.dp
-private val ACCOUNT_PILL_WIDTH = 72.dp
-private val CAPTION_PILL_WIDTH = 108.dp
-private val RIGHT_PILL_GAP = 10.dp
-private val RIGHT_EDGE_PADDING = 12.dp
-
-// Sample only the artwork layer. The main popup source also includes the chrome itself.
-@Composable
-private fun Modifier.chromeGlass(height: androidx.compose.ui.unit.Dp = CHROME_PILL_HEIGHT) =
-    height(height).liquidPopupGlass(
-        source = LocalBackgroundGlassSource.current,
-        cornerRadius = height / 2,
-        tint = Color(0xFF100F14).copy(alpha = .55f),
-        blurDp = 8f, lensHeightDp = 9f, lensAmountDp = 11f,
-        rimAlpha = .19f, shadowElevation = 5.dp, glassScale = 1f
-    )
+val TITLE_BAR_HEIGHT = 44.dp
 
 /** Compact desktop chrome. Report frame hit regions in physical client pixels to Windows. */
 @Composable
@@ -103,141 +88,122 @@ fun WindowTitleBar(
     var leftEnd by remember { mutableStateOf(0f) }
     var rightStart by remember { mutableStateOf(Float.MAX_VALUE) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT)) {
-        // Keep search usable alongside the native traffic lights at the 600dp Mac minimum.
-        val buttonWidth = if (maxWidth < 660.dp) 30 else 34
+    BoxWithConstraints(Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT).background(Color(0xFF0D0B0E))) {
         val barWidth = with(density) { maxWidth.toPx() }
+        val accountMaxWidth = (maxWidth - 560.dp).coerceIn(48.dp, 180.dp)
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             dragArea(Modifier.fillMaxHeight().onGloballyPositioned { brandBounds(it.boundsInWindow()) }) {
-                Box(Modifier.fillMaxHeight().padding(start = if (isMac) 78.dp else 10.dp, end = 8.dp),
-                    contentAlignment = Alignment.Center) {
-                    Box(Modifier.width(36.dp).chromeGlass(), contentAlignment = Alignment.Center) {
-                        Image(painterResource("app-icon/tile_48.png"), title, Modifier.size(28.dp))
-                    }
+                Row(
+                    Modifier.fillMaxHeight().padding(start = if (isMac) 78.dp else 10.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(painterResource("app-icon/tile_48.png"), null, Modifier.size(24.dp))
+                    Text(title, color = Color(0xFFE8E4EB), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(Modifier.onGloballyPositioned { leftEnd = it.boundsInParent().right }.chromeGlass()) {
-                ChromeButton(Icons.Outlined.ChevronLeft, "Back", actions.back, actions.canGoBack, Modifier.width(buttonWidth.dp))
-                ChromeButton(Icons.Outlined.ChevronRight, "Forward", actions.forward, actions.canGoForward, Modifier.width(buttonWidth.dp))
-                val refreshSpin = remember { androidx.compose.animation.core.Animatable(0f) }
-                val stillRefreshing by rememberUpdatedState(actions.refreshing)
-                LaunchedEffect(actions.refreshPulse, actions.refreshing) {
-                    if (actions.refreshPulse == 0 && !actions.refreshing) return@LaunchedEffect
-                    do {
-                        refreshSpin.animateTo(refreshSpin.value + 360f,
-                            tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                    } while (stillRefreshing)
-                    refreshSpin.snapTo(refreshSpin.value % 360f)
-                }
-                ChromeButton(Icons.Outlined.Refresh, "Refresh", actions.refresh, enabled = actions.canRefresh, modifier = Modifier.width(buttonWidth.dp),
-                    iconRotation = { refreshSpin.value })
+            ChromeButton(Icons.Outlined.ChevronLeft, "Back", actions.back, actions.canGoBack, 34)
+            ChromeButton(Icons.Outlined.ChevronRight, "Forward", actions.forward, actions.canGoForward, 34)
+            val refreshSpin = remember { androidx.compose.animation.core.Animatable(0f) }
+            val stillRefreshing by rememberUpdatedState(actions.refreshing)
+            LaunchedEffect(actions.refreshPulse, actions.refreshing) {
+                if (actions.refreshPulse == 0 && !actions.refreshing) return@LaunchedEffect
+                do {
+                    refreshSpin.animateTo(refreshSpin.value + 360f,
+                        tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                } while (stillRefreshing)
+                refreshSpin.snapTo(refreshSpin.value % 360f)
             }
+            ChromeButton(Icons.Outlined.Refresh, "Refresh", actions.refresh, enabled = actions.canRefresh, width = 34,
+                modifier = Modifier.onGloballyPositioned { leftEnd = it.boundsInParent().right },
+                iconRotation = { refreshSpin.value })
             dragArea(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { captionBounds(it.boundsInWindow()) }) {
                 Box(Modifier.fillMaxSize())
             }
-            val showCaptionButtons = !isMac && !systemDecorated
-            Row(
-                Modifier.onGloballyPositioned { rightStart = it.boundsInParent().left }
-                    .padding(end = if (showCaptionButtons) RIGHT_EDGE_PADDING else 0.dp),
-                horizontalArrangement = Arrangement.spacedBy(RIGHT_PILL_GAP),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(Modifier.width(SHORTCUT_PILL_WIDTH).chromeGlass()) {
-                    ChromeButton(Icons.Outlined.BarChart, "Stats", actions.openStats, modifier = Modifier.weight(1f))
-                    ChromeButton(com.auralis.music.ui.components.LocalBrandImages.current.discord(),
-                        "Discord", actions.openDiscord, modifier = Modifier.weight(1f))
-                    ChromeButton(Icons.Outlined.Groups, "Listen Together", actions.openTogether, modifier = Modifier.weight(1f))
-                    ChromeButton(Icons.Outlined.Link, "Import playlists", actions.openImport, modifier = Modifier.weight(1f))
-                }
-                Row(Modifier.width(ACCOUNT_PILL_WIDTH).chromeGlass()) {
-                    Box(Modifier.weight(1f)) {
-                        val interactions = remember { MutableInteractionSource() }
-                        Box(Modifier.fillMaxSize()
-                            .chromeButtonHighlight(interactions)
-                            .semantics { contentDescription = actions.accountLabel }
-                            .clickable(interactionSource = interactions, indication = null, onClick = actions.openAccount),
-                            contentAlignment = Alignment.Center) {
-                            com.auralis.music.windows.profile.YouTubeAccountAvatar(actions.accountAvatar, Modifier.size(26.dp))
-                        }
-                        if (actions.accountMenu != null) {
-                            Box(Modifier.matchParentSize()) { actions.accountMenu.invoke() }
-                        }
-                    }
-                    ChromeButton(Icons.Outlined.Settings, "Settings", actions.openSettings, modifier = Modifier.weight(1f))
-                }
-                if (showCaptionButtons) {
-                    Row(Modifier.width(CAPTION_PILL_WIDTH).chromeGlass()) {
-                        CaptionButton(CaptionGlyph.Minimize, minimize, captionHover, 8,
-                            Modifier.weight(1f).onGloballyPositioned { minimizeBounds(it.boundsInWindow()) })
-                        CaptionButton(if (maximized) CaptionGlyph.Restore else CaptionGlyph.Maximize, maximize, captionHover, 9,
-                            Modifier.weight(1f).onGloballyPositioned { maximizeBounds(it.boundsInWindow()) })
-                        CaptionButton(CaptionGlyph.Close, close, captionHover, 20,
-                            Modifier.weight(1f).onGloballyPositioned { closeBounds(it.boundsInWindow()) })
-                    }
-                }
+            Box(Modifier.onGloballyPositioned { rightStart = it.boundsInParent().left }) {
+            Row(Modifier.fillMaxHeight().clickable(onClick = actions.openAccount).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.auralis.music.windows.profile.YouTubeAccountAvatar(actions.accountAvatar, Modifier.size(26.dp))
+                Text(actions.accountLabel, modifier = Modifier.widthIn(max = accountMaxWidth),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFFE8E4EB))
+                Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = Color(0xFFA6A0AD))
             }
-            if (!showCaptionButtons) {
-                dragArea(Modifier.width(RIGHT_EDGE_PADDING).fillMaxHeight()
-                    .onGloballyPositioned { trailingBounds(it.boundsInWindow()) }) {
+            actions.accountMenu?.invoke()
+            }
+            ChromeButton(Icons.Outlined.BarChart, "Stats", actions.openStats, width = 34)
+            ChromeButton(com.auralis.music.ui.components.LocalBrandImages.current.discord(), "Discord", actions.openDiscord, width = 34)
+            Box(Modifier.width(1.dp).height(16.dp).background(Color(0xFF302B34)))
+            ChromeButton(Icons.Outlined.Groups, "Listen Together", actions.openTogether, width = 34)
+            ChromeButton(Icons.Outlined.Link, "Import playlists", actions.openImport, width = 34)
+            ChromeButton(Icons.Outlined.Settings, "Settings", actions.openSettings, width = 34)
+            if (!isMac) {
+                Box(Modifier.width(1.dp).height(16.dp).background(Color(0xFF302B34)))
+                if (!systemDecorated) {
+                    Spacer(Modifier.width(6.dp))
+                    CaptionButton(CaptionGlyph.Minimize, minimize, captionHover, 8,
+                        Modifier.onGloballyPositioned { minimizeBounds(it.boundsInWindow()) })
+                    CaptionButton(if (maximized) CaptionGlyph.Restore else CaptionGlyph.Maximize, maximize, captionHover, 9,
+                        Modifier.onGloballyPositioned { maximizeBounds(it.boundsInWindow()) })
+                    CaptionButton(CaptionGlyph.Close, close, captionHover, 20,
+                        Modifier.onGloballyPositioned { closeBounds(it.boundsInWindow()) })
+                }
+            } else {
+                dragArea(Modifier.width(12.dp).fillMaxHeight().onGloballyPositioned { trailingBounds(it.boundsInWindow()) }) {
                     Box(Modifier.fillMaxSize())
                 }
             }
         }
-        // Use the smaller clearance from the window midpoint to keep both sides clear.
-        val desired = minOf(maxWidth * 0.46f, 620.dp).coerceAtLeast(320.dp)
-        val searchWidth = minOf(desired, with(density) {
-            (2f * minOf(barWidth / 2f - leftEnd, rightStart - barWidth / 2f) - 24.dp.toPx()).toDp()
-        })
-        if (actions.search != null && searchWidth > 0.dp) {
+        // Centred and up to 620dp when that clears both sides by 12dp; in a narrow window, the free
+        // gap between them instead, so it never covers the account or the buttons.
+        val desired = minOf(maxWidth * 0.42f, 620.dp).coerceAtLeast(320.dp)
+        val centredRoom = with(density) { (2f * minOf(barWidth / 2f - leftEnd, rightStart - barWidth / 2f) - 24.dp.toPx()).toDp() }
+        val gapStart = with(density) { (leftEnd + 12.dp.toPx()).toDp() }
+        val gap = with(density) { (rightStart - leftEnd - 24.dp.toPx()).toDp() }
+        val centred = centredRoom >= minOf(desired, 360.dp)
+        val searchWidth = if (centred) minOf(desired, centredRoom) else minOf(desired, gap)
+        if (actions.search != null && searchWidth >= 140.dp) {
             DisposableEffect(Unit) { onDispose { searchBounds(Rect.Zero) } }
-            Box(Modifier.align(Alignment.Center).width(searchWidth).chromeGlass(TITLE_SEARCH_HEIGHT)
+            Box((if (centred) Modifier.align(Alignment.Center)
+                else Modifier.align(Alignment.CenterStart).offset(x = gapStart)).width(searchWidth).height(34.dp)
                 .pointerInput(Unit) {}
                 .onGloballyPositioned { searchBounds(it.boundsInWindow()) }) { actions.search.invoke() }
         }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(Color(0xFF242026)))
     }
 }
 
 private enum class CaptionGlyph { Minimize, Maximize, Restore, Close }
 
-/** The caption buttons also receive hover and press state from Windows' native hit testing. */
+/**
+ * Minimize, maximize and close drawn like Windows 11's own caption buttons: 46dp wide, full-height
+ * fills (a faint white wash, or #C42B1C with a white glyph for Close) and 1px Segoe Fluent-style glyphs
+ * snapped to device pixels. Hover and press come from the native hit test ([hitCode] is the button's
+ * HT code), which also gives the screen-corner pixel to Close; Compose hover covers the fallback frame.
+ */
 @Composable
 private fun CaptionButton(glyph: CaptionGlyph, click: () -> Unit, native: CaptionHover, hitCode: Int,
     modifier: Modifier = Modifier) {
     val interactions = remember { MutableInteractionSource() }
-    val nativeHovered = native.button == hitCode
-    Box(modifier.fillMaxHeight()
-        .chromeButtonHighlight(interactions, nativeHovered = nativeHovered,
-            nativePressed = nativeHovered && native.pressed, close = glyph == CaptionGlyph.Close)
-        .clickable(interactionSource = interactions, indication = null, onClick = click)
-        .drawBehind { drawCaptionGlyph(glyph, Color(0xFFE8E4EB)) })
-}
-
-@Composable
-private fun Modifier.chromeButtonHighlight(
-    interactions: MutableInteractionSource,
-    enabled: Boolean = true,
-    nativeHovered: Boolean = false,
-    nativePressed: Boolean = false,
-    close: Boolean = false
-): Modifier {
     val hovered by interactions.collectIsHoveredAsState()
     val pressed by interactions.collectIsPressedAsState()
-    val active = enabled && (hovered || nativeHovered)
-    val down = nativePressed || (hovered && pressed)
-    val highlight = if (close) Color(0xFFC42B1C) else Color.White
-    val fill by animateColorAsState(
-        targetValue = highlight.copy(alpha = when {
-            !active -> 0f
-            close -> if (down) .78f else .95f
-            down -> .14f
-            else -> .22f
-        }),
-        animationSpec = tween(if (active) 75 else 150)
-    )
-    return hoverable(interactions, enabled = enabled).drawBehind {
-        val diameter = minOf(30.dp.toPx(), (size.minDimension - 4.dp.toPx()).coerceAtLeast(0f))
-        if (fill.alpha > 0f) drawCircle(fill, radius = diameter / 2f)
+    val active = hovered || native.button == hitCode
+    val down = (pressed && hovered) || (native.button == hitCode && native.pressed)
+    val close = glyph == CaptionGlyph.Close
+    val fill by animateColorAsState(when {
+        !active -> if (close) Color(0x00C42B1C) else Color(0x00FFFFFF)
+        close -> if (down) Color(0xE6C42B1C) else Color(0xFFC42B1C)
+        else -> if (down) Color(0x0BFFFFFF) else Color(0x10FFFFFF)
+    }, animationSpec = tween(if (active) 60 else 160))
+    val ink = when {
+        close && active -> Color.White
+        down -> Color(0xC8E8E4EB)
+        else -> Color(0xFFE8E4EB)
     }
+    Box(modifier.width(46.dp).fillMaxHeight().background(fill).hoverable(interactions)
+        .clickable(interactionSource = interactions, indication = null, onClick = click)
+        .drawBehind { drawCaptionGlyph(glyph, ink) })
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCaptionGlyph(glyph: CaptionGlyph, ink: Color) {
@@ -272,19 +238,23 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCaptionGlyph(gl
 
 @Composable
 private fun ChromeButton(icon: ImageVector, label: String, click: () -> Unit, enabled: Boolean = true,
-    modifier: Modifier, iconRotation: (() -> Float)? = null) =
-    ChromeButton(rememberVectorPainter(icon), label, click, enabled, modifier, iconRotation)
+    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier, iconRotation: (() -> Float)? = null) =
+    ChromeButton(androidx.compose.ui.graphics.vector.rememberVectorPainter(icon), label, click, enabled, width, closeButton, modifier, iconRotation)
 
 @Composable
 private fun ChromeButton(icon: Painter, label: String, click: () -> Unit, enabled: Boolean = true,
-    modifier: Modifier, iconRotation: (() -> Float)? = null) {
+    width: Int = 46, closeButton: Boolean = false, modifier: Modifier = Modifier, iconRotation: (() -> Float)? = null) {
     val interactions = remember { MutableInteractionSource() }
-    Box(modifier.fillMaxHeight().chromeButtonHighlight(interactions, enabled = enabled)
+    val hovered by interactions.collectIsHoveredAsState()
+    val fill by animateColorAsState(
+        if (!hovered || !enabled) Color.Transparent else if (closeButton) Color(0xFFC42B38) else Color(0xFF29252E),
+        animationSpec = tween(150))
+    Box(modifier.width(width.dp).fillMaxHeight().background(fill).hoverable(interactions)
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, onClick = click),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(18.dp)
+        Icon(icon, label, Modifier.size(if (width == 46) 14.dp else 18.dp)
             .then(if (iconRotation != null) Modifier.graphicsLayer { rotationZ = iconRotation() } else Modifier),
-            tint = Color.White.copy(alpha = if (enabled) .88f else .34f))
+            tint = if (enabled) Color(0xFFBDB7C5) else Color(0xFF514C56))
     }
 }
 

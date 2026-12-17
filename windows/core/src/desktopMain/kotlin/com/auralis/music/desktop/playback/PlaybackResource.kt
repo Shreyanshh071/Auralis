@@ -35,15 +35,6 @@ data class PlaybackResource(
         fun mimeOf(url: String): String? = Regex("[?&]mime=([^&]+)").find(url)?.groupValues?.get(1)
             ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
 
-        /** Fresh, byte-addressable streams can be validated by the relay's first actual read. */
-        internal fun canStartDirectly(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-            if (clientOf(url) != "VISIONOS" || (clenOf(url) ?: 0L) <= 0L) return false
-            val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
-            if (uri.scheme != "https" || uri.host?.endsWith(".googlevideo.com") != true) return false
-            val expiry = FailureClassifier.expiresAtMs(url) ?: return false
-            return expiry - nowMs > 60_000L
-        }
-
         /**
          * Whether [fresh] can continue a stream that was reading [current] mid-song: the same
          * format (itag and mime when both say) and the same length. Equal length alone isn't
