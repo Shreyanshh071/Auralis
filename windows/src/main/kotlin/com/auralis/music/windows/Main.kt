@@ -176,7 +176,11 @@ fun main(args: Array<String>) {
     com.auralis.music.windows.dev.FrameLog.enabled = traceLayout
     com.auralis.music.windows.dev.PerformanceProfiler.init(args, dataDir, launchStarted)
     com.auralis.music.windows.dev.StartupSampler.startIfRequested(dataDir)
-    com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
+    val runningPerfProbe = args.any { it == "--perf-probe" || it.startsWith("--perf-probe=") } ||
+        !System.getProperty("auralis.perfProbe").isNullOrBlank()
+    if (!runningPerfProbe || java.lang.Boolean.getBoolean("auralis.allowCdsBuild")) {
+        com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
+    }
     Log.i(TAG, "Starting Auralis for ${if (isMacPlatform) "macOS" else "Windows"} ${System.getProperty("jpackage.app-version") ?: "(dev)"}, args=${args.toList()}")
 
     // Load the icon before initializing the repositories.
@@ -872,6 +876,17 @@ fun main(args: Array<String>) {
             LaunchedEffect(Unit) {
                 kotlinx.coroutines.delay(8_000)
                 startupCloaked = false
+                if (perfProbe != null) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = false
+                    java.awt.EventQueue.invokeLater {
+                        runCatching {
+                            window.isAlwaysOnTop = true
+                            window.toFront()
+                            window.requestFocus()
+                            window.isAlwaysOnTop = false
+                        }
+                    }
+                }
             }
             // Created at full size (see startMaximizedOn): once Windows has maximized it, its restore
             // bounds go back to the saved restored size and position.
@@ -1158,6 +1173,17 @@ fun main(args: Array<String>) {
                 com.auralis.music.windows.dev.PerformanceProfiler.mark("ui_shown")
                 withFrameNanos { }
                 startupCloaked = false
+                if (perfProbe != null) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = false
+                    java.awt.EventQueue.invokeLater {
+                        runCatching {
+                            window.isAlwaysOnTop = true
+                            window.toFront()
+                            window.requestFocus()
+                            window.isAlwaysOnTop = false
+                        }
+                    }
+                }
             }
             if (ready != null) Box(Modifier.fillMaxSize().background(Color(0xFF0F0E13))
                 .then(if (traceLayout) Modifier.layout { measurable, constraints ->

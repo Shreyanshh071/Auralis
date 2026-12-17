@@ -178,6 +178,7 @@ internal object PerformanceProfiler {
         var totalSamples = 0
         var edtBusySamples = 0
         var gpuBusySamples = 0
+        var everOccluded = false
     }
 
     internal data class SpanReport(
@@ -222,6 +223,7 @@ internal object PerformanceProfiler {
         val cpuLoadPct: Double,
         val dwmDroppedDelta: Long,
         val dwmMissedDelta: Long,
+        val occluded: Boolean,
         val counterDeltas: Map<String, Long>,
         val edtTopFrames: List<String>,
         val gpuTopFrames: List<String>,
@@ -386,6 +388,7 @@ internal object PerformanceProfiler {
             cpuLoadPct = cpuPct,
             dwmDroppedDelta = ((endDwm?.cFramesDropped ?: 0L) - (span.startDwm?.cFramesDropped ?: 0L)).coerceAtLeast(0L),
             dwmMissedDelta = ((endDwm?.cFramesMissed ?: 0L) - (span.startDwm?.cFramesMissed ?: 0L)).coerceAtLeast(0L),
+            occluded = span.everOccluded || com.auralis.music.windows.media.WindowOcclusion.covered.value,
             counterDeltas = counterDeltas,
             edtTopFrames = formatTop(span.edtAppSamples) + formatTop(span.edtLeafSamples).take(6),
             gpuTopFrames = formatTop(span.gpuAppSamples) + formatTop(span.gpuLeafSamples).take(6),
@@ -405,7 +408,7 @@ internal object PerformanceProfiler {
                 "drop60=${r.dropped60Count} stutter22=${r.stutter22Count} " +
                 "cls=+${r.loadedClassesDelta} jit=+${r.jitCompileMsDelta}ms gc=${r.gcPauseCount}(${r.gcPauseMs}ms) " +
                 "alloc(edt=${"%.2f".format(r.edtAllocMb)}MB skiko=${"%.2f".format(r.skikoAllocMb)}MB) " +
-                "ws=${"%.1f".format(r.workingSetMb)}MB heap=${"%.1f".format(r.heapUsedMb)}MB skia=${"%.2f".format(r.skiaResEndMb)}MB"
+                "ws=${"%.1f".format(r.workingSetMb)}MB heap=${"%.1f".format(r.heapUsedMb)}MB skia=${"%.2f".format(r.skiaResEndMb)}MB occ=${r.occluded}"
         )
     }
 
@@ -551,6 +554,7 @@ internal object PerformanceProfiler {
         val skiaFontMb = runCatching { Graphics.fontCacheUsed / (1024.0 * 1024.0) }.getOrDefault(0.0)
         synchronized(spanLock) {
             val span = activeSpan ?: return
+            if (com.auralis.music.windows.media.WindowOcclusion.covered.value) span.everOccluded = true
             val dims = windowDimensions.split('x')
             val w = dims.getOrNull(0)?.toIntOrNull() ?: 0
             val h = dims.getOrNull(1)?.toIntOrNull() ?: 0
@@ -809,6 +813,7 @@ internal object PerformanceProfiler {
                     put("cpuLoadPct", s.cpuLoadPct)
                     put("dwmDroppedDelta", s.dwmDroppedDelta)
                     put("dwmMissedDelta", s.dwmMissedDelta)
+                    put("occluded", s.occluded)
                     put("counters", JSONObject(s.counterDeltas))
                     put("edtTopFrames", JSONArray(s.edtTopFrames))
                     put("gpuTopFrames", JSONArray(s.gpuTopFrames))
