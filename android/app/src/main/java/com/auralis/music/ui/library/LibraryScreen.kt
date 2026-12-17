@@ -32,6 +32,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import com.auralis.music.data.download.DownloadTrackOrder
+import com.auralis.music.ui.components.LocalTrackSwipeNeighborMotion
+import com.auralis.music.ui.components.ProvideTrackSwipeNeighborMotion
 import com.auralis.music.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -511,34 +513,36 @@ fun LibraryScreen(
             val selectedPl = rememberPlaylistForExit(targetPlaylistId, uiState.selectedPlaylist, uiState.playlists)
             if (selectedPl != null) {
 com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.tracks.firstOrNull()?.thumbnail) {
-                PlaylistDetailView(
-                    playlist = selectedPl,
-                    openingArtworkActive = uiState.selectedPlaylist?.id == selectedPl.id,
-                    savedAlbums = uiState.savedAlbums,
-                    currentTrackId = currentTrackId,
-                    isPlaying = isPlaying,
-                    userName = userName,
-                    userAvatarUrl = userAvatarUrl,
-                    onBack = closePlaylist,
-                    onPlayTrack = { track, list -> onTrackClick(track, list) },
-                    onRemoveTrack = { trackId -> onRemoveFromPlaylist(selectedPl.id, trackId) },
-                    onDeletePlaylist = {
-                        removePlaylist(selectedPl.id)
-                        onPlaylistSelect(null)
-                    },
-                    onSyncPlaylist = onSyncPlaylist,
-                    onEditPlaylist = onEditPlaylist,
-                    onAddToQueue = onAddToQueue,
-                    onPlayNextTrack = onPlayNext,
-                    onAddToQueueTrack = onAddToQueueTrack,
-                    onReorderTracks = { from, to ->
-                        onReorderPlaylistTracks?.invoke(selectedPl.id, from, to)
-                    },
-                    onSetTrackOrder = { tracks ->
-                        onSetPlaylistOrder?.invoke(selectedPl.id, tracks)
-                    },
-                    onMenuClick = { track -> selectedTrackForMenu = track }
-                )
+                ProvideTrackSwipeNeighborMotion(selectedPl.id) {
+                    PlaylistDetailView(
+                        playlist = selectedPl,
+                        openingArtworkActive = uiState.selectedPlaylist?.id == selectedPl.id,
+                        savedAlbums = uiState.savedAlbums,
+                        currentTrackId = currentTrackId,
+                        isPlaying = isPlaying,
+                        userName = userName,
+                        userAvatarUrl = userAvatarUrl,
+                        onBack = closePlaylist,
+                        onPlayTrack = { track, list -> onTrackClick(track, list) },
+                        onRemoveTrack = { trackId -> onRemoveFromPlaylist(selectedPl.id, trackId) },
+                        onDeletePlaylist = {
+                            removePlaylist(selectedPl.id)
+                            onPlaylistSelect(null)
+                        },
+                        onSyncPlaylist = onSyncPlaylist,
+                        onEditPlaylist = onEditPlaylist,
+                        onAddToQueue = onAddToQueue,
+                        onPlayNextTrack = onPlayNext,
+                        onAddToQueueTrack = onAddToQueueTrack,
+                        onReorderTracks = { from, to ->
+                            onReorderPlaylistTracks?.invoke(selectedPl.id, from, to)
+                        },
+                        onSetTrackOrder = { tracks ->
+                            onSetPlaylistOrder?.invoke(selectedPl.id, tracks)
+                        },
+                        onMenuClick = { track -> selectedTrackForMenu = track }
+                    )
+                }
 }
 
                 // Render Track Options Menu for playlist tracks
@@ -2811,6 +2815,7 @@ private fun PlaylistDetailView(
 
                     PlaylistTrackRow(
                         track = track,
+                        rowIndex = songIndex,
                         isCurrent = isCurrent,
                         isPlaying = isPlaying,
                         isCustomSort = canReorder,
@@ -4054,6 +4059,7 @@ private fun PlaylistActionRow(
 @Composable
 private fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
     track: Track,
+    rowIndex: Int,
     isCurrent: Boolean,
     isPlaying: Boolean,
     isCustomSort: Boolean,
@@ -4108,6 +4114,8 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
         onAddToQueue = onAddToQueue?.let { { it(track) } },
         onRemoveFromPlaylist = { onRemoveFromPlaylist(track.id) },
         isPlaylistContext = true,
+        neighborMotion = LocalTrackSwipeNeighborMotion.current.takeUnless { isDragging || isSettling || isSelecting },
+        rowIndex = rowIndex,
         modifier = modifier
             .then(
                 when {

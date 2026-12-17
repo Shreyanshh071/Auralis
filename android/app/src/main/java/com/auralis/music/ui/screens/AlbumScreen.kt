@@ -65,6 +65,8 @@ import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.rememberDetailArtworkPainter
 import com.auralis.music.ui.components.EqualizerBars
 import com.auralis.music.ui.components.SwipeableTrackContainer
+import com.auralis.music.ui.components.rememberTrackSwipeNeighborMotion
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.glass.LocalLiquidGlass
@@ -158,6 +160,8 @@ fun AlbumScreen(
     val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
     val pageBackground = MaterialTheme.dynamicBackground
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val swipeMotion = rememberTrackSwipeNeighborMotion(album.id)
+        .takeUnless { LocalReducedMotion.current }
     var metadataBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     var barBottom by remember { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
     var listTop by remember { mutableFloatStateOf(Float.NaN) }
@@ -304,7 +308,9 @@ fun AlbumScreen(
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         SwipeableTrackContainer(
                             onPlayNext = { onPlayNext(track) },
-                            onAddToQueue = { onAddToQueue(track) }
+                            onAddToQueue = { onAddToQueue(track) },
+                            neighborMotion = swipeMotion,
+                            rowIndex = index
                         ) {
                             Row(
                                 modifier = Modifier
