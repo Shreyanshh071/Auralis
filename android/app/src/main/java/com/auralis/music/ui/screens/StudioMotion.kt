@@ -17,7 +17,7 @@ import com.auralis.music.studio.audio.*
 import com.auralis.music.ui.theme.dynamicPrimary
 import kotlin.math.*
 
-internal enum class Motion { Mix, Reflection, Orbit, Dynamics, Stereo, Surround, Tempo, Volume }
+internal enum class Motion { Mix, Reflection, Orbit, Clarity, Dynamics, Stereo, Surround, Tempo, Volume }
 
 /** Each panel draws a parameter preview, independent of the microphone and visualizer permission. */
 @Composable
@@ -28,6 +28,7 @@ internal fun StudioMotion(kind: Motion, s: StudioSettings) {
         Motion.Mix -> s.mixer.enabled
         Motion.Reflection -> s.reverb.enabled
         Motion.Orbit -> s.orbit.enabled
+        Motion.Clarity -> s.clarity.enabled
         Motion.Dynamics -> s.loudness.enabled || s.normalize
         Motion.Stereo -> s.spatial.enabled || s.spatial.mono
         Motion.Surround -> s.spatial.surround
@@ -81,6 +82,47 @@ internal fun StudioMotion(kind: Motion, s: StudioSettings) {
                     val radius = .12f + .29f * s.orbit.depth * amount
                     val pos = point(.5f + sin(a) * radius, .5f + sin(2 * a) * radius * .84f)
                     drawCircle(lerp(accent, second, i / 60f).copy(1 - i / 60f), (7f - i * .1f).dp.toPx(), pos)
+                }
+            }
+            Motion.Clarity -> {
+                val mix = s.clarity.amount.coerceIn(0f, 1f)
+                val trims = s.clarity.preset.trimsDb
+                val bassLift = (3.2f + trims[1]) / 6f
+                val presenceLift = (3.8f + trims[4]) / 6f
+                val airLift = (4.8f + trims[5]) / 6f
+                repeat(3) { layer ->
+                    val path = Path()
+                    for (i in 0..96) {
+                        val x = i / 96f
+                        // Acoustic contour: sub-bass punch -> clean low-mid scoop -> presence peak -> airy shelf
+                        val contour =
+                            bassLift * exp(-((x - 0.14f) / 0.09f).pow(2)) -
+                                0.48f * exp(-((x - 0.34f) / 0.11f).pow(2)) +
+                                presenceLift * exp(-((x - 0.66f) / 0.13f).pow(2)) +
+                                airLift * (1f / (1f + exp(-10f * (x - 0.82f))))
+                        val shimmer = sin(x * 16f - t * (1f + layer * 0.2f) + layer * 1.1f) * (0.045f + 0.055f * mix)
+                        val y = (0.58f - (contour * 0.28f * mix + shimmer) * amount).coerceIn(0.10f, 0.90f)
+                        val pos = point(x, y)
+                        if (i == 0) path.moveTo(pos.x, pos.y) else path.lineTo(pos.x, pos.y)
+                    }
+                    drawPath(
+                        path,
+                        Brush.horizontalGradient(listOf(accent, lerp(accent, second, 0.55f), second)),
+                        alpha = (1f - layer * 0.27f) * (0.35f + 0.65f * amount),
+                        style = Stroke((2.2f - layer * 0.45f).dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+                // Harmonic air sparkles in the upper spectrum
+                repeat(6) { i ->
+                    val phaseOffset = (t / (2f * PI.toFloat()) + i / 6f) % 1f
+                    val x = 0.56f + 0.38f * ((i * 0.37f + sin(t + i) * 0.06f) % 1f)
+                    val y = 0.72f - 0.52f * phaseOffset
+                    val glowAlpha = sin(phaseOffset * PI.toFloat()).coerceIn(0f, 1f) * amount * (0.35f + 0.65f * mix)
+                    if (glowAlpha > 0.02f) {
+                        val pos = point(x, y)
+                        drawCircle(second.copy(alpha = glowAlpha * 0.22f), 7.dp.toPx(), pos)
+                        drawCircle(Color.White.copy(alpha = glowAlpha * 0.85f), 2.2.dp.toPx(), pos)
+                    }
                 }
             }
             Motion.Dynamics, Motion.Tempo -> repeat(4) { layer ->

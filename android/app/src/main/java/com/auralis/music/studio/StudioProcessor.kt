@@ -15,6 +15,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
     private val mixer = MixerAudioProcessor(service.mixer)
     private val stage = StageAudioProcessor(service)
     private val spatial = SpatialAudioProcessor(service)
+    private val clarity = ClarityAudioProcessor(service)
     private val reverb = ReverbAudioProcessor(service)
     private val level = TrackLevel()
     private val loudness = LoudnessAudioProcessor(service, level)
@@ -47,6 +48,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         tryConfigure(BitMixer, mixer)
         tryConfigure(BitStage, stage)
         tryConfigure(BitSpatial, spatial)
+        tryConfigure(BitClarity, clarity)
         tryConfigure(BitReverb, reverb)
         tryConfigure(BitLoudness, loudness)
         tryConfigure(BitEightD, eightD)
@@ -85,6 +87,11 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
             cur = spatial.getOutput()
             owned = true
         }
+        if ((activeMask and BitClarity) != 0 && !clarity.canBypass()) {
+            clarity.queueInput(cur)
+            cur = clarity.getOutput()
+            owned = true
+        }
         if ((activeMask and BitReverb) != 0 && !reverb.canBypass()) {
             reverb.queueInput(cur)
             cur = reverb.getOutput()
@@ -121,6 +128,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         if ((activeMask and BitMixer) != 0) mixer.queueEndOfStream()
         if ((activeMask and BitStage) != 0) stage.queueEndOfStream()
         if ((activeMask and BitSpatial) != 0) spatial.queueEndOfStream()
+        if ((activeMask and BitClarity) != 0) clarity.queueEndOfStream()
         if ((activeMask and BitReverb) != 0) reverb.queueEndOfStream()
         if ((activeMask and BitLoudness) != 0) loudness.queueEndOfStream()
         if ((activeMask and BitEightD) != 0) eightD.queueEndOfStream()
@@ -144,6 +152,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         if ((activeMask and BitMixer) != 0) mixer.flush()
         if ((activeMask and BitStage) != 0) stage.flush()
         if ((activeMask and BitSpatial) != 0) spatial.flush()
+        if ((activeMask and BitClarity) != 0) clarity.flush()
         if ((activeMask and BitReverb) != 0) reverb.flush()
         if ((activeMask and BitLoudness) != 0) loudness.flush()
         if ((activeMask and BitEightD) != 0) eightD.flush()
@@ -158,6 +167,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         mixer.reset()
         stage.reset()
         spatial.reset()
+        clarity.reset()
         reverb.reset()
         loudness.reset()
         eightD.reset()
@@ -171,5 +181,6 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         private const val BitReverb = 1 shl 4
         private const val BitLoudness = 1 shl 5
         private const val BitEightD = 1 shl 6
+        private const val BitClarity = 1 shl 7
     }
 }

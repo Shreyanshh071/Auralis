@@ -30,7 +30,8 @@ internal class LiveLyricCardLine(
     line: LyricLine,
     private val end: Long,
     font: Typeface,
-    private val animation: LyricsAnimationMode
+    private val animation: LyricsAnimationMode,
+    contentWidth: Int = 290
 ) : LiveCardLine {
     private val start = line.time
     private val text = SpicyBackingText.displayText(line.text, line.isBackground)
@@ -40,7 +41,7 @@ internal class LiveLyricCardLine(
         // Match the player's -0.5 sp tracking at its default 34 sp lead size.
         if (text.all { it.code < 0x0250 }) letterSpacing = -0.5f / 34f * (23f / textSize)
     }
-    private val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, 290)
+    private val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, contentWidth)
         .setIncludePad(false)
         .build()
     override val height: Float get() = layout.height.toFloat()

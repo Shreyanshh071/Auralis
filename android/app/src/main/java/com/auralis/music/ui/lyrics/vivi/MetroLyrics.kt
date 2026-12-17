@@ -394,9 +394,9 @@ private fun WordLevelCanvasLyrics(
         }
     }
 
-    LaunchedEffect(effectivePlaybackPosition, isActiveLine) {
-        if (!isActiveLine) {
-            smoothPosition = effectivePlaybackPosition
+    LaunchedEffect(effectivePlaybackPosition, isActiveLine, playbackClock) {
+        if (!isActiveLine || playbackClock == null) {
+            smoothPosition = effectivePlaybackPosition + lyricsOffset
         }
     }
 

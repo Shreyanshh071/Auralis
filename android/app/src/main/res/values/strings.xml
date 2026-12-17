@@ -1275,6 +1275,8 @@
     <string name="share_lyrics">Share lyrics</string>
     <string name="lyrics_share_photo">Photo</string>
     <string name="lyrics_share_live">Live</string>
+    <string name="lyrics_share_convert_to_card">Convert to card</string>
+    <string name="lyrics_share_convert_to_story">Convert to story</string>
     <string name="live_lyrics_static_cover">Static cover</string>
     <string name="live_lyrics_animated_cover">Animated cover</string>
     <string name="live_lyrics_canvas">Canvas</string>
@@ -1337,6 +1339,8 @@
     <string name="reduce_effects_description">Simplifies glass, blur and animations, pauses animated artwork, and follows Android’s refresh-rate setting.</string>
     <string name="reduce_effects_battery_saver">Use with Android Battery Saver</string>
     <string name="reduce_effects_battery_saver_description">Enable Auralis Battery Saver mode automatically when Android Battery Saver is on.</string>
+    <string name="snowfall_animation">Snowfall animation</string>
+    <string name="snowfall_animation_description">Show animated falling snow across the app</string>
     <string name="lt_connect_timeout_x">Couldn\'t start Listen Together. Reason: %1$s</string>
     <string name="lt_connect_timeout">Couldn\'t reach the Listen Together server. Check your connection and try again.</string>
     <string name="imported">Imported</string>

@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -414,6 +416,9 @@ fun GlassContextMenu(
             val marginPx = with(density) { 12.dp.toPx() }
             val gapPx = with(density) { 10.dp.toPx() }
             val cardPadPx = with(density) { 6.dp.toPx() }
+            val systemBars = WindowInsets.systemBars
+            val topInsetPx = systemBars.getTop(density).toFloat()
+            val bottomInsetPx = systemBars.getBottom(density).toFloat()
             val menuShape = RoundedCornerShape(22.dp)
             val liftedCardShape = RoundedCornerShape(22.dp)
             val snapshotCornerPx = with(density) { 16.dp.toPx() }
@@ -547,20 +552,23 @@ fun GlassContextMenu(
                 val screenW = constraints.maxWidth.toFloat()
                 val screenH = constraints.maxHeight.toFloat()
                 val edge = marginPx * 3
-                // The card stays in its row; one cut by the screen's side edge slides sideways
-                // just far enough to be fully on screen.
+                val topSafe = maxOf(edge, topInsetPx + marginPx)
+                val bottomSafe = maxOf(edge, bottomInsetPx + marginPx)
+                // A card cut by any screen edge (side, status bar, or bottom) slides just far
+                // enough into the safe frame to be fully visible.
                 val homeX = itemRect.left - cardPadPx
                 val homeY = itemRect.top - cardPadPx
                 val cardX = if (cardW + marginPx * 2 <= screenW) homeX.coerceIn(marginPx, screenW - cardW - marginPx) else homeX
-                val cardY = homeY
-                val below = screenH - (cardY + cardH + gapPx) - edge
-                val above = cardY - gapPx - edge
+                val maxCardY = (screenH - cardH - bottomSafe).coerceAtLeast(topSafe)
+                val cardY = if (cardH + topSafe + bottomSafe <= screenH) homeY.coerceIn(topSafe, maxCardY) else homeY
+                val below = screenH - (cardY + cardH + gapPx) - bottomSafe
+                val above = cardY - gapPx - topSafe
                 val placeBelow = below >= above
                 val room = (if (placeBelow) below else above).roundToInt().coerceAtLeast(0)
                 val menu = measurables[1].measure(
                     constraints.copy(minWidth = 0, minHeight = 0, maxHeight = room.coerceAtLeast(1))
                 )
-                cardShift = Offset(cardX - homeX, 0f)
+                cardShift = Offset(cardX - homeX, cardY - homeY)
                 val cardLeft = cardX + cardPadPx
                 val menuX = cardLeft.coerceIn(marginPx, (screenW - menu.width - marginPx).coerceAtLeast(marginPx))
                 val menuY = if (placeBelow) cardY + cardH + gapPx else cardY - gapPx - menu.height

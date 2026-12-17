@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
@@ -232,6 +233,13 @@ fun AppearanceScreen(
                     subtitle = str(R.string.scale_ui_in_landscape_mode_for_larger_sc),
                     isChecked = settings.landscapeScaling,
                     onCheckedChange = { update { copy(landscapeScaling = it) } }
+                )
+                AppearanceSwitchItem(
+                    icon = Icons.Default.AcUnit,
+                    title = str(R.string.snowfall_animation),
+                    subtitle = str(R.string.snowfall_animation_description),
+                    isChecked = settings.snowfallAnimation,
+                    onCheckedChange = { update { copy(snowfallAnimation = it) } }
                 )
             }
         }

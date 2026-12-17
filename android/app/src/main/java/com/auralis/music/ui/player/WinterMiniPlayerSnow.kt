@@ -160,7 +160,7 @@ internal fun WinterAppSnowOverlay(
 ) {
     val appearance = LocalAppearanceSettings.current
     val reducedMotion = LocalReducedMotion.current
-    if (reducedMotion || appearance.reduceEffects) return
+    if (!appearance.snowfallAnimation || reducedMotion || appearance.reduceEffects) return
 
     val timeSeconds = rememberMiniSnowClock(animate = true)
     val flakes = remember(flakeCount) { createMiniSnowFlakes(flakeCount, appWide = true) }
@@ -199,10 +199,11 @@ internal fun WinterMiniPlayerOverlay(
     val onScreen = LocalMiniPlayerOnScreen.current
     val appearance = LocalAppearanceSettings.current
     val reducedMotion = LocalReducedMotion.current
-    val animate = showFallingSnow && onScreen && !reducedMotion && !appearance.reduceEffects
-    val timeSeconds = if (showFallingSnow) rememberMiniSnowClock(animate = animate) else null
-    val flakes = remember(flakeCount, showFallingSnow) {
-        if (showFallingSnow) createMiniSnowFlakes(flakeCount, appWide = false) else emptyList()
+    val snowEnabled = showFallingSnow && appearance.snowfallAnimation
+    val animate = snowEnabled && onScreen && !reducedMotion && !appearance.reduceEffects
+    val timeSeconds = if (snowEnabled) rememberMiniSnowClock(animate = animate) else null
+    val flakes = remember(flakeCount, snowEnabled) {
+        if (snowEnabled) createMiniSnowFlakes(flakeCount, appWide = false) else emptyList()
     }
 
     Spacer(
@@ -229,7 +230,7 @@ internal fun WinterMiniPlayerOverlay(
             } else null
 
             onDrawBehind {
-                if (showFallingSnow && timeSeconds != null) {
+                if (snowEnabled && timeSeconds != null) {
                     drawMiniFallingSnow(
                         flakes = flakes,
                         timeSeconds = timeSeconds.value,

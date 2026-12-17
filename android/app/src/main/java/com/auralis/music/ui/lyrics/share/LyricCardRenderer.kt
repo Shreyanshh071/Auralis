@@ -78,8 +78,22 @@ object LyricCardRenderer {
         blurredBackground: Bitmap?,
         lyricTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
         titleTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
-        bodyTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        bodyTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL),
+        story: Boolean = false
     ): Bitmap {
+        if (story) {
+            return renderStory(
+                context = context,
+                trackTitle = trackTitle,
+                artistName = artistName,
+                lines = lines,
+                artworkBitmap = artworkBitmap,
+                blurredBackground = blurredBackground,
+                lyricTypeface = lyricTypeface,
+                titleTypeface = titleTypeface,
+                bodyTypeface = bodyTypeface
+            )
+        }
         val padH = 18 * U
         val padTop = 18 * U
         val padBottom = 18 * U
@@ -204,6 +218,195 @@ object LyricCardRenderer {
             TextUtils.ellipsize(artistName, artistPaint, textWidth, TextUtils.TruncateAt.END).toString(),
             textLeft, baselineCentered(artistPaint, footerTop + artSize * 0.74f), artistPaint
         )
+
+        return bitmap
+    }
+
+    /**
+     * 9:16 story layout (1080x1920): full-bleed blurred artwork backdrop with a centered
+     * frosted glass card holding the lyrics and song credit + Auralis badge.
+     */
+    private fun renderStory(
+        context: Context,
+        trackTitle: String,
+        artistName: String,
+        lines: List<LyricLine>,
+        artworkBitmap: Bitmap?,
+        blurredBackground: Bitmap?,
+        lyricTypeface: Typeface,
+        titleTypeface: Typeface,
+        bodyTypeface: Typeface
+    ): Bitmap {
+        val storyHeight = 1920
+        val panelW = 760f
+        val panelMaxH = 1280f
+        val panelPad = 52f
+        val panelRadius = 44f
+        val storyThumb = 128f
+        val bandPad = 40f
+        val contentW = (panelW - panelPad * 2).toInt()
+        val bandH = bandPad * 2 + storyThumb
+        val lyricRoom = (panelMaxH - panelPad * 2 - bandH).toInt()
+
+        val lyricText = SpannableStringBuilder().apply {
+            for (line in lines) {
+                val text = SpicyBackingText.displayText(line.text.trim(), line.isBackground)
+                if (text.isEmpty()) continue
+                if (isNotEmpty()) append('\n')
+                val start = length
+                append(text)
+                if (line.isBackground) {
+                    setSpan(StyleSpan(Typeface.ITALIC), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(SpicyLyricsPresentation.BACKGROUND_SIZE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+
+        val ladder = floatArrayOf(58f, 54f, 50f, 46f, 42f, 38f, 34f, 30f)
+        var chosenLayout: StaticLayout? = null
+        for (size in ladder) {
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.WHITE
+                textSize = size
+                typeface = lyricTypeface
+                setShadowLayer(4f, 0f, 1.5f, AndroidColor.argb(64, 0, 0, 0))
+            }
+            val layout = buildLayout(lyricText, paint, contentW)
+            chosenLayout = layout
+            if (layout.height <= lyricRoom) break
+        }
+        val lyricLayout = chosenLayout!!
+        val drawnLyricHeight = min(lyricLayout.height, lyricRoom)
+
+        val panelH = panelPad + drawnLyricHeight + panelPad + bandH
+        val left = (CARD_WIDTH - panelW) / 2f
+        val top = (storyHeight - panelH) / 2f
+        val panelRect = RectF(left, top, left + panelW, top + panelH)
+        val bandTop = panelRect.bottom - bandH
+
+        val bitmap = Bitmap.createBitmap(CARD_WIDTH, storyHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val fullRect = RectF(0f, 0f, CARD_WIDTH.toFloat(), storyHeight.toFloat())
+
+        // ── Full-bleed blurred backdrop ──
+        if (blurredBackground != null && !blurredBackground.isRecycled) {
+            canvas.drawBitmap(
+                blurredBackground,
+                centerCropSource(blurredBackground.width, blurredBackground.height, fullRect),
+                fullRect,
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+        } else {
+            canvas.drawRect(fullRect, Paint().apply {
+                shader = LinearGradient(
+                    0f, 0f, CARD_WIDTH.toFloat(), storyHeight.toFloat(),
+                    AndroidColor.rgb(74, 52, 60), AndroidColor.rgb(24, 19, 24), Shader.TileMode.CLAMP
+                )
+            })
+        }
+        canvas.drawRect(fullRect, Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, storyHeight.toFloat(),
+                AndroidColor.argb(46, 0, 0, 0), AndroidColor.argb(140, 0, 0, 0), Shader.TileMode.CLAMP
+            )
+        })
+
+        // ── Centered frosted card + lighter footer band ──
+        val panelPath = Path().apply { addRoundRect(panelRect, panelRadius, panelRadius, Path.Direction.CW) }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fillPaint.color = 0x16000000
+        canvas.drawRoundRect(panelRect, panelRadius, panelRadius, fillPaint)
+        fillPaint.color = 0x20FFFFFF
+        canvas.drawRoundRect(panelRect, panelRadius, panelRadius, fillPaint)
+
+        canvas.save()
+        canvas.clipPath(panelPath)
+        fillPaint.color = 0x18FFFFFF
+        canvas.drawRect(panelRect.left, bandTop, panelRect.right, panelRect.bottom, fillPaint)
+        canvas.restore()
+
+        canvas.drawRoundRect(
+            panelRect, panelRadius, panelRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                color = 0x28FFFFFF
+            }
+        )
+
+        // ── Lyrics inside frosted card ──
+        val x = left + panelPad
+        canvas.save()
+        canvas.clipRect(x, top + panelPad, x + contentW, top + panelPad + drawnLyricHeight)
+        canvas.translate(x, top + panelPad)
+        lyricLayout.draw(canvas)
+        canvas.restore()
+
+        // ── Footer: art + title + artist + Auralis mark ──
+        val thumbY = bandTop + bandPad
+        val artRect = RectF(x, thumbY, x + storyThumb, thumbY + storyThumb)
+        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+            val rounded = roundedSquare(artworkBitmap, storyThumb.toInt(), 20f)
+            canvas.drawBitmap(rounded, artRect.left, artRect.top, null)
+            rounded.recycle()
+        } else {
+            canvas.drawRoundRect(artRect, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.argb(70, 255, 255, 255)
+            })
+        }
+
+        val textX = x + storyThumb + 28f
+        val room = left + panelW - panelPad - textX
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = 35f
+            typeface = titleTypeface
+        }
+        val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE0FFFFFF.toInt()
+            textSize = 32f
+            typeface = bodyTypeface
+        }
+        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xA6FFFFFF.toInt()
+            textSize = 24f
+            typeface = titleTypeface
+            letterSpacing = 0.12f
+        }
+
+        val lineH = 42f
+        var baseline = thumbY + (storyThumb - lineH * 3) / 2f + lineH - 10f
+        canvas.drawText(
+            TextUtils.ellipsize(trackTitle, titlePaint, room, TextUtils.TruncateAt.END).toString(),
+            textX, baseline, titlePaint
+        )
+        baseline += lineH
+        canvas.drawText(
+            TextUtils.ellipsize(artistName, artistPaint, room, TextUtils.TruncateAt.END).toString(),
+            textX, baseline, artistPaint
+        )
+        baseline += lineH
+        var brandX = textX
+        val iconDrawable = try {
+            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_auralis_tour_logo)?.mutate()?.apply {
+                setTint(0xA6FFFFFF.toInt())
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (iconDrawable != null) {
+            val markH = 22f
+            val markW = markH * (560f / 540f)
+            iconDrawable.setBounds(
+                brandX.toInt(),
+                (baseline - markH + 2f).toInt(),
+                (brandX + markW).toInt(),
+                (baseline + 2f).toInt()
+            )
+            iconDrawable.draw(canvas)
+            brandX += markW + 8f
+        }
+        canvas.drawText("AURALIS", brandX, baseline, brandPaint)
 
         return bitmap
     }

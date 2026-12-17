@@ -26,7 +26,8 @@ internal class SpicyCardLine(
     private val end: Long,
     measurer: TextMeasurer,
     font: FontFamily?,
-    lineSpacing: Float
+    lineSpacing: Float,
+    contentWidth: Int = 290
 ) : LiveCardLine {
     private val start = line.time
     private val backing = line.isBackground
@@ -45,7 +46,7 @@ internal class SpicyCardLine(
             lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
         ),
         density = Density(2f * 23f / 34f),
-        constraints = Constraints.fixedWidth(580)
+        constraints = Constraints.fixedWidth(contentWidth * 2)
     )
     private val renderer = SpicyLineRenderer(line.copy(text = text), line.words, layout)
     private val scope = CanvasDrawScope()

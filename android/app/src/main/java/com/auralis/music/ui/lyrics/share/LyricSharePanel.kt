@@ -28,12 +28,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -241,6 +243,8 @@ private fun SharePanelContent(
         }
     }
 
+    var story by remember(track.id) { mutableStateOf(true) }
+
     fun render(): Bitmap = LyricCardRenderer.renderCard(
         context = context,
         trackTitle = track.title,
@@ -250,11 +254,12 @@ private fun SharePanelContent(
         blurredBackground = blurredArtwork,
         lyricTypeface = lyricTypeface,
         titleTypeface = titleTypeface,
-        bodyTypeface = bodyTypeface
+        bodyTypeface = bodyTypeface,
+        story = story
     )
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(lines, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) {
+    LaunchedEffect(lines, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface, story) {
         preview = withContext(Dispatchers.Default) { render() }
     }
 
@@ -275,9 +280,10 @@ private fun SharePanelContent(
     val lineSpacing = LocalAppearanceSettings.current.lyricsLineSpacing.coerceIn(1.1f, 1.6f)
     fun liveRenderer(clip: LiveLyricClip) = LiveLyricCard(
         clip, track, artwork, blurredArtwork, liveTypeface, titleTypeface, bodyTypeface, lyricAnimation, measurer, playerFont, lineSpacing,
-        androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_auralis_tour_logo)?.mutate()
+        androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_auralis_tour_logo)?.mutate(),
+        story = story
     )
-    val liveCard = remember(useLive, liveClip, track, artwork, blurredArtwork, liveTypeface, titleTypeface, bodyTypeface, lyricAnimation, measurer, playerFont, lineSpacing) {
+    val liveCard = remember(useLive, story, liveClip, track, artwork, blurredArtwork, liveTypeface, titleTypeface, bodyTypeface, lyricAnimation, measurer, playerFont, lineSpacing) {
         liveClip?.takeIf { useLive }?.let { liveRenderer(it) }
     }
 
@@ -425,14 +431,23 @@ private fun SharePanelContent(
                     )
                 }
             } else if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = description,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(bmp.width.toFloat() / bmp.height)
-                )
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val ratio = bmp.width.toFloat() / bmp.height
+                    val maxH = if (story) 244.dp else 280.dp
+                    val targetW = minOf(maxWidth, maxH * ratio)
+                    val targetH = targetW / ratio
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = description,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .size(width = targetW, height = targetH)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -464,7 +479,47 @@ private fun SharePanelContent(
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
+
+        if (!useLive || liveCard != null) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White.copy(alpha = 0.09f))
+                    .clickable(enabled = !exporting && (useLive || preview != null)) {
+                        story = !story
+                    },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (story) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_instagram),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = str(if (story) R.string.lyrics_share_convert_to_card else R.string.lyrics_share_convert_to_story),
+                    color = Color.White,
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -539,18 +594,28 @@ private fun LiveCardPreview(card: LiveLyricCard, description: String, background
             withFrameNanos { frameNs -> elapsed.longValue = ((frameNs - startNs) / 1_000_000L) % card.clip.durationMs }
         }
     }
-    Box(
-        Modifier.height(244.dp).aspectRatio(LiveLyricCard.WIDTH.toFloat() / LiveLyricCard.HEIGHT, matchHeightConstraintsFirst = true)
-            .clip(RoundedCornerShape(18.dp))
-            .semantics { contentDescription = description }
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
     ) {
-        if (background != null) key(background) {
-            LiveLyricBackgroundPreview(background, Modifier.matchParentSize(),
-                onReady = { backgroundReady = true }, onError = { onError(background.url) })
-        }
-        Canvas(Modifier.fillMaxSize()) {
-            card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height,
-                background = background.takeIf { backgroundReady })
+        val ratio = card.width.toFloat() / card.height
+        val maxH = if (card.story) 244.dp else 280.dp
+        val targetW = minOf(maxWidth, maxH * ratio)
+        val targetH = targetW / ratio
+        Box(
+            Modifier
+                .size(width = targetW, height = targetH)
+                .clip(RoundedCornerShape(18.dp))
+                .semantics { contentDescription = description }
+        ) {
+            if (background != null) key(background) {
+                LiveLyricBackgroundPreview(background, Modifier.matchParentSize(),
+                    onReady = { backgroundReady = true }, onError = { onError(background.url) })
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height,
+                    background = background.takeIf { backgroundReady })
+            }
         }
     }
 }

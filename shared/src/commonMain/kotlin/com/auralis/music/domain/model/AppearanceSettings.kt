@@ -15,6 +15,8 @@ data class AppearanceSettings(
     /** Low-resolution live blur for the Light Glass style. */
     val lightGlass: Boolean = false,
     val progressiveHeaderBlur: Boolean = true,
+    /** Animated winter snowfall overlay across the app. */
+    val snowfallAnimation: Boolean = true,
 
     // ── Mini-player ──
     val miniPlayerDesign: String = "New mini player",

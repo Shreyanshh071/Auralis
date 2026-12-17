@@ -47,6 +47,7 @@ internal fun SoundStudioScreen(back: () -> Unit) {
             }
             item { ReverbPanel(studio, s) }
             item { OrbitPanel(studio, s) }
+            item { ClarityPanel(studio, s) }
             item { DynamicsPanel(studio, s) }
             item { SpatialPanel(studio, s) }
             item { SurroundPanel(studio, s) }
@@ -115,6 +116,26 @@ private fun OrbitPanel(studio: SoundStudio, s: StudioSettings) {
                     o.reverbLevel < .75f -> " · Medium"
                     else -> " · Large"
                 }) { edit { copy(reverbLevel = it) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClarityPanel(studio: SoundStudio, s: StudioSettings) {
+    val c = s.clarity
+    fun edit(f: ClarityParams.() -> ClarityParams) = studio.update { copy(clarity = clarity.f()) }
+    StudioPanel {
+        StudioSwitch("Studio Master Clarity", c.enabled) { edit { copy(enabled = it) } }
+        StudioMotion(Motion.Clarity, s)
+        SettingsReveal(c.enabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val presets = ClarityPresetKind.entries
+                StudioChoices(presets.map { it.displayName }, presets.indexOf(c.preset)) {
+                    edit { copy(preset = presets[it]) }
+                }
+                StudioSlider("Clarity mix", c.amount) { edit { copy(amount = it) } }
+                StudioHint(c.preset.summary)
             }
         }
     }

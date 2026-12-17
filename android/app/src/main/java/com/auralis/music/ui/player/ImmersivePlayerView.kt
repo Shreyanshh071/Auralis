@@ -2063,7 +2063,7 @@ private fun PreviewStyledLine(
     val fontSize = style.fontSize.value
     val lineSpacing = 1.22f
     if (mode == com.auralis.music.domain.model.LyricsAnimationMode.SPICY_LYRICS) {
-        val positionState = remember(line) { androidx.compose.runtime.derivedStateOf { positionMs() } }
+        val positionState = remember(line, positionMs) { androidx.compose.runtime.derivedStateOf { positionMs() } }
         com.auralis.music.ui.lyrics.renderers.SpicyLyricsLine(
             line = line,
             words = line.words,
@@ -2080,28 +2080,30 @@ private fun PreviewStyledLine(
             words = com.auralis.music.ui.lyrics.vivi.groupWords(line.words)
         )
     }
-    val position = positionMs()
-    when (mode) {
-        com.auralis.music.domain.model.LyricsAnimationMode.METRO_LYRICS -> com.auralis.music.ui.lyrics.vivi.MetroLyricsLine(
-            entry = entry, nextEntryTime = null, effectivePlaybackPosition = position, isSynced = true, isActive = true,
-            distanceFromCurrent = 0, lyricsTextPosition = com.auralis.music.ui.lyrics.vivi.LyricsPosition.LEFT,
-            textColor = Color.White, showRomanized = false, showTranslated = false,
-            onClick = onClick, onLongClick = {}, isSelected = false, isSelectionModeActive = false,
-            isAutoScrollActive = true, expressiveAccent = Color.White, textSize = fontSize
-        )
-        com.auralis.music.domain.model.LyricsAnimationMode.VIVIMUSIC -> com.auralis.music.ui.lyrics.vivi.ViviMusicLyricsLine(
-            entry = entry, nextEntryTime = null, effectivePlaybackPosition = position, isSynced = true, isActive = true,
-            distanceFromCurrent = 0, lyricsTextPosition = com.auralis.music.ui.lyrics.vivi.LyricsPosition.LEFT,
-            textColor = Color.White, showRomanized = false, showTranslated = false, textSize = fontSize,
-            lineSpacing = lineSpacing, onClick = onClick, onLongClick = {}, isSelected = false,
-            isSelectionModeActive = false, isAutoScrollActive = true, expressiveAccent = Color.White
-        )
-        else -> com.auralis.music.ui.lyrics.vivi.ViviWordLine(
-            style = mode, item = entry, index = 0, lines = listOf(entry), isActiveLine = true,
-            effectivePlaybackPosition = position, currentPlaybackPosition = position, currentLineTime = line.time,
-            lineColor = Color.White, lyricsTextSize = fontSize, lyricsLineSpacing = lineSpacing,
-            lyricsGlowEffect = appearance.enableGlowingLyricsEffect,
-            agentAlignment = Alignment.Start, agentTextAlign = TextAlign.Left, expressiveAccent = Color.White
-        )
+    CompositionLocalProvider(com.auralis.music.ui.lyrics.vivi.LocalViviPlaybackClock provides positionMs) {
+        val position = positionMs()
+        when (mode) {
+            com.auralis.music.domain.model.LyricsAnimationMode.METRO_LYRICS -> com.auralis.music.ui.lyrics.vivi.MetroLyricsLine(
+                entry = entry, nextEntryTime = null, effectivePlaybackPosition = position, isSynced = true, isActive = true,
+                distanceFromCurrent = 0, lyricsTextPosition = com.auralis.music.ui.lyrics.vivi.LyricsPosition.LEFT,
+                textColor = Color.White, showRomanized = false, showTranslated = false,
+                onClick = onClick, onLongClick = {}, isSelected = false, isSelectionModeActive = false,
+                isAutoScrollActive = true, expressiveAccent = Color.White, textSize = fontSize
+            )
+            com.auralis.music.domain.model.LyricsAnimationMode.VIVIMUSIC -> com.auralis.music.ui.lyrics.vivi.ViviMusicLyricsLine(
+                entry = entry, nextEntryTime = null, effectivePlaybackPosition = position, isSynced = true, isActive = true,
+                distanceFromCurrent = 0, lyricsTextPosition = com.auralis.music.ui.lyrics.vivi.LyricsPosition.LEFT,
+                textColor = Color.White, showRomanized = false, showTranslated = false, textSize = fontSize,
+                lineSpacing = lineSpacing, onClick = onClick, onLongClick = {}, isSelected = false,
+                isSelectionModeActive = false, isAutoScrollActive = true, expressiveAccent = Color.White
+            )
+            else -> com.auralis.music.ui.lyrics.vivi.ViviWordLine(
+                style = mode, item = entry, index = 0, lines = listOf(entry), isActiveLine = true,
+                effectivePlaybackPosition = position, currentPlaybackPosition = position, currentLineTime = line.time,
+                lineColor = Color.White, lyricsTextSize = fontSize, lyricsLineSpacing = lineSpacing,
+                lyricsGlowEffect = appearance.enableGlowingLyricsEffect,
+                agentAlignment = Alignment.Start, agentTextAlign = TextAlign.Left, expressiveAccent = Color.White
+            )
+        }
     }
 }

@@ -65,7 +65,7 @@ internal object LiveLyricVideo {
             File.createTempFile("lyric_base_", ".png", directory) to
                 File(directory, "auralis_lyrics_${java.util.UUID.randomUUID()}.mp4")
         }
-        val frame = Bitmap.createBitmap(LiveLyricCard.WIDTH, LiveLyricCard.HEIGHT, Bitmap.Config.ARGB_8888)
+        val frame = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
         var completed = false
         try {
             val frameCanvas = Canvas(frame)
@@ -93,7 +93,7 @@ internal object LiveLyricVideo {
             } else {
                 EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(background.url)))
                     .setRemoveAudio(true)
-                    .setEffects(Effects(emptyList(), background.videoEffects()))
+                    .setEffects(Effects(emptyList(), background.videoEffects(card.width, card.height)))
                     .build()
             }
             val audioItem = EditedMediaItem.Builder(

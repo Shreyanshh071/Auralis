@@ -48,11 +48,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal data class LiveLyricBackgrounds(val cover: String? = null, val canvas: String? = null)
 
 internal data class LiveLyricMotionBackground(val url: String, val animatedCover: Boolean) {
-    // Crop before blurring so the radius is in portrait output pixels on every source.
+    // Crop before blurring so the radius is in output pixels on every source.
     @OptIn(UnstableApi::class)
-    fun videoEffects(): List<Effect> = buildList {
+    fun videoEffects(width: Int = LiveLyricCard.WIDTH, height: Int = LiveLyricCard.HEIGHT): List<Effect> = buildList {
         add(Presentation.createForWidthAndHeight(
-            LiveLyricCard.WIDTH, LiveLyricCard.HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            width, height, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
         ))
         // Blur the moving cover before the separate lyric overlay is drawn.
         if (animatedCover) add(GaussianBlur(5.5f))

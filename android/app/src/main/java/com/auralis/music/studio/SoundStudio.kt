@@ -29,6 +29,7 @@ data class StudioSettings(
     val normalize: Boolean = false,
     val replay: ReplayGainParams = ReplayGainParams(),
     val spatial: SpatialParams = SpatialParams(),
+    val clarity: ClarityParams = ClarityParams(),
     val tempo: Tempo = Tempo(),
     val curve: VolumeCurve = VolumeCurve(),
     val volume: Float = 1f,
@@ -62,6 +63,7 @@ class AudioFxService {
     @Volatile var loudnessReductionDb = 0f
     val stageLevels = FloatArray(StageNative.Kinds)
     val spatial get() = settings.spatial
+    val clarity get() = settings.clarity
     val eightD get() = settings.orbit
     val loudness get() = settings.loudness
     val normalize get() = settings.normalize
