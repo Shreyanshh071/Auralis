@@ -1,5 +1,8 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
@@ -174,12 +177,14 @@ fun MoodAndGenresScreen(
         )
 
         // ── 2-COLUMN MOOD CARDS GRID ──
+        val moodGridState = rememberLazyGridState()
         LazyVerticalGrid(
+            state = moodGridState,
             columns = GridCells.Fixed(2),
             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().rubberBandOverscroll(moodGridState)
         ) {
             items(MOOD_ITEMS) { item ->
                 MoodGenreCard(

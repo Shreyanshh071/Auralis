@@ -8,6 +8,8 @@ import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -648,8 +650,10 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                         }
                         SearchBodyState.SUGGESTIONS -> {
                             val animateItems = !LocalReducedMotion.current
+                            val suggestionsScroll = rememberLazyListState()
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
+                                state = suggestionsScroll,
+                                modifier = Modifier.fillMaxSize().rubberBandOverscroll(suggestionsScroll),
                                 contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp + bodyTopPadding),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -1002,8 +1006,10 @@ private fun SearchResultsView(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+    val resultsScroll = rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = resultsScroll,
+        modifier = Modifier.fillMaxSize().rubberBandOverscroll(resultsScroll),
         contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 4.dp + topPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

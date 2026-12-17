@@ -1,6 +1,7 @@
 package com.auralis.music.ui.screens
 
 import com.auralis.music.ui.glass.SettingsHeaderBackdrop
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
 import androidx.compose.animation.AnimatedVisibility
@@ -157,7 +158,8 @@ internal fun SettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .then(if (glassStyle != null || showHeaderBlur) Modifier.layerBackdrop(listBackdrop) else Modifier),
+                    .then(if (glassStyle != null || showHeaderBlur) Modifier.layerBackdrop(listBackdrop) else Modifier)
+                    .rubberBandOverscroll(listState),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {

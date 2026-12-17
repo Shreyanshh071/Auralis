@@ -73,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.auralis.music.ui.components.AuralisRefreshBox
+import com.auralis.music.ui.components.rubberBandOverscroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -258,7 +259,8 @@ fun HomeScreen(
             ) {
                 LazyColumn(
                     state = homeScrollState,
-                    modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur),
+                    modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur)
+                        .rubberBandOverscroll(homeScrollState),
                     contentPadding = bottomChromePadding()
                 ) {
                     item(key = "home_top_bar", contentType = "header") {

@@ -3,6 +3,8 @@ package com.auralis.music.ui.library
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 
@@ -351,10 +353,13 @@ fun DownloadedHubView(
                     if (shuffleControl != null) shuffleControl.shufflePlay(list, onPlayTracks)
                     else list.shuffled().firstOrNull()?.let { onPlayTracks(it, list) }
                 }
+                val downloadsScroll = rememberLazyListState()
                 LazyColumn(
+                    state = downloadsScroll,
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = if (floatHeader) headerHeight else 0.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur.takeIf { floatHeader })
+                        .rubberBandOverscroll(downloadsScroll)
                 ) {
                     // ── QUICK PLAY BANNER: ALL DOWNLOADED SONGS ──
                     if (searchQuery.isBlank() && downloadedTracks.isNotEmpty()) {

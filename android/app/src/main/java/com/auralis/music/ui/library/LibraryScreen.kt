@@ -19,6 +19,7 @@ import com.auralis.music.ui.components.captureForTap
 import com.auralis.music.ui.components.GlassContextMenu
 import com.auralis.music.ui.components.GlassMenuItem
 import com.auralis.music.ui.components.AuralisRefreshBox
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.i18n.str
 
 import androidx.compose.material.icons.rounded.Album
@@ -1034,7 +1035,7 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().rubberBandOverscroll(gridScrollState)
                         ) {
                             if (headerGlass != null) {
                                 item(key = "library_glass_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -1073,7 +1074,7 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                         // ============================================================
                         LazyColumn(
                             state = listScrollState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().rubberBandOverscroll(listScrollState),
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -2404,6 +2405,7 @@ private fun PlaylistDetailView(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { listTopInRoot = it.positionInRoot().y }
+                    .rubberBandOverscroll(playlistListState, enabled = !isDragging)
                     .then(if (glassHero) Modifier.layerBackdrop(barBackdrop) else Modifier)
                     .scrollHeaderSource(playlistHeaderBlur),
                 contentPadding = bottomChromePadding()

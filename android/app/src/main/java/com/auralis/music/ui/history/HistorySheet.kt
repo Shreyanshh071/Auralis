@@ -3,6 +3,8 @@ package com.auralis.music.ui.history
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -199,9 +201,12 @@ fun HistorySheet(
         } else {
             val currentTrackFp = remember(currentTrack) { currentTrack?.let { TrackDeduplicator.getSongFingerprint(it) } }
             val days = remember(history) { history.groupBy { startOfDay(it.playedAt) }.toList() }
+            val historyScroll = rememberLazyListState()
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
+                state = historyScroll,
+                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur)
+                    .rubberBandOverscroll(historyScroll),
                 contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = HistoryBarHeight + 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {

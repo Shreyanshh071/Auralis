@@ -6,6 +6,7 @@ import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.PageGlowTopFade
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.glass.underStatusBar
 import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 
@@ -186,7 +187,8 @@ fun AlbumScreen(
             modifier = Modifier.fillMaxSize()
                 .onGloballyPositioned { listTop = it.positionInRoot().y }
                 .layerBackdrop(listBackdrop)
-                .scrollHeaderSource(headerBlur),
+                .scrollHeaderSource(headerBlur)
+                .rubberBandOverscroll(listState),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {

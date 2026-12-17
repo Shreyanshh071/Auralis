@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.glass.headerBlurProgress
 
 import com.auralis.music.ui.components.contextMenuAnchor
@@ -225,7 +226,8 @@ fun ArtistScreen(
                 .fillMaxSize()
                 .onGloballyPositioned { listTop = it.positionInRoot().y }
                 .layerBackdrop(contentBackdrop)
-                .scrollHeaderSource(headerBlur),
+                .scrollHeaderSource(headerBlur)
+                .rubberBandOverscroll(listState),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(26.dp)
         ) {
@@ -1068,7 +1070,8 @@ private fun ArtistAllReleasesPage(
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                 columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
                 state = gridState,
-                modifier = Modifier.fillMaxSize().scrollHeaderSource(gridBlur.takeIf { floatHeader }),
+                modifier = Modifier.fillMaxSize().scrollHeaderSource(gridBlur.takeIf { floatHeader })
+                    .rubberBandOverscroll(gridState),
                 contentPadding = bottomChromePadding(start = 12.dp, end = 12.dp, top = 8.dp + if (floatHeader) topInset + gridHeaderHeight else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)

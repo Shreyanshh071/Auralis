@@ -97,6 +97,7 @@ import com.auralis.music.domain.model.SongStat
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.tactileBounce
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.LiquidGlassContext
@@ -415,7 +416,7 @@ fun StatsScreen(
             ) {
                 LazyColumn(
                     state = statsListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().rubberBandOverscroll(statsListState),
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {

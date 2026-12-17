@@ -5,6 +5,7 @@ import com.auralis.music.ui.glass.frostInset
 import com.auralis.music.ui.glass.pageBackgroundGlass
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -294,6 +295,7 @@ internal fun ThemeAndColorsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .rubberBandOverscroll(scrollState)
                 .then(if (headerBlur != null) {
                     Modifier.layerBackdrop(headerBackdrop).scrollHeaderSource(headerBlur)
                         .verticalScroll(scrollState).statusBarsPadding()
