@@ -1150,7 +1150,8 @@ fun AuralisDesktopApp(
                         }
                     }
                     Box(Modifier.panelWidth(leftDisplay).fillMaxHeight().graphicsLayer {
-                        shape = SidebarNotchShape(12.dp, notchW.value, notchH.value)
+                        shape = if (notchW.value <= 0.5.dp || notchH.value <= 0.5.dp) panelShape
+                            else SidebarNotchShape(12.dp, notchW.value, notchH.value)
                         clip = true
                     }.then(com.auralis.music.windows.dev.timedLayout("left")).then(com.auralis.music.windows.dev.perfSkip("left"))) {
                         SidebarCollapseContent(leftCollapsed, sidebarWidth(leftSidebarWidth, 180f, leftLimit).dp, leftDisplay) { compact ->

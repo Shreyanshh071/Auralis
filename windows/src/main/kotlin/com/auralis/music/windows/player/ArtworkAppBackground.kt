@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
@@ -39,7 +40,7 @@ internal fun ArtworkAppBackground(artwork: String?, palette: ArtworkPalette, mod
     }
     val bgGlass = rememberPopupGlassSource()
     Box(modifier.fillMaxSize().background(tint)) {
-        Box(Modifier.matchParentSize().background(tint).recordPopupGlass(bgGlass)) {
+        Box(Modifier.matchParentSize().graphicsLayer {}.background(tint).recordPopupGlass(bgGlass)) {
             if (artwork != null) Box(Modifier.fillMaxSize().then(com.auralis.music.windows.dev.perfSkip("background"))) {
                 // The saved palette is available before cover decoding (and while offline).
                 // First-time users have no artwork, so retain the neutral base above.

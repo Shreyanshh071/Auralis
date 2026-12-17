@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -96,76 +97,119 @@ internal fun Modifier.winterDockFrost(
     Modifier.frostTile(isDark, corner, strength, cornerRadius)
 })
 
+private data class FrostTileCacheKey(
+    val width: Int,
+    val height: Int,
+    val densityBits: Int,
+    val isDark: Boolean,
+    val corner: FrostCorner,
+    val strengthBucket: Int,
+    val radiusBits: Int,
+)
+
+private object FrostTileCache {
+    private const val MAX_ENTRIES = 12
+    private val map = object : LinkedHashMap<FrostTileCacheKey, ImageBitmap>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<FrostTileCacheKey, ImageBitmap>): Boolean = size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(key: FrostTileCacheKey): ImageBitmap? = map[key]
+
+    @Synchronized
+    fun put(key: FrostTileCacheKey, bitmap: ImageBitmap) {
+        map[key] = bitmap
+    }
+}
+
 private fun Modifier.frostTile(
     isDark: Boolean, corner: FrostCorner, strength: Float, cornerRadius: Dp
 ): Modifier = drawWithCache {
+    if (com.auralis.music.windows.dev.PerfFlags.off("snow")) return@drawWithCache onDrawBehind {}
     val s = strength.coerceIn(0.15f, 1.35f)
-    // The artwork never reaches beyond the corner. Cache the finished pixels, so every
-    // scroll frame can reuse one small texture instead of stroking the paths and 480 dots.
+    // The artwork never reaches beyond the corner. Cache the finished pixels so sidebar toggles
+    // and resizes reuse the pre-rasterized texture without stroking paths or 480 dots again.
     val width = minOf(size.width.roundToInt(), 340.dp.roundToPx()).coerceAtLeast(1)
     val height = minOf(size.height.roundToInt(), 180.dp.roundToPx()).coerceAtLeast(1)
-    val tile = Size(width.toFloat(), height.toFloat())
-    val frost = buildCornerFrost3D(tile, density, isDark, corner, s, cornerRadius.toPx())
-        ?: return@drawWithCache onDrawBehind {}
-    val bitmap = ImageBitmap(width, height)
-    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), tile) {
+    val cornerRadiusPx = cornerRadius.toPx()
+    val cacheKey = FrostTileCacheKey(
+        width = width,
+        height = height,
+        densityBits = density.toRawBits(),
+        isDark = isDark,
+        corner = corner,
+        strengthBucket = (s * 100f).roundToInt(),
+        radiusBits = cornerRadiusPx.toRawBits(),
+    )
+    val cachedBitmap = FrostTileCache.get(cacheKey)
+    val bitmap = if (cachedBitmap != null) {
+        cachedBitmap
+    } else {
+        val tile = Size(width.toFloat(), height.toFloat())
+        val frost = buildCornerFrost3D(tile, density, isDark, corner, s, cornerRadiusPx)
+            ?: return@drawWithCache onDrawBehind {}
+        val created = ImageBitmap(width, height)
+        CanvasDrawScope().draw(this, layoutDirection, Canvas(created), tile) {
 
-        drawRect(brush = frost.mistBrush)
+            drawRect(brush = frost.mistBrush)
 
-        // Etched 3D underside shadow beneath major fracture lines.
-        val shadowColor = if (isDark) {
-            Color(0xFF040A14).copy(alpha = (0.58f * s).coerceIn(0f, 0.85f))
-        } else {
-            Color(0xFF284970).copy(alpha = (0.34f * s).coerceIn(0f, 0.65f))
-        }
-        drawPath(
-            path = frost.primaryShadowCracks,
-            color = shadowColor,
-            style = Stroke(width = 0.92.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = frost.primaryCracks,
-            brush = frost.crackBrush,
-            style = Stroke(width = 0.80.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = frost.secondaryCracks,
-            brush = frost.crackBrush,
-            alpha = 0.72f,
-            style = Stroke(width = 0.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = frost.tertiaryCracks,
-            brush = frost.crackBrush,
-            alpha = 0.46f,
-            style = Stroke(width = 0.36.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+            // Etched 3D underside shadow beneath major fracture lines.
+            val shadowColor = if (isDark) {
+                Color(0xFF040A14).copy(alpha = (0.58f * s).coerceIn(0f, 0.85f))
+            } else {
+                Color(0xFF284970).copy(alpha = (0.34f * s).coerceIn(0f, 0.65f))
+            }
+            drawPath(
+                path = frost.primaryShadowCracks,
+                color = shadowColor,
+                style = Stroke(width = 0.92.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = frost.primaryCracks,
+                brush = frost.crackBrush,
+                style = Stroke(width = 0.80.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = frost.secondaryCracks,
+                brush = frost.crackBrush,
+                alpha = 0.72f,
+                style = Stroke(width = 0.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = frost.tertiaryCracks,
+                brush = frost.crackBrush,
+                alpha = 0.46f,
+                style = Stroke(width = 0.36.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
 
-        // Batched hoarfrost micro-crystal grain in 3 depth tiers (3 Skia drawPoints calls total).
-        if (frost.shadowDots.isNotEmpty()) {
-            val dotShadow = if (isDark) Color(0xFF6B9FD4).copy(alpha = (0.24f * s).coerceIn(0f, 0.50f))
-            else Color(0xFF3E6A99).copy(alpha = (0.22f * s).coerceIn(0f, 0.48f))
-            drawPoints(frost.shadowDots, PointMode.Points, dotShadow, strokeWidth = 0.95.dp.toPx(), cap = StrokeCap.Round)
-        }
-        if (frost.midDots.isNotEmpty()) {
-            val dotMid = if (isDark) Color(0xFFDCEBFF).copy(alpha = (0.36f * s).coerceIn(0f, 0.62f))
-            else Color(0xFF5683B5).copy(alpha = (0.28f * s).coerceIn(0f, 0.52f))
-            drawPoints(frost.midDots, PointMode.Points, dotMid, strokeWidth = 0.80.dp.toPx(), cap = StrokeCap.Round)
-        }
-        if (frost.glintDots.isNotEmpty()) {
-            val dotGlint = if (isDark) Color.White.copy(alpha = (0.64f * s).coerceIn(0f, 0.88f))
-            else Color(0xFFFFFFFF).copy(alpha = (0.58f * s).coerceIn(0f, 0.84f))
-            drawPoints(frost.glintDots, PointMode.Points, dotGlint, strokeWidth = 1.00.dp.toPx(), cap = StrokeCap.Round)
-        }
+            // Batched hoarfrost micro-crystal grain in 3 depth tiers (3 Skia drawPoints calls total).
+            if (frost.shadowDots.isNotEmpty()) {
+                val dotShadow = if (isDark) Color(0xFF6B9FD4).copy(alpha = (0.24f * s).coerceIn(0f, 0.50f))
+                else Color(0xFF3E6A99).copy(alpha = (0.22f * s).coerceIn(0f, 0.48f))
+                drawPoints(frost.shadowDots, PointMode.Points, dotShadow, strokeWidth = 0.95.dp.toPx(), cap = StrokeCap.Round)
+            }
+            if (frost.midDots.isNotEmpty()) {
+                val dotMid = if (isDark) Color(0xFFDCEBFF).copy(alpha = (0.36f * s).coerceIn(0f, 0.62f))
+                else Color(0xFF5683B5).copy(alpha = (0.28f * s).coerceIn(0f, 0.52f))
+                drawPoints(frost.midDots, PointMode.Points, dotMid, strokeWidth = 0.80.dp.toPx(), cap = StrokeCap.Round)
+            }
+            if (frost.glintDots.isNotEmpty()) {
+                val dotGlint = if (isDark) Color.White.copy(alpha = (0.64f * s).coerceIn(0f, 0.88f))
+                else Color(0xFFFFFFFF).copy(alpha = (0.58f * s).coerceIn(0f, 0.84f))
+                drawPoints(frost.glintDots, PointMode.Points, dotGlint, strokeWidth = 1.00.dp.toPx(), cap = StrokeCap.Round)
+            }
 
-        // Specular icy highlight hugging the rounded corner & border rim.
-        drawPath(
-            path = frost.rimHighlightPath,
-            brush = frost.rimHighlightBrush,
-            style = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+            // Specular icy highlight hugging the rounded corner & border rim.
+            drawPath(
+                path = frost.rimHighlightPath,
+                brush = frost.rimHighlightBrush,
+                style = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+        created.prepareToDraw()
+        FrostTileCache.put(cacheKey, created)
+        created
     }
-    bitmap.prepareToDraw()
     val offset = if (corner == FrostCorner.TOP_LEFT) IntOffset.Zero else IntOffset(size.width.roundToInt() - width, 0)
     onDrawBehind { drawImage(bitmap, dstOffset = offset) }
 }
@@ -189,7 +233,7 @@ internal fun WinterAppSnowOverlay(
     val flakes = remember(flakeCount) { createSnowFlakes(flakeCount, appWide = true) }
 
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = modifier.graphicsLayer {}.drawWithCache {
             onDrawBehind {
                 drawFallingSnow(
                     flakes = flakes,
@@ -229,7 +273,7 @@ internal fun WinterDockSnowOverlay(
     }
 
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = modifier.graphicsLayer {}.drawWithCache {
             val cap = buildSnowCap(size, cornerRadius.toPx(), density)
             val bodyBrush = if (cap != null) {
                 Brush.verticalGradient(

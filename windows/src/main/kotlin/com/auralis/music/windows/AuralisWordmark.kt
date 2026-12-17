@@ -320,9 +320,44 @@ private data class GlyphInkBounds(
  * Renders the measured text once into an offscreen bitmap inside [drawWithCache] so we can find
  * the exact top-most inked pixels of each glyph (independent of font ascent whitespace).
  */
+private data class WordmarkInkCacheKey(
+    val text: String,
+    val width: Int,
+    val height: Int,
+    val fontSizeBits: Long,
+    val weight: Int,
+    val densityBits: Int,
+    val fontScaleBits: Int,
+)
+
+private object WordmarkInkCache {
+    private const val MAX_ENTRIES = 8
+    private val map = object : LinkedHashMap<WordmarkInkCacheKey, List<GlyphInkBounds?>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WordmarkInkCacheKey, List<GlyphInkBounds?>>): Boolean = size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(key: WordmarkInkCacheKey): List<GlyphInkBounds?>? = map[key]
+
+    @Synchronized
+    fun put(key: WordmarkInkCacheKey, bounds: List<GlyphInkBounds?>) {
+        map[key] = bounds
+    }
+}
+
 private fun scanGlyphInkBounds(scope: CacheDrawScope, layout: TextLayoutResult): List<GlyphInkBounds?> {
     val w = ceil(layout.size.width.toFloat()).toInt().coerceAtLeast(1)
     val h = ceil(layout.size.height.toFloat()).toInt().coerceAtLeast(1)
+    val cacheKey = WordmarkInkCacheKey(
+        text = layout.layoutInput.text.text,
+        width = w,
+        height = h,
+        fontSizeBits = layout.layoutInput.style.fontSize.value.toRawBits().toLong(),
+        weight = layout.layoutInput.style.fontWeight?.weight ?: 0,
+        densityBits = scope.density.toRawBits(),
+        fontScaleBits = scope.fontScale.toRawBits(),
+    )
+    WordmarkInkCache.get(cacheKey)?.let { return it }
     val bitmap = ImageBitmap(w, h)
     CanvasDrawScope().draw(scope, scope.layoutDirection, Canvas(bitmap), Size(w.toFloat(), h.toFloat())) {
         drawText(layout, color = Color.White, topLeft = Offset.Zero)
@@ -379,7 +414,7 @@ private fun scanGlyphInkBounds(scope: CacheDrawScope, layout: TextLayoutResult):
             topLeftX = crownLeft.toFloat(),
             topRightX = (crownRight + 1).toFloat(),
         )
-    }
+    }.also { WordmarkInkCache.put(cacheKey, it) }
 }
 
 private class GlyphSnowCrest(

@@ -47,7 +47,8 @@ private const val GLASS_SCALE = .33f
 internal fun Modifier.recordPopupGlass(source: PopupGlassSource): Modifier = this
     .onGloballyPositioned { source.origin = it.positionInWindow() }
     .drawWithContent {
-        if (source.users.intValue > 0 && !com.auralis.music.windows.dev.PerfFlags.off("liquidglass")) {
+        if (source.users.intValue > 0 && !com.auralis.music.windows.dev.PerfFlags.off("liquidglass") &&
+            size.width >= 1f && size.height >= 1f) {
             // Copy density: a mutable DrawScope must not be its own recorded layer's density.
             val copiedDensity = Density(density, fontScale)
             com.auralis.music.windows.dev.PerformanceProfiler.count("effect.popup_source_record")
