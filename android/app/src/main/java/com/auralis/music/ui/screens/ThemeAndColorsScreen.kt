@@ -1,22 +1,23 @@
 package com.auralis.music.ui.screens
 
-import com.auralis.music.ui.glass.ScrollHeaderBlur
-import com.auralis.music.ui.glass.frostInset
-import com.auralis.music.ui.glass.pageBackgroundGlass
-import com.auralis.music.ui.glass.rememberScrollHeaderBlur
-import com.auralis.music.ui.glass.scrollHeaderSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.components.rubberBandOverscroll
 import com.kyant.backdrop.backdrops.layerBackdrop
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
-
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import com.auralis.music.ui.glass.frostInset
+import com.auralis.music.ui.glass.pageBackgroundGlass
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -24,7 +25,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,8 +54,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
@@ -71,19 +69,14 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,7 +94,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -114,13 +106,11 @@ import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.ui.components.bottomChromePadding
 import com.auralis.music.ui.components.tactileBounce
 import com.auralis.music.ui.theme.ArtworkPaletteCache
-import com.auralis.music.ui.theme.CuratedPalette
 import com.auralis.music.ui.theme.CuratedPalettes
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicColorSchemeFromSeed
 import com.auralis.music.ui.theme.dynamicOnBackground
 import com.auralis.music.ui.theme.dynamicPrimary
-import com.auralis.music.ui.theme.dynamicSurface
 import com.auralis.music.ui.theme.getPaletteById
 import com.auralis.music.ui.theme.isLightColor
 
@@ -285,10 +275,21 @@ internal fun ThemeAndColorsScreen(
     val backgroundColor = MaterialTheme.dynamicBackground
     val onBackground = MaterialTheme.dynamicOnBackground
 
-    val headerBlur = rememberScrollHeaderBlur()
-    val headerBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val rootView = androidx.compose.ui.platform.LocalView.current
-    val appStyle = settings.appSurfaceStyle
+    // Show taps immediately. Only rebuild the app's glass layers once rapid taps settle.
+    var pendingStyle by remember { mutableStateOf<AppSurfaceStyle?>(null) }
+    val appStyle = pendingStyle ?: settings.appSurfaceStyle
+    val saveStyle by rememberUpdatedState(onAppStyleChange)
+    var unsaved by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingStyle) {
+        val choice = pendingStyle ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(180)
+        saveStyle(choice)
+        unsaved = false
+    }
+    DisposableEffect(Unit) {
+        onDispose { if (unsaved) pendingStyle?.let(saveStyle) }
+    }
 
     val darkModeSelected = settings.appTheme in setOf("Dark Mode", "Midnight Velvet Dark", "Pure AMOLED Black", "AMOLED", "Dark")
     val lightModeSelected = settings.appTheme in setOf("Light Mode", "Light")
@@ -298,44 +299,39 @@ internal fun ThemeAndColorsScreen(
         Triple(str(R.string.dark), darkModeSelected, "Dark Mode"),
     )
 
-    com.auralis.music.ui.glass.OptionalGlassPage(
+    StableThemePage(
         background = backgroundColor,
         accent = MaterialTheme.dynamicPrimary,
-        modifier = modifier.fillMaxSize().background(backgroundColor),
-        glowWithoutGlass = true
+        modifier = modifier.fillMaxSize().background(backgroundColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .rubberBandOverscroll(scrollState)
-                .then(if (headerBlur != null) {
-                    Modifier.layerBackdrop(headerBackdrop).scrollHeaderSource(headerBlur)
-                        .verticalScroll(scrollState).statusBarsPadding()
-                } else Modifier.statusBarsPadding().verticalScroll(scrollState)),
+                .statusBarsPadding().verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (headerBlur != null) Spacer(Modifier.height(46.dp))
             com.auralis.music.ui.glass.PageHeading(
                 title = str(R.string.theme_colors),
-                onBack = onBack.takeIf { headerBlur == null },
+                onBack = onBack,
                 subtitle = str(R.string.customize_player_interface_palette),
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
             ThemePreviewCard(
                 preview = preview,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(210.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(292.dp),
                 appStyle = appStyle
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            AppStylePicker(appStyle, accent, onBackground) {
+                pendingStyle = it
+                unsaved = true
+            }
 
-            // Glass rows as separate cards bend each other's edges across the 3dp seams, so with
-            // glass on the whole group is one card with hairline dividers instead.
-            val groupedGlass = com.auralis.music.ui.glass.pageGlassEnabled()
-            ThemeGroup(groupedGlass, onBackground, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 // Theme mode
-                ThemeGroupItem(0, 5, Icons.Rounded.BrightnessMedium, str(R.string.theme_mode), onBackground) {
+                ThemeGroupItem(0, 4, Icons.Rounded.BrightnessMedium, str(R.string.theme_mode), onBackground) {
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         themeModes.forEachIndexed { index, (label, selected, key) ->
                             ConnectedToggle(label, selected, index, themeModes.lastIndex, accent, onBackground, Modifier.weight(1f)) {
@@ -348,7 +344,7 @@ internal fun ThemeAndColorsScreen(
                 }
 
                 // Colour palette
-                ThemeGroupItem(1, 5, Icons.Rounded.Palette, str(R.string.color_palette), onBackground) {
+                ThemeGroupItem(1, 4, Icons.Rounded.Palette, str(R.string.color_palette), onBackground) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -376,7 +372,7 @@ internal fun ThemeAndColorsScreen(
                 }
 
                 // Pure black is a dark-theme variant, so turning it on also picks dark.
-                ThemeSwitchItem(2, 5, Icons.Rounded.Contrast, str(R.string.pure_black_mode), str(R.string.pure_black_mode_summary),
+                ThemeSwitchItem(2, 4, Icons.Rounded.Contrast, str(R.string.pure_black_mode), str(R.string.pure_black_mode_summary),
                     checked = isAmoled, enabled = true, accent = accent, onBackground = onBackground) { on ->
                     com.auralis.music.ui.theme.ThemeCrossfade.run(rootView) {
                         onUpdateSettings(settings.copy(appTheme = if (on) "Pure AMOLED Black" else "Dark Mode"))
@@ -384,117 +380,109 @@ internal fun ThemeAndColorsScreen(
                 }
 
                 // Dynamic theme
-                ThemeSwitchItem(3, 5, Icons.Rounded.AutoAwesome, str(R.string.enable_dynamic_theme), str(R.string.enable_dynamic_theme_summary),
+                ThemeSwitchItem(3, 4, Icons.Rounded.AutoAwesome, str(R.string.enable_dynamic_theme), str(R.string.enable_dynamic_theme_summary),
                     checked = isDynamic, enabled = true, accent = accent, onBackground = onBackground) { on ->
                     onUpdateSettings(if (on) settings.copy(colorPalette = "Dynamic", dynamicTheme = true)
                         else settings.copy(colorPalette = CuratedPalettes.first().id, dynamicTheme = false))
                 }
 
-                ThemeGroupItem(4, 5, Icons.Rounded.BlurOn, str(R.string.app_style), onBackground) {
-                    val isLiquidFamily = appStyle == AppSurfaceStyle.GLASS || appStyle == AppSurfaceStyle.FROSTED_LIQUID
-                    val styles = listOf(
-                        AppSurfaceStyle.SOLID to str(R.string.solid),
-                        AppSurfaceStyle.GLASS to str(R.string.app_style_glass),
-                        AppSurfaceStyle.FROST to str(R.string.app_style_frost),
-                        AppSurfaceStyle.LIGHT to str(R.string.app_style_light_glass)
-                    )
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        styles.forEachIndexed { index, (style, label) ->
-                            val selected = if (style == AppSurfaceStyle.GLASS) isLiquidFamily else appStyle == style
-                            ConnectedToggle(label, selected, index, styles.lastIndex, accent, onBackground, Modifier.weight(1f)) {
-                                if (style == AppSurfaceStyle.GLASS && isLiquidFamily) return@ConnectedToggle
-                                onAppStyleChange(style)
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = isLiquidFamily,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                            Text(
-                                text = "Liquid Glass style",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = onBackground.copy(alpha = 0.7f),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            val liquidVariants = listOf(
-                                AppSurfaceStyle.FROSTED_LIQUID to str(R.string.app_style_glass_frosted),
-                                AppSurfaceStyle.GLASS to str(R.string.app_style_glass_clear)
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                liquidVariants.forEach { (variant, label) ->
-                                    val selected = appStyle == variant
-                                    val pillBg by animateColorAsState(
-                                        if (selected) accent else onBackground.copy(alpha = 0.08f),
-                                        label = "liquidVariantBg"
-                                    )
-                                    val pillFg by animateColorAsState(
-                                        if (selected) {
-                                            if (isLightColor(accent)) Color(0xFF2A211C) else Color.White
-                                        } else onBackground,
-                                        label = "liquidVariantFg"
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(42.dp)
-                                            .clip(CircleShape)
-                                            .background(pillBg)
-                                            .tactileBounce()
-                                            .clickable(remember { MutableInteractionSource() }, null) {
-                                                onAppStyleChange(variant)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            color = pillFg,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Text(
-                        when {
-                            appStyle == AppSurfaceStyle.SOLID -> str(R.string.app_style_solid_summary)
-                            !com.auralis.music.ui.glass.isLiquidGlassSupported() -> str(R.string.glass_dock_and_mini_player_live_blur_nee)
-                            appStyle == AppSurfaceStyle.LIGHT -> str(R.string.app_style_light_glass_summary)
-                            appStyle == AppSurfaceStyle.FROST -> str(R.string.app_style_frost_summary)
-                            appStyle == AppSurfaceStyle.FROSTED_LIQUID -> str(R.string.app_style_frosted_liquid_summary)
-                            else -> str(R.string.glass_dock_and_mini_player_scrolling_dow)
-                        },
-                        style = MaterialTheme.typography.bodySmall, color = onBackground.copy(alpha = .6f),
-                        modifier = Modifier.padding(top = 10.dp)
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.padding(bottomChromePadding(gap = 24.dp)))
         }
-        if (headerBlur != null) {
-            ScrollHeaderBlur(headerBlur, backgroundColor, headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp)
-            com.auralis.music.ui.glass.FloatingPageButton(
-                Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), headerBackdrop,
-                Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 14.dp, top = 12.dp),
-                onClick = onBack
-            )
+    }
+}
+
+// Keep the editor independent of the glass page's style-keyed content and header layout.
+@Composable
+private fun StableThemePage(
+    background: Color, accent: Color, modifier: Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+) {
+    CompositionLocalProvider(LocalLiquidGlass provides null) {
+        com.auralis.music.ui.glass.OptionalGlassPage(background, accent, modifier,
+            glowWithoutGlass = true, content = content)
+    }
+}
+
+@Composable
+private fun AppStylePicker(
+    selected: AppSurfaceStyle,
+    accent: Color,
+    ink: Color,
+    onSelect: (AppSurfaceStyle) -> Unit
+) {
+    val rows = listOf(
+        listOf(AppSurfaceStyle.SOLID to R.string.solid, AppSurfaceStyle.FROST to R.string.app_style_frost,
+            AppSurfaceStyle.LIGHT to R.string.app_style_light_glass),
+        listOf(AppSurfaceStyle.GLASS to R.string.app_style_glass,
+            AppSurfaceStyle.FROSTED_LIQUID to R.string.app_style_glass_frosted)
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp).selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Rounded.BlurOn, null, tint = ink, modifier = Modifier.size(22.dp))
+            Text(str(R.string.app_style), style = MaterialTheme.typography.titleMedium, color = ink)
+        }
+        rows.forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (style, label) ->
+                    val active = selected == style
+                    val shape = RoundedCornerShape(18.dp)
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(shape)
+                            .background(if (active) accent.copy(alpha = .16f) else ink.copy(alpha = .065f))
+                            .border(1.dp, if (active) accent else ink.copy(alpha = .08f), shape)
+                            .selectable(active, role = Role.RadioButton) { if (!active) onSelect(style) }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
+                            StyleSample(style, accent, ink)
+                            if (active) Icon(Icons.Rounded.Check, null,
+                                tint = if (isLightColor(accent)) Color.Black else Color.White,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(end = 5.dp)
+                                    .size(16.dp).background(accent, CircleShape).padding(2.dp))
+                        }
+                        Text(str(label), color = ink, style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        if (!com.auralis.music.ui.glass.isLiquidGlassSupported()) {
+            Text(str(R.string.glass_dock_and_mini_player_live_blur_nee),
+                style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = .7f))
         }
     }
 }
 
+// Small material samples avoid running five live blur pipelines in the selector.
+@Composable
+private fun StyleSample(style: AppSurfaceStyle, accent: Color, ink: Color) {
+    val opacity = when (style) {
+        AppSurfaceStyle.SOLID -> 1f
+        AppSurfaceStyle.FROST -> .55f
+        AppSurfaceStyle.LIGHT -> .10f
+        AppSurfaceStyle.GLASS -> .18f
+        AppSurfaceStyle.FROSTED_LIQUID -> .4f
+    }
+    val rim = when (style) {
+        AppSurfaceStyle.GLASS, AppSurfaceStyle.FROSTED_LIQUID -> .9f
+        AppSurfaceStyle.LIGHT -> .45f
+        else -> .08f
+    }
+    Box(Modifier.size(44.dp, 24.dp)) {
+        Box(Modifier.size(20.dp).background(accent, CircleShape))
+        Box(Modifier.align(Alignment.BottomEnd).size(36.dp, 16.dp)
+            .background(Brush.linearGradient(listOf(ink.copy(alpha = opacity), accent.copy(alpha = opacity))), CircleShape)
+            .border(1.dp, ink.copy(alpha = rim), CircleShape))
+    }
+}
 
 /**
- * Live mockup of the app in the chosen theme and glass style: vibrant artwork swatches behind a
+ * Live mockup of the app in the chosen theme and glass style: artwork swatches above a
  * floating mini player and dock pill so changes to Theme, Palette, and Glass show immediately.
  */
 @Composable
@@ -531,55 +519,39 @@ internal fun ThemePreviewCard(
             .clip(shape)
             .border(1.dp, outline, shape)
     ) {
-        // Background content recorded into previewBackdrop so glass lenses refract real color fields
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(previewBackdrop)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            primary.copy(alpha = if (preview.isDark) 0.28f else 0.18f),
-                            surface,
-                            tertiary.copy(alpha = if (preview.isDark) 0.26f else 0.18f)
-                        )
-                    )
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Home",
-                    color = (if (preview.isDark) Color.White else Color.Black).copy(alpha = 0.72f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(primary, secondary, tertiary, container).forEach { swatch ->
-                        Box(Modifier.size(38.dp).clip(CircleShape).background(swatch))
+        // Only the gradient sits behind the glass. Artwork and controls occupy separate rows.
+        Box(Modifier.matchParentSize().layerBackdrop(previewBackdrop).background(
+            Brush.linearGradient(listOf(
+                primary.copy(alpha = if (preview.isDark) .25f else .16f).compositeOver(surface),
+                surface,
+                tertiary.copy(alpha = if (preview.isDark) .21f else .16f).compositeOver(surface)
+            ))
+        ))
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(14.dp))) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (this@BoxWithConstraints.maxHeight >= 115.dp) {
+                        Text(str(R.string.home), color = scheme.onSurface, fontSize = 14.sp,
+                            lineHeight = 18.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(primary, secondary, tertiary, container).forEach { swatch ->
+                                Box(Modifier.size(36.dp).clip(CircleShape).background(swatch))
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(primary, secondary, tertiary).forEach { tone ->
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                                .background(Brush.linearGradient(listOf(tone, tone.copy(alpha = .38f)))))
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(primary.copy(alpha = 0.85f)))
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(secondary.copy(alpha = 0.85f)))
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(tertiary.copy(alpha = 0.85f)))
-                }
             }
-        }
+            val barShape = RoundedCornerShape(22.dp)
+            val dockShape = RoundedCornerShape(24.dp)
+            val textInk = glassContentColor(preview.isDark)
+            val solidBarBg = if (preview.isAmoled) Color(0xFF141416) else scheme.surfaceContainerHigh
 
-        // Floating Mini Player + Dock overlay
-        val barShape = RoundedCornerShape(22.dp)
-        val dockShape = RoundedCornerShape(24.dp)
-        val textInk = if (glassContext != null) glassContentColor(preview.isDark) else if (preview.isDark) Color.White else Color.Black
-        val solidBarBg = if (preview.isAmoled) Color(0xFF141416) else scheme.surfaceContainerHigh
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
             // Mini player pill
             Row(
                 modifier = Modifier
@@ -659,45 +631,11 @@ internal fun ThemePreviewCard(
     }
 }
 
-/** Separate rounded rows normally; one glass card with dividers when page glass is on. */
-@Composable
-private fun ThemeGroup(glass: Boolean, onBackground: Color, modifier: Modifier, content: @Composable () -> Unit) {
-    if (!glass) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) { content() }
-        return
-    }
-    com.auralis.music.ui.glass.OptionalGlassCard(
-        shape = RoundedCornerShape(24.dp),
-        color = Color.Transparent,
-        border = null,
-        modifier = modifier
-    ) {
-        CompositionLocalProvider(LocalThemeGroupDivider provides onBackground.copy(alpha = .08f)) {
-            Column { content() }
-        }
-    }
-}
-
-/** Set inside a single glass group: rows draw no card of their own, only a divider above. */
-private val LocalThemeGroupDivider = staticCompositionLocalOf<Color?> { null }
-
 @Composable
 private fun ThemeRowSurface(index: Int, count: Int, onBackground: Color, content: @Composable () -> Unit) {
-    val divider = LocalThemeGroupDivider.current
-    if (divider != null) {
-        Column(Modifier.fillMaxWidth()) {
-            if (index > 0) Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(1.dp).background(divider))
-            content()
-        }
-        return
+    Column(Modifier.fillMaxWidth().clip(groupShape(index, count)).background(onBackground.copy(alpha = .07f))) {
+        content()
     }
-    com.auralis.music.ui.glass.OptionalGlassCard(
-        shape = groupShape(index, count),
-        color = onBackground.copy(alpha = .07f),
-        border = null,
-        modifier = Modifier.fillMaxWidth(),
-        content = content
-    )
 }
 
 private fun groupShape(index: Int, count: Int): RoundedCornerShape {
