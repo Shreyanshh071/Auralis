@@ -1,5 +1,7 @@
 package com.auralis.music.windows.dev
 
+import com.kyant.backdrop.backdrops.layerBackdrop
+
 import androidx.compose.runtime.collectAsState
 
 import androidx.compose.foundation.background
@@ -299,6 +301,24 @@ fun main(args: Array<String>) {
             }
         },
         "home" to { homePreview(true) },
+        "home-arch" to {
+            val albums = previewSongs.take(4).map { com.auralis.music.domain.model.PlaylistResult(it.id, it.title, it.thumbnail, it.artist) }
+            Column(Modifier.fillMaxSize()) {
+                com.auralis.music.windows.home.LibraryArch(albums, emptyMap(),
+                    androidx.compose.foundation.lazy.rememberLazyListState(),
+                    androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, {}, {})
+                val background = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+                Box(Modifier.padding(top = 32.dp).fillMaxWidth().height(110.dp)) {
+                    Box(Modifier.matchParentSize().layerBackdrop(background).background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(
+                            androidx.compose.ui.graphics.Color(0xFF814028),
+                            androidx.compose.ui.graphics.Color(0xFF27677D)))))
+                    com.auralis.music.windows.player.QueuePreviews(
+                        com.auralis.music.desktop.playback.DesktopPlaybackController.Queue(previewSongs, 1), {},
+                        Modifier.align(androidx.compose.ui.Alignment.Center), backdrop = background)
+                }
+            }
+        },
         "home-service" to {
             val albums = previewSongs.take(12).mapIndexed { i, song -> com.auralis.music.domain.model.PlaylistResult("preview-album-$i", song.title, song.thumbnail, "Album Â· ${song.artist}") }
             com.auralis.music.windows.home.DesktopHomeScreen(personalHome,
@@ -309,7 +329,8 @@ fun main(args: Array<String>) {
                 serviceShelves = listOf(
                     com.auralis.music.windows.home.DesktopHomeShelf("releases", "Albums & singles", albums = albums),
                     com.auralis.music.windows.home.DesktopHomeShelf("listen-again", "Listen again", "PREVIEW LISTENER", tracks = previewSongs.take(6)),
-                    com.auralis.music.windows.home.DesktopHomeShelf("library", "From your library", albums = albums.reversed())),
+                ),
+                libraryShelf = albums.reversed(),
                 onPlay = { _, _ -> }, onShortcut = {}, onAlbum = {}, onMenu = {}, onSearch = {}, onSurprise = {}, onChip = {})
         },
         "home-wide" to { homePreview(true) },
@@ -455,7 +476,7 @@ fun main(args: Array<String>) {
         if (only.isNotEmpty() && name !in only) continue
         val result = runCatching {
             val scene = ImageComposeScene(width = when (name) { "titlebar" -> 1280; "titlebar-narrow" -> 900; "home-service", "album" -> 1700; "library-desktop" -> 1160; "library-compact" -> 700; "home-wide" -> 1440; "home-narrow" -> 660; else -> 1040 },
-                height = when (name) { "titlebar", "titlebar-narrow" -> 44; "seekbar" -> 80; "up-next" -> 100; "menu-playlist", "menu-song" -> 860; "dock" -> 140; "sidebar-expanded", "sidebar-collapsed" -> 520; "familiar" -> 980; "home-service", "home-wide", "album" -> 1000; else -> 760 }, density = Density(1f)) {
+                height = when (name) { "titlebar", "titlebar-narrow" -> com.auralis.music.windows.TITLE_BAR_HEIGHT.value.toInt(); "seekbar" -> 80; "up-next" -> 100; "menu-playlist", "menu-song" -> 860; "dock" -> 140; "sidebar-expanded", "sidebar-collapsed" -> 520; "familiar" -> 980; "home-service", "home-wide", "album" -> 1000; else -> 760 }, density = Density(1f)) {
                 com.auralis.music.ui.theme.AuralisDesktopTheme(platformActions = actions) {
                     CompositionLocalProvider(
                         com.auralis.music.data.datastore.LocalSettingsStores provides stores,
@@ -463,7 +484,7 @@ fun main(args: Array<String>) {
                         com.auralis.music.ui.theme.LocalAppearanceSettingsStore provides stores.appearance
                     ) {
                         androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
-                            if (name.endsWith("-liquidify")) {
+                            if (name.endsWith("-liquidify") || name.startsWith("titlebar")) {
                                 com.auralis.music.windows.player.ArtworkAppBackground(previewSongs.firstOrNull()?.thumbnail,
                                     com.auralis.music.ui.theme.ArtworkPalette(androidx.compose.ui.graphics.Color(0xFF7A3D92), androidx.compose.ui.graphics.Color(0xFF49315B), androidx.compose.ui.graphics.Color(0xFFAC5271))) { content() }
                             } else content()

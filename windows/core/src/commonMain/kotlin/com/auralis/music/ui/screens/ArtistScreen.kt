@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,7 +65,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 
 @Composable
-internal expect fun ArtistPortrait(url: String, name: String, stacked: Boolean, photoHeight: androidx.compose.ui.unit.Dp, modifier: Modifier)
+internal expect fun ArtistPortrait(url: String, name: String, stacked: Boolean, photoHeight: androidx.compose.ui.unit.Dp,
+    modifier: Modifier, motion: State<ImageBitmap?>?)
 
 private val LIME_ACCENT: Color
     @Composable get() = MaterialTheme.dynamicPrimary
@@ -121,7 +124,8 @@ fun ArtistScreen(
     onRecommendToRoom: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    artistMotion: (@Composable () -> State<ImageBitmap?>?)? = null
 ) {
     val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
     val contentSettings by com.auralis.music.data.network.ContentSettingsSource.updates.collectAsState()
@@ -201,18 +205,21 @@ fun ArtistScreen(
                 }
                 // Measure the artwork against the entire profile so expanded bios and
                 // hidden metadata move the fade naturally with the end of About.
-                BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val stacked = maxWidth < 540.dp
-                    val hasPhoto = !banner.isNullOrBlank()
+                    val motion = artistMotion?.invoke()
+                    val hasVideo by remember(motion) { derivedStateOf { motion?.value != null } }
+                    val hasPhoto = hasVideo || !banner.isNullOrBlank()
                     val photoHeight = if (stacked) maxWidth.coerceAtMost(380.dp)
                         else (maxWidth * .46f).coerceIn(280.dp, 536.dp)
                     if (hasPhoto) {
-                        ArtistPortrait(banner, artistPage.artist.name, stacked, photoHeight, Modifier.matchParentSize())
+                        ArtistPortrait(banner.orEmpty(), artistPage.artist.name, stacked, photoHeight, Modifier.matchParentSize(), motion)
                     }
                     Column(Modifier.fillMaxWidth()) {
                         Box(Modifier.fillMaxWidth().heightIn(min = if (hasPhoto) photoHeight else 136.dp)) {
                             val title: @Composable (Modifier) -> Unit = { modifier ->
-                                Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = if (hasVideo) Alignment.CenterHorizontally else Alignment.Start) {
                                     Text(
                                         text = artistPage.artist.name,
                                         style = MaterialTheme.typography.headlineLarge.copy(
@@ -220,6 +227,7 @@ fun ArtistScreen(
                                         ),
                                         color = if (hasPhoto) Color.White else MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.ExtraBold,
+                                        textAlign = if (hasVideo) TextAlign.Center else TextAlign.Start,
                                         fontSize = if (stacked) 32.sp else 44.sp,
                                         lineHeight = if (stacked) 37.sp else 50.sp,
                                         maxLines = 3,
@@ -234,8 +242,11 @@ fun ArtistScreen(
                                     }
                                 }
                             }
-                            title(Modifier.align(if (stacked || !hasPhoto) Alignment.BottomStart else Alignment.CenterStart)
-                                .fillMaxWidth(if (stacked || !hasPhoto) 1f else .49f)
+                            title(Modifier.align(when {
+                                hasVideo -> Alignment.BottomCenter
+                                stacked || !hasPhoto -> Alignment.BottomStart
+                                else -> Alignment.CenterStart
+                            }).fillMaxWidth(if (hasVideo || stacked || !hasPhoto) 1f else .49f)
                                 .padding(horizontal = if (hasPhoto) 26.dp else 6.dp, vertical = 20.dp))
                         }
                         Row(
@@ -587,7 +598,6 @@ fun ArtistScreen(
                                 .padding(horizontal = 18.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             ArtworkCard(
                                 sizeToConstraints = true,
                                 url = track.thumbnail,
@@ -625,6 +635,7 @@ fun ArtistScreen(
                                 )
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             IconButton(onClick = { selectedTrackForMenu = track }) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,

@@ -1,6 +1,8 @@
 package com.auralis.music.windows
 
 import com.auralis.music.desktop.browse.BrowsePage
+import com.auralis.music.domain.model.Artist
+import com.auralis.music.domain.model.ArtistPage
 import com.auralis.music.domain.model.PlaylistResult
 import kotlin.test.*
 
@@ -32,6 +34,23 @@ class DesktopNavigationTest {
         assertEquals(home, history.back())
         assertFalse((history.forward()!!.pages.single() as BrowsePage.Album).isLoading)
     }
+    @Test fun artistLookupAndPortraitUpdatesKeepOneHistoryEntry() {
+        val history = DesktopNavigation()
+        val album = DesktopRoute(DesktopDestination.HOME, listOf(BrowsePage.Album(PlaylistResult("album", "Album"))))
+        val seed = BrowsePage.Artist(ArtistPage(artist = Artist(id = "", name = "Shawn Mendes")))
+        val resolved = seed.copy(page = ArtistPage(artist = Artist(id = "UC-verified", name = "Shawn Mendes")))
+        val ready = resolved.copy(
+            page = resolved.page.copy(bannerUrl = "file:/portrait.jpg"),
+            isLoading = false
+        )
+        history.record(album)
+        for (page in listOf(seed, resolved, ready)) {
+            history.record(album.copy(pages = album.pages + page))
+        }
+        assertEquals(album, history.back())
+        assertEquals(ready, history.forward()?.pages?.last())
+    }
+
     @Test fun searchQueriesAndTheirResultPagesRestoreAsSeparateRoutes() {
         val history = DesktopNavigation()
         val home = DesktopRoute(DesktopDestination.HOME, emptyList())

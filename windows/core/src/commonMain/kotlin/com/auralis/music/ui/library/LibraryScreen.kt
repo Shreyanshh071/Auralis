@@ -2590,8 +2590,8 @@ private fun PlaylistDetailView(
                 // 4. TRACKS LIST
                 // ================================================================
                 if (wideTable && displayedItems.isNotEmpty()) item(key = "track_table_header", contentType = "header") {
-                    val titleInset = 54.dp + if (onAddToQueueTrack != null) TrackQueueShortcutWidth else 0.dp
-                    com.auralis.music.ui.components.TrackTableHeader(leading = titleInset, trailing = 48.dp, showNumber = true,
+                    val actionsWidth = 48.dp + if (onAddToQueueTrack != null) TrackQueueShortcutWidth else 0.dp
+                    com.auralis.music.ui.components.TrackTableHeader(leading = 54.dp, trailing = actionsWidth, showNumber = true,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp))
                 }
                 itemsIndexed(
@@ -2947,10 +2947,6 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                     }
                 }
             }
-            if (onAddToQueue != null) {
-                if (isDragging || isItemBeingDragged) Spacer(Modifier.width(TrackQueueShortcutWidth))
-                else TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
-            }
             ArtworkCard(
                 sizeToConstraints = true,
                 url = track.thumbnail,
@@ -3029,6 +3025,10 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                 }
             }
 
+            if (onAddToQueue != null) {
+                if (isDragging || isItemBeingDragged) Spacer(Modifier.width(TrackQueueShortcutWidth))
+                else TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
+            }
             IconButton(onClick = { onMenuClick(track) }) {
                 Icon(
                     imageVector = if (wide) Icons.Default.MoreHoriz else Icons.Default.MoreVert,

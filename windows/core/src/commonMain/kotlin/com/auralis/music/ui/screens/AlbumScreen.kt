@@ -526,7 +526,7 @@ fun AlbumScreen(
                     )
                 }
                 if (wideTable) item {
-                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp + TrackQueueShortcutWidth, trailing = 32.dp, showNumber = true,
+                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp, trailing = 32.dp + TrackQueueShortcutWidth, showNumber = true,
                         modifier = Modifier.padding(horizontal = 16.dp))
                 }
 
@@ -575,7 +575,6 @@ fun AlbumScreen(
                                 }
                             }
 
-                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             ArtworkCard(
                                 sizeToConstraints = true,
                                 url = track.thumbnail,
@@ -618,6 +617,7 @@ fun AlbumScreen(
                                 )
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             // 3-Dots Menu
                             IconButton(
                                 onClick = { selectedTrackForMenu = track },

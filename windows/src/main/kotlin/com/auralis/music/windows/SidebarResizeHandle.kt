@@ -1,20 +1,22 @@
 package com.auralis.music.windows
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainWidth
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -56,35 +58,79 @@ internal object SidebarLayoutPreferences {
 
 /** Only layout reads the moving edge. Keep the page at its widest size while the edge moves. */
 internal class SidebarWidth(initial: Dp) {
-    val edge = Animatable(initial, Dp.VectorConverter)
+    private val edge = Animatable(initial, Dp.VectorConverter)
     private val minimum = mutableStateOf(initial)
+    private var dragWidth by mutableStateOf<Dp?>(null)
+    private var dragMinimum by mutableStateOf(initial)
+    private var held by mutableStateOf(false)
+    var dragReleaseCount by mutableIntStateOf(0)
+        private set
+    val value get() = dragWidth ?: edge.value
+    val moving get() = held || dragWidth != null || edge.isRunning
 
-    fun settledAt(target: Dp) = edge.value == target && minimum.value == target
+    fun startDrag(compact: Dp) {
+        dragMinimum = compact
+        dragWidth = value
+        held = true
+    }
 
-    suspend fun moveTo(target: Dp) {
+    fun dragBy(delta: Dp, compact: Dp, maximum: Dp) {
+        if (held) dragWidth = (value + delta).coerceIn(compact, maximum.coerceAtLeast(compact))
+    }
+
+    fun finishDrag(expandedMinimum: Dp, compact: Dp): Dp {
+        held = false
+        dragReleaseCount++
+        return sidebarDragTarget(value, expandedMinimum, compact)
+    }
+
+    fun settledAt(target: Dp) = !held && dragWidth == null && edge.value == target && minimum.value == target
+
+    suspend fun moveTo(target: Dp, immediate: Boolean = false) {
+        if (held) return
+        dragWidth?.let { from ->
+            edge.snapTo(from)
+            if (held) return
+            minimum.value = minOf(dragMinimum, target)
+            dragWidth = null
+        }
+        if (immediate || edge.value == target) {
+            edge.snapTo(target)
+            minimum.value = target
+            return
+        }
         minimum.value = minOf(minimum.value, target)
         // Apply the new grid constraints and prepare incoming artwork before the tween.
         androidx.compose.runtime.withFrameNanos { }
-        // Limit peak travel so reversing a wide sidebar cannot jump a large
-        // fraction of the viewport on the last frame before cancellation.
-        edge.animateTo(target, tween(280, easing = androidx.compose.animation.core.CubicBezierEasing(.42f, 0f, .58f, 1f)))
+        // Start promptly and ease into the stop. Shorten a reversal from partway across.
+        val distance = kotlin.math.abs(target.value - edge.value.value)
+        val duration = (240f * kotlin.math.sqrt(distance / 168f)).toInt().coerceIn(100, 270)
+        edge.animateTo(target, tween(duration, easing = CubicBezierEasing(.24f, .45f, .32f, 1f)))
         minimum.value = target
     }
 
     fun clippedPixels(density: androidx.compose.ui.unit.Density): Int = with(density) {
-        (edge.value.roundToPx() - minimum.value.roundToPx()).coerceAtLeast(0)
+        val layoutMinimum = if (dragWidth != null) dragMinimum else minimum.value
+        (value.roundToPx() - layoutMinimum.roundToPx()).coerceAtLeast(0)
     }
+
+    val dragging get() = held
 }
+
+internal fun sidebarDragTarget(width: Dp, expandedMinimum: Dp, compact: Dp): Dp =
+    if (width <= compact + (expandedMinimum - compact) * .4f) compact else maxOf(width, expandedMinimum)
 
 @Composable
 internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolean): SidebarWidth {
-    // Real window resizes and direct drags follow the pointer, including mid-transition.
     val width = remember(windowSize, immediate, if (immediate) target else null) { SidebarWidth(target) }
     val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
-    LaunchedEffect(width, target) {
-        if (!width.settledAt(target)) {
+    val dragging = width.dragging
+    LaunchedEffect(width, target, dragging, width.dragReleaseCount) {
+        if (!dragging && !width.settledAt(target)) {
             val started = System.nanoTime()
-            runDesktopTransition(highRefresh, limitFrameGaps = true) { width.moveTo(target) }
+            runDesktopTransition(highRefresh, limitFrameGaps = true, maxFrameNanos = 22_000_000L) {
+                width.moveTo(target, immediate)
+            }
             if (com.auralis.music.windows.dev.FrameLog.enabled) {
                 val stats = com.auralis.music.windows.dev.FrameLog.stats(started, System.nanoTime())
                 com.auralis.music.util.Log.i("StartupSampler", "[sidebar] $stats")
@@ -95,7 +141,7 @@ internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolea
 }
 
 internal fun Modifier.panelWidth(width: SidebarWidth) = layout { measurable, constraints ->
-    val pixels = constraints.constrainWidth(width.edge.value.roundToPx())
+    val pixels = constraints.constrainWidth(width.value.roundToPx())
     val panel = measurable.measure(constraints.copy(minWidth = pixels, maxWidth = pixels))
     layout(panel.width, panel.height) { panel.placeRelative(0, 0) }
 }

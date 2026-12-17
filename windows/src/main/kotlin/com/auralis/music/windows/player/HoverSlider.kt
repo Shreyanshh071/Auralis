@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
 
 /**
  * A pill slider that thickens smoothly while hovered or dragged (Spicy Lyrics' seek and volume
@@ -53,6 +54,7 @@ internal fun HoverSlider(
     thin: Dp = 4.dp,
     thick: Dp = 10.dp,
     hitSize: Dp = 22.dp,
+    backdrop: Backdrop? = null,
     onDraggingChanged: (Boolean) -> Unit = {},
 ) {
     val hover = remember { MutableInteractionSource() }
@@ -90,7 +92,9 @@ internal fun HoverSlider(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(if (vertical) Modifier.width(size).fillMaxHeight() else Modifier.height(size).fillMaxWidth()) {
+        val track = if (vertical) Modifier.width(size).fillMaxHeight() else Modifier.height(size).fillMaxWidth()
+        if (backdrop != null) Box(track.sliderGlass(backdrop))
+        Canvas(track) {
             val radius = CornerRadius(if (vertical) this.size.width / 2 else this.size.height / 2)
             val v = value.coerceIn(0f, 1f)
             if (vertical) {
@@ -103,7 +107,7 @@ internal fun HoverSlider(
                     drawRect(activeColor, topLeft = Offset(0f, this.size.height - fillHeight),
                         size = Size(this.size.width, fillHeight))
                 }
-                drawPath(rail, Color.White.copy(alpha = .24f), style = Stroke(1.dp.toPx()))
+                if (backdrop == null) drawPath(rail, Color.White.copy(alpha = .24f), style = Stroke(1.dp.toPx()))
             } else {
                 drawRoundRect(inactiveColor, cornerRadius = radius)
                 drawRoundRect(activeColor, size = Size(this.size.width * v, this.size.height), cornerRadius = radius)

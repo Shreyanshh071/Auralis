@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -65,6 +66,7 @@ private data class ReadyComponents(
     val connect: com.auralis.music.windows.connect.DesktopConnect
 )
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     awaitRestartParent(args)
     val syncPilot = System.getProperty("auralis.syncPilot") == "true"
@@ -432,6 +434,7 @@ fun main(args: Array<String>) {
             mutableStateOf(isMac && savedWindowState.placement == WindowPlacement.Fullscreen && !launchMinimized)
         }
         var playerFullscreen by remember { mutableStateOf(false) }
+        var playerOverlayOpen by remember { mutableStateOf(false) }
         var nativeFrame by remember { mutableStateOf<NativeWindowFrame?>(null) }
         var previousGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         var macPreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
@@ -553,7 +556,10 @@ fun main(args: Array<String>) {
         LaunchedEffect(windowVisible, windowState.isMinimized, immersive.trigger == null) {
             if ((windowVisible && !windowState.isMinimized) || immersive.trigger != null) return@LaunchedEffect
             kotlinx.coroutines.delay(15_000)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.auralis.music.windows.settings.DesktopCaches.trimBackgroundArtwork()
+                com.auralis.music.windows.media.WorkingSetTrim.trim()
+            }
         }
         // Covered entirely by the foreground window, the artwork auras stop (see WindowOcclusion).
         LaunchedEffect(Unit) {
@@ -586,7 +592,10 @@ fun main(args: Array<String>) {
                     now - inactiveSince >= 60_000L) {
                     trimmedThisStretch = true
                     // No full GC here: the window is still on screen (lyrics may be animating).
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim(collect = false) }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.auralis.music.windows.settings.DesktopCaches.trimBackgroundArtwork()
+                        com.auralis.music.windows.media.WorkingSetTrim.trim(collect = false)
+                    }
                 }
             }
         }
@@ -826,7 +835,8 @@ fun main(args: Array<String>) {
             },
             onCloseRequest = requestClose,
             visible = windowVisible,
-            undecorated = !isMac,
+            decoration = if (isMac) WindowDecoration.SystemDefault else
+                borderlessDecoration(windowState.placement, playerFullscreen || embeddedCoverActive),
             title = windowTitle,
             icon = icon,
             state = windowState
@@ -1178,7 +1188,10 @@ fun main(args: Array<String>) {
                     together = ready.together,
                     account = ready.account,
                     playerFullscreen = playerFullscreen,
-                    onPlayerFullscreen = ::setPlayerFullscreen,
+                    onPlayerFullscreen = { open ->
+                        playerOverlayOpen = open
+                        setPlayerFullscreen(open)
+                    },
                     onCloseWindow = requestClose,
                     onMinimizeWindow = { nativeFrame?.minimize() ?: run { windowState.isMinimized = true } },
                     openSettingsTrigger = settingsRequestTrigger,
@@ -1200,7 +1213,7 @@ fun main(args: Array<String>) {
                     immersiveBrowse = immersive.browseRequest,
                     onImmersiveBrowseHandled = { immersive.browseRequest = null },
                     titleBar = { actions ->
-                        if (!playerFullscreen) {
+                        if (!playerFullscreen || playerOverlayOpen) {
                             ChromeTitleBar(actions)
                         }
                     }
@@ -1268,6 +1281,13 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+// Compose installs its own resize handles independently of native hit testing.
+// Borderless player and immersive modes can still report Floating.
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun borderlessDecoration(placement: WindowPlacement, fullscreen: Boolean): WindowDecoration =
+    if (placement == WindowPlacement.Floating && !fullscreen) WindowDecoration.Undecorated()
+    else WindowDecoration.Undecorated(0.dp)
 
 /** The app tile drawn for each small size (bolder knot, less padding), then the full artwork. */
 private fun appIconImages(): List<java.awt.Image>? = runCatching {

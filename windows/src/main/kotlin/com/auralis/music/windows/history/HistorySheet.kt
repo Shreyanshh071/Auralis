@@ -375,7 +375,6 @@ private fun HistorySongCard(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             // Artwork stays sharp above the frosted surface.
             Box(
                 modifier = Modifier
@@ -423,6 +422,7 @@ private fun HistorySongCard(
                 Spacer(modifier = Modifier.width(6.dp))
             }
 
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             if (onMenu != null) {
                 val menuInteraction = remember { MutableInteractionSource() }
                 val menuHovered by menuInteraction.collectIsHoveredAsState()

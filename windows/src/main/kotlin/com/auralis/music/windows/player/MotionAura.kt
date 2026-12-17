@@ -93,7 +93,7 @@ internal fun stageBackdropTexture(frame: ImageBitmap, height: Int, previous: Ima
                 }
             }
         }
-        surface.makeImageSnapshot().toComposeImageBitmap()
+        surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
     }
 }
 

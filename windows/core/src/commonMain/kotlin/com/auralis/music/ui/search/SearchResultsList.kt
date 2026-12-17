@@ -616,11 +616,18 @@ fun TrackRowItem(
     onPlayNext: ((Track) -> Unit)? = null,
     onAddToQueue: ((Track) -> Unit)? = null,
     releaseTypes: Map<String, String> = emptyMap(),
+    suggestionRow: Boolean = false,
     onMenuClick: (Track) -> Unit
 ) {
     val strings = LocalSearchUi.current.strings
     val rowHover = remember { MutableInteractionSource() }
     val rowHovered by rowHover.collectIsHoveredAsState()
+    val onClick = { onTrackClick(track, playlist) }
+    val rowStyle = if (suggestionRow) Modifier.suggestionHighlight(rowHover)
+        else Modifier.clip(RoundedCornerShape(12.dp))
+    val clickModifier = if (suggestionRow) {
+        Modifier.clickable(interactionSource = rowHover, indication = null, onClick = onClick)
+    } else Modifier.clickable(onClick = onClick)
     LocalSearchUi.current.trackRowContainer(
         { onPlayNext?.invoke(track) },
         { onAddToQueue?.invoke(track) }
@@ -628,15 +635,14 @@ fun TrackRowItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .hoverable(rowHover, enabled = onAddToQueue != null)
+                .then(rowStyle)
+                .hoverable(rowHover, enabled = suggestionRow || onAddToQueue != null)
                 // Right-click opens the song's options, as its ⋮ does.
                 .secondaryClick { onMenuClick(track) }
-                .clickable { onTrackClick(track, playlist) }
+                .then(clickModifier)
                 .padding(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onAddToQueue != null) TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
             ArtworkCard(
                 sizeToConstraints = true,
                 url = track.thumbnail,
@@ -688,6 +694,7 @@ fun TrackRowItem(
                 LocalSearchUi.current.nowPlayingIndicator(isPlaying, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(4.dp))
             }
+            if (onAddToQueue != null) TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
             IconButton(onClick = { onMenuClick(track) }) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,

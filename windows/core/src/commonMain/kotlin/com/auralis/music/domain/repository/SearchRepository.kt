@@ -19,6 +19,7 @@ interface SearchRepository {
     suspend fun searchLiveSongs(query: String, onResults: (List<Track>) -> Unit) {
         onResults(searchSongs(query))
     }
+    suspend fun searchLiveArtists(query: String): List<Artist> = searchArtists(query)
     suspend fun searchAlbums(query: String): List<PlaylistResult>
     suspend fun searchArtists(query: String): List<Artist>
     suspend fun searchPlaylists(query: String): List<PlaylistResult>

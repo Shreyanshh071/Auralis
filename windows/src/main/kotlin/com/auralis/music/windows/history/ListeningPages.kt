@@ -421,13 +421,13 @@ private fun StatLine(rank: Int, title: String, subtitle: String, image: String?,
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).hoverable(hover, enabled = onAddToQueue != null)
         .clickable(onClick = onClick).padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
         StatImage(image, round, 52)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("$rank. $title", style = StatTitle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = StatSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
         if (onMenu != null) IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, desktopText("Options")) }
     }
 }

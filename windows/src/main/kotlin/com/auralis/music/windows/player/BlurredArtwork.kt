@@ -72,7 +72,7 @@ internal suspend fun loadBlurredArtwork(artwork: String, blurFraction: Float): I
                 }
             }
             input.close()
-            surface.makeImageSnapshot().toComposeImageBitmap()
+            surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
         }.also { blurredCache[key] = it }
     }
 }
