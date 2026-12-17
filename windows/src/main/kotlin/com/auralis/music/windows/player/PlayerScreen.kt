@@ -627,6 +627,10 @@ internal fun LyricsPanel(
     textScale: Float = 1f,
     bottomInset: Dp = 12.dp
 ) {
+    if (com.auralis.music.windows.dev.PerfFlags.off("lyrics")) {
+        Box(Modifier.fillMaxSize())
+        return
+    }
     val playerAppearance = rememberPlayerLyricsAppearance()
     val appearance = playerAppearance.copy(lyricsTextSize = playerAppearance.lyricsTextSize * textScale)
     val state by lyrics.state.collectAsState()

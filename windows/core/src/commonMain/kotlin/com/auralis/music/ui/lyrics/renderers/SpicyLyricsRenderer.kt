@@ -298,6 +298,7 @@ fun SpicyLyricsLine(
     inactiveColor: Color = Color.White,
     nextLineTime: Long? = null
 ) {
+    com.auralis.music.util.PerfTraceHooks.count("recompose.spicy_line")
     val glyphMotion = com.auralis.music.ui.lyrics.LocalLyricsGlyphMotion.current
     val repaired = remember(line, words) { WordTiming.repairTimedSyllableSpacing(line.copy(words = words)) }
     val displayText = remember(repaired.text, line.isBackground) { SpicyBackingText.displayText(repaired.text, line.isBackground) }
@@ -467,6 +468,7 @@ fun SpicyLyricsLine(
                 else SpicyBloom(peak = blurred(6f * pixelUnit), base = blurred(4f * pixelUnit))
             }
             }
+            com.auralis.music.util.PerfTraceHooks.count("effect.spicy_bloom_prepare")
             imageLifetime.retain(prepared.flatMap { listOfNotNull(it.peak.image, it.base?.image) })
             value = prepared
         }
@@ -641,6 +643,7 @@ private fun wrappedInkEdges(
 @Composable
 private fun SpicyLineSyncedText(line: LyricLine, positionMs: State<Long>, style: TextStyle,
     active: Boolean, modifier: Modifier, inactiveColor: Color, nextLineTime: Long?) {
+    com.auralis.music.util.PerfTraceHooks.count("recompose.spicy_line")
     val glyphMotion = com.auralis.music.ui.lyrics.LocalLyricsGlyphMotion.current
     val scale by animateFloatAsState(if (active && glyphMotion) 1.05f else 1f,
         tween(200, easing = CubicBezierEasing(.37f, 0f, .63f, 1f)), label = "spicyLineScale")

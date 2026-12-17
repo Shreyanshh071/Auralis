@@ -121,15 +121,24 @@ internal fun sidebarDragTarget(width: Dp, expandedMinimum: Dp, compact: Dp): Dp 
     if (width <= compact + (expandedMinimum - compact) * .4f) compact else maxOf(width, expandedMinimum)
 
 @Composable
-internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolean): SidebarWidth {
+internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolean, spanPrefix: String? = null): SidebarWidth {
     val width = remember(windowSize, immediate, if (immediate) target else null) { SidebarWidth(target) }
     val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
     val dragging = width.dragging
     LaunchedEffect(width, target, dragging, width.dragReleaseCount) {
         if (!dragging && !width.settledAt(target)) {
             val started = System.nanoTime()
-            runDesktopTransition(highRefresh, limitFrameGaps = true, maxFrameNanos = 22_000_000L) {
-                width.moveTo(target, immediate)
+            val spanName = spanPrefix?.let { prefix ->
+                val dir = if (target.value < width.value.value) "collapse" else "expand"
+                "${prefix}_$dir"
+            }
+            if (spanName != null) com.auralis.music.windows.dev.PerformanceProfiler.beginSpan(spanName)
+            try {
+                runDesktopTransition(highRefresh, limitFrameGaps = true, maxFrameNanos = 22_000_000L) {
+                    width.moveTo(target, immediate)
+                }
+            } finally {
+                if (spanName != null) com.auralis.music.windows.dev.PerformanceProfiler.endSpan(spanName)
             }
             if (com.auralis.music.windows.dev.FrameLog.enabled) {
                 val stats = com.auralis.music.windows.dev.FrameLog.stats(started, System.nanoTime())

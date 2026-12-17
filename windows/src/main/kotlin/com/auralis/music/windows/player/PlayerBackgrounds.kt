@@ -61,6 +61,10 @@ internal fun CanvasStageBackdrop(motionAura: MotionAura) {
 internal fun PlayerBackdrop(styleKey: String, artworkUrl: String?, palette: ArtworkPalette,
     playbackClock: com.auralis.music.data.service.PlaybackClockSource? = null,
     spotifyTrackId: String? = null, trackDurationSeconds: Long = 0L) {
+    if (com.auralis.music.windows.dev.PerfFlags.off("staticbg")) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0D12)))
+        return
+    }
     // "Dynamic" is Spicy Lyrics' full-screen background: the Kawarp warp the sidebar card uses.
     if (styleKey.equals("Dynamic", ignoreCase = true)) {
         // Include the final CSS colour filter, not just the undimmed Kawarp canvas.
@@ -155,9 +159,10 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
 
 @Composable
 private fun MeshLayer(url: String, filter: ColorFilter, rotation: State<Float>, blurDp: Int, alignment: Alignment, alpha: Float) {
+    val blurModifier = if (com.auralis.music.windows.dev.PerfFlags.off("blur")) Modifier else Modifier.blur(blurDp.dp)
     AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, colorFilter = filter,
         alignment = alignment,
-        modifier = Modifier.fillMaxSize().blur(blurDp.dp).graphicsLayer { rotationZ = rotation.value; this.alpha = alpha })
+        modifier = Modifier.fillMaxSize().then(blurModifier).graphicsLayer { rotationZ = rotation.value; this.alpha = alpha })
 }
 
 /** The phone's PlayerGradientPalette stops for the full player, animated between songs. */

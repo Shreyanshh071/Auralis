@@ -123,7 +123,8 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
     val time = remember { mutableFloatStateOf(0f) }
     val zoom = remember { mutableFloatStateOf(1f) }
     val motion = remember { ArtworkMotionClock() }
-    val auraOff = com.auralis.music.windows.dev.PerfFlags.off("aura")
+    val auraOff = com.auralis.music.windows.dev.PerfFlags.off("aura") ||
+        com.auralis.music.windows.dev.PerfFlags.off("staticbg")
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
     val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
     val analysis = produceState<ArtworkEnergy?>(null, spotifyTrackId, trackDurationSeconds, visualsActive, auraOff) {
@@ -308,7 +309,9 @@ internal fun auraTexture(source: BufferedImage): ImageBitmap {
 }
 
 /** The aura shader, compiled once and shared: compiling it per renderer cost a hitch for every animated-cover frame. */
-private val sharedAuraEffect: RuntimeEffect by lazy { RuntimeEffect.makeForShader("""
+private val sharedAuraEffect: RuntimeEffect by lazy {
+    com.auralis.music.windows.dev.PerformanceProfiler.count("skia.runtime_effect_compile")
+    RuntimeEffect.makeForShader("""
         uniform shader cover;
         uniform float2 resolution;
         uniform float time;
@@ -383,7 +386,9 @@ internal class AuraRenderer(image: ImageBitmap,
     private var raster: Surface? = null
     private var frame: Image? = null
     private var frameTick = Long.MIN_VALUE
+    init { com.auralis.music.windows.dev.PerformanceProfiler.count("effect.aura_renderer_create") }
     fun draw(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, seconds: Float) {
+        com.auralis.music.windows.dev.PerformanceProfiler.count("effect.aura_draw")
         if (software) {
             // This background is already heavily blurred. Rasterize its warp at a small
             // resolution so backdrop filters sample an image instead of re-evaluating
@@ -406,6 +411,7 @@ internal class AuraRenderer(image: ImageBitmap,
     private fun drawWarp(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, seconds: Float) {
         builder.uniform("resolution", width, height); builder.uniform("time", seconds)
         builder.uniform("brightness", brightness); builder.uniform("saturation", saturation)
+        com.auralis.music.windows.dev.PerformanceProfiler.count("skia.runtime_shader_make")
         builder.makeShader().use { shader ->
             paint.shader = shader
             canvas.drawRect(Rect.makeWH(width, height), paint)

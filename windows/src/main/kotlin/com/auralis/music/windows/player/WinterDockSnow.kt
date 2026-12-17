@@ -183,7 +183,7 @@ internal fun WinterAppSnowOverlay(
     flakeCount: Int = 185,
     modifier: Modifier = Modifier,
 ) {
-    if (reducedMotion) return
+    if (reducedMotion || com.auralis.music.windows.dev.PerfFlags.off("snow")) return
     val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
     val timeSeconds = rememberWinterSnowClock(animate = active, paused = transientPaused)
     val flakes = remember(flakeCount) { createSnowFlakes(flakeCount, appWide = true) }
@@ -222,9 +222,10 @@ internal fun WinterDockSnowOverlay(
     modifier: Modifier = Modifier,
 ) {
     val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
-    val timeSeconds = if (showFallingSnow) rememberWinterSnowClock(animate = active && !reducedMotion, paused = transientPaused) else null
-    val flakes = remember(flakeCount, showFallingSnow) {
-        if (showFallingSnow) createSnowFlakes(flakeCount, appWide = false) else emptyList()
+    val snowEnabled = showFallingSnow && !com.auralis.music.windows.dev.PerfFlags.off("snow")
+    val timeSeconds = if (snowEnabled) rememberWinterSnowClock(animate = active && !reducedMotion, paused = transientPaused) else null
+    val flakes = remember(flakeCount, snowEnabled) {
+        if (snowEnabled) createSnowFlakes(flakeCount, appWide = false) else emptyList()
     }
 
     Spacer(

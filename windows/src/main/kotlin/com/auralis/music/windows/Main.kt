@@ -69,6 +69,18 @@ private data class ReadyComponents(
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     awaitRestartParent(args)
+    args.firstOrNull { it.startsWith("--data-dir=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.dataDir", it)
+    }
+    args.firstOrNull { it.startsWith("--render-api=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("skiko.renderApi", it)
+    }
+    args.firstOrNull { it.startsWith("--perf-off=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.perfOff", it)
+    }
+    args.firstOrNull { it.startsWith("--perf-out=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.perfOut", it)
+    }
     val syncPilot = System.getProperty("auralis.syncPilot") == "true"
     if (syncPilot) {
         require(System.getProperty("auralis.accountSyncUrl") == "https://auralis-connect-staging.auralis018.workers.dev") {
@@ -128,7 +140,9 @@ fun main(args: Array<String>) {
         Log.i(TAG, "Installer step: libVLC plugin cache ready in ${System.currentTimeMillis() - started}ms")
         kotlin.system.exitProcess(0)
     }
-    val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test")
+    val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test") ||
+        args.any { it == "--perf-probe" || it.startsWith("--perf-probe=") } ||
+        !System.getProperty("auralis.perfProbe").isNullOrBlank()
     var singleInstanceLock = if (!allowMultiple) SingleInstanceApp.tryAcquire(dataDir) else null
     if (!allowMultiple && singleInstanceLock == null) {
         Log.i(TAG, "Another instance of Auralis may be running. Attempting to focus existing window...")
@@ -160,6 +174,7 @@ fun main(args: Array<String>) {
     val launchStarted = System.currentTimeMillis()
     val traceLayout = java.io.File(dataDir, "trace-frames").isFile || java.io.File(dataDir, "trace-resize").isFile
     com.auralis.music.windows.dev.FrameLog.enabled = traceLayout
+    com.auralis.music.windows.dev.PerformanceProfiler.init(args, dataDir, launchStarted)
     com.auralis.music.windows.dev.StartupSampler.startIfRequested(dataDir)
     com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
     Log.i(TAG, "Starting Auralis for ${if (isMacPlatform) "macOS" else "Windows"} ${System.getProperty("jpackage.app-version") ?: "(dev)"}, args=${args.toList()}")
@@ -378,6 +393,7 @@ fun main(args: Array<String>) {
     }
 
     val selfTest = SelfTest.fromArgs(args, dataDir)
+    val perfProbe = com.auralis.music.windows.dev.PerfProbe.fromArgs(args, dataDir)
     var shortcutHandler: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null
 
     CaptureFrameEcho.installForAllWindows()
@@ -672,6 +688,7 @@ fun main(args: Array<String>) {
 
         val closeApp: () -> Unit = {
             ExitGuard.arm()
+            runCatching { com.auralis.music.windows.dev.PerformanceProfiler.writeReport() }
             runCatching { flushWindowState() }
             runCatching { systemTray?.close() }
             runCatching { composeWindow?.isVisible = false }
@@ -738,7 +755,7 @@ fun main(args: Array<String>) {
         SideEffect { com.auralis.music.windows.update.DesktopUpdater.closeApp = closeApp }
         // Update checks start once the app is up (off the UI thread, after a short delay of their own).
         LaunchedEffect(components != null) {
-            if (components != null && selfTest == null && !syncPilot) com.auralis.music.windows.update.DesktopUpdater.start()
+            if (components != null && selfTest == null && perfProbe == null && !syncPilot) com.auralis.music.windows.update.DesktopUpdater.start()
         }
 
         // macOS Dock click (reopen) and Application Menu (Preferences, About, Quit) handling
@@ -873,8 +890,13 @@ fun main(args: Array<String>) {
             val openReveal = remember { androidx.compose.animation.core.Animatable(if (startupCloaked) 0f else 1f) }
             LaunchedEffect(startupCloaked) {
                 if (startupCloaked || openReveal.value >= 1f) return@LaunchedEffect
-                withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
-                openReveal.animateTo(1f, androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                com.auralis.music.windows.dev.PerformanceProfiler.beginSpan("startup_reveal")
+                try {
+                    withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
+                    openReveal.animateTo(1f, androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                } finally {
+                    com.auralis.music.windows.dev.PerformanceProfiler.endSpan("startup_reveal")
+                }
             }
             LaunchedEffect(embeddedImmersive) {
                 if (embeddedImmersive) {
@@ -1038,6 +1060,7 @@ fun main(args: Array<String>) {
                 java.awt.EventQueue.invokeLater {
                     Log.i(TAG, "Rendering with ${runCatching { window.renderApi }.getOrNull()}")
                     com.auralis.music.windows.dev.installRenderTiming(window, dataDir)
+                    com.auralis.music.windows.dev.PerformanceProfiler.attachWindow(window, window.windowHandle)
                 }
                 window.addComponentListener(object : java.awt.event.ComponentAdapter() {
                     override fun componentResized(e: java.awt.event.ComponentEvent) {
@@ -1129,8 +1152,10 @@ fun main(args: Array<String>) {
             // can hide a usable window for seconds while artwork and library data arrive.
             LaunchedEffect(ready != null) {
                 if (ready == null) return@LaunchedEffect
+                com.auralis.music.windows.dev.PerformanceProfiler.mark("compose_ready")
                 withFrameNanos { }
                 Log.i(TAG, "UI shown ${System.currentTimeMillis() - launchStarted}ms after launch")
+                com.auralis.music.windows.dev.PerformanceProfiler.mark("ui_shown")
                 withFrameNanos { }
                 startupCloaked = false
             }
@@ -1186,6 +1211,14 @@ fun main(args: Array<String>) {
                         ready.listenRecorder?.close()
                         ready.playback?.release()
                         kotlin.system.exitProcess(if (passed) 0 else 1)
+                    },
+                    perfProbe = perfProbe,
+                    windowReadyForProbe = !startupCloaked && openReveal.value >= 1f,
+                    onPerfProbeDone = {
+                        singleInstanceLock?.close()
+                        ready.listenRecorder?.close()
+                        ready.playback?.release()
+                        kotlin.system.exitProcess(0)
                     },
                     discordControl = ready.discord,
                     listeningStats = ready.listeningStats,

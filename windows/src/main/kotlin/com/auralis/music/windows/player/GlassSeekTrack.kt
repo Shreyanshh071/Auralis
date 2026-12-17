@@ -148,7 +148,9 @@ internal fun Modifier.frostedPlayerPill(
 
 @Composable
 private fun Modifier.playerGlass(backdrop: Backdrop, shape: CornerBasedShape, part: GlassPart): Modifier {
-    val useLens = part != GlassPart.Preview && com.auralis.music.ui.glass.Vitro.enabled
+    val glassOff = com.auralis.music.windows.dev.PerfFlags.off("liquidglass")
+    val blurOff = com.auralis.music.windows.dev.PerfFlags.off("blur")
+    val useLens = !glassOff && part != GlassPart.Preview && com.auralis.music.ui.glass.Vitro.enabled
     val lens = remember(useLens) { if (useLens) com.auralis.music.windows.DockGlassEffect() else null }
     androidx.compose.runtime.DisposableEffect(lens) { onDispose { lens?.close() } }
     val layer = rememberGraphicsLayer()
@@ -166,14 +168,20 @@ private fun Modifier.playerGlass(backdrop: Backdrop, shape: CornerBasedShape, pa
             val pad = ceil(radius * 3).toInt()
             val drawDensity = Density(density, fontScale)
             val sampleSize = IntSize(ceil(size.width).toInt() + pad * 2, ceil(size.height).toInt() + pad * 2)
-            layer.renderEffect = lens?.create(
-                size.width, size.height, pad.toFloat(), density,
-                cornerRadius = if (part == GlassPart.TimeBubble) 9.dp.toPx() else size.minDimension / 2f,
-                compactBlurDp = if (part == GlassPart.Rail) 10f else 2.5f
-            ) ?: BlurEffect(radius, radius, TileMode.Clamp)
+            layer.renderEffect = when {
+                glassOff -> null
+                lens != null -> lens.create(
+                    size.width, size.height, pad.toFloat(), density,
+                    cornerRadius = if (part == GlassPart.TimeBubble) 9.dp.toPx() else size.minDimension / 2f,
+                    compactBlurDp = if (blurOff) 0f else if (part == GlassPart.Rail) 10f else 2.5f
+                )
+                blurOff -> null
+                else -> BlurEffect(radius, radius, TileMode.Clamp)
+            }
             onDrawWithContent {
                 val position = coordinates
-                if (position != null && position.isAttached) {
+                if (!glassOff && position != null && position.isAttached) {
+                    com.auralis.music.windows.dev.PerformanceProfiler.count("effect.player_glass_record")
                     // Include the area around the chip so the artwork edge diffuses across it.
                     layer.record(drawDensity, layoutDirection, sampleSize) {
                         translate(pad.toFloat(), pad.toFloat()) {

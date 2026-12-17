@@ -336,7 +336,7 @@ internal fun SidebarLyricLine(text: String, active: Boolean, synced: Boolean, on
                 compositingStrategy = CompositingStrategy.Offscreen
                 this.alpha = alpha.value
                 val radius = blurAmount.value.toPx()
-                renderEffect = if (radius > .1f) BlurEffect(radius, radius, TileMode.Decal) else null
+                renderEffect = if (radius > .1f && !com.auralis.music.windows.dev.PerfFlags.off("blur")) BlurEffect(radius, radius, TileMode.Decal) else null
                 clip = false
             }.drawWithContent {
                 drawRect(Color.Transparent, blendMode = BlendMode.Clear)

@@ -47,9 +47,10 @@ private const val GLASS_SCALE = .33f
 internal fun Modifier.recordPopupGlass(source: PopupGlassSource): Modifier = this
     .onGloballyPositioned { source.origin = it.positionInWindow() }
     .drawWithContent {
-        if (source.users.intValue > 0) {
+        if (source.users.intValue > 0 && !com.auralis.music.windows.dev.PerfFlags.off("liquidglass")) {
             // Copy density: a mutable DrawScope must not be its own recorded layer's density.
             val copiedDensity = Density(density, fontScale)
+            com.auralis.music.windows.dev.PerformanceProfiler.count("effect.popup_source_record")
             source.layer.record(size.toIntSize()) {
                 val previousDensity = drawContext.density
                 drawContext.density = copiedDensity
@@ -180,14 +181,16 @@ internal fun Modifier.liquidPopupGlass(
     observeSourceFrames: Boolean = true,
     fallbackTintAlpha: Float = .68f
 ): Modifier {
+    val glassOff = com.auralis.music.windows.dev.PerfFlags.off("liquidglass")
+    val blurOff = com.auralis.music.windows.dev.PerfFlags.off("blur")
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
     val effect = remember { DockGlassEffect() }
     val rim = remember { LiquidGlassRim() }
     val cache = remember { RecordedGlassKey() }
     var localOrigin by remember { mutableStateOf(Offset.Zero) }
-    DisposableEffect(source, underlay, captureBackdrop) {
-        if (!captureBackdrop) {
+    DisposableEffect(source, underlay, captureBackdrop, glassOff) {
+        if (!captureBackdrop || glassOff) {
             onDispose {}
         } else {
             // Force a fresh backdrop sample if an existing surface becomes active again.
@@ -209,22 +212,26 @@ internal fun Modifier.liquidPopupGlass(
             val scale = if (Vitro.enabled && size.minDimension <= 64.dp.toPx()) 1f else if (frosted) .5f else glassScale
             val padding = 54.dp.toPx() * scale
             val copiedDensity = Density(density, fontScale)
-            layer.renderEffect = if (frosted && !Vitro.enabled) androidx.compose.ui.graphics.BlurEffect(24.dp.toPx() * scale, 24.dp.toPx() * scale)
-                else effect.create(size.width * scale, size.height * scale, padding, density * scale,
-                    cornerRadius.toPx() * scale, blurDp = blurDp, lensHeightDp = lensHeightDp, lensAmountDp = lensAmountDp,
+            val effectiveBlurDp = if (blurOff) 0f else blurDp
+            layer.renderEffect = when {
+                glassOff -> null
+                frosted && !Vitro.enabled -> if (blurOff) null else androidx.compose.ui.graphics.BlurEffect(24.dp.toPx() * scale, 24.dp.toPx() * scale)
+                else -> effect.create(size.width * scale, size.height * scale, padding, density * scale,
+                    cornerRadius.toPx() * scale, blurDp = effectiveBlurDp, lensHeightDp = lensHeightDp, lensAmountDp = lensAmountDp,
                     lensBand = lensBand, chromaticAberration = chromaticAberration)
+            }
             cache.recorded = false
             onDrawWithContent {
                 val srcFrame = when {
-                    !captureBackdrop -> cache.sourceFrame
+                    glassOff || !captureBackdrop -> cache.sourceFrame
                     observeSourceFrames -> source?.frame?.longValue ?: 0L
                     else -> source?.counter?.get() ?: 0L
                 }
-                val uFrame = if (captureBackdrop) (underlay?.frame?.longValue ?: 0L) else cache.underlayFrame
-                val captured = source?.ready?.value == true
-                val canReuseCached = !captureBackdrop && cache.recorded
-                val hasUnderlay = underlay?.ready?.value == true
-                if ((captured && captureBackdrop) || canReuseCached) {
+                val uFrame = if (captureBackdrop && !glassOff) (underlay?.frame?.longValue ?: 0L) else cache.underlayFrame
+                val captured = !glassOff && source?.ready?.value == true
+                val canReuseCached = !glassOff && !captureBackdrop && cache.recorded
+                val hasUnderlay = !glassOff && underlay?.ready?.value == true
+                if (!glassOff && ((captured && captureBackdrop) || canReuseCached)) {
                     val targetW = (size.width * scale + padding * 2).toInt()
                     val targetH = (size.height * scale + padding * 2).toInt()
                     val x = if (captured) localOrigin.x - source!!.origin.x else cache.relX
@@ -236,6 +243,7 @@ internal fun Modifier.liquidPopupGlass(
                             tint.value, backdropBase.value, underlayTint.value
                         )
                     ) {
+                        com.auralis.music.windows.dev.PerformanceProfiler.count("effect.liquid_popup_record")
                         layer.record(copiedDensity, layoutDirection, IntSize(targetW, targetH)) {
                             if (hasUnderlay) {
                                 drawContext.canvas.save()
@@ -266,9 +274,9 @@ internal fun Modifier.liquidPopupGlass(
                 } else if (backdropBase.alpha > 0f) {
                     drawRect(backdropBase)
                 }
-                drawRect(tint.copy(alpha = if ((captured && captureBackdrop) || canReuseCached) tint.alpha else fallbackTintAlpha))
+                drawRect(tint.copy(alpha = if (!glassOff && ((captured && captureBackdrop) || canReuseCached)) tint.alpha else fallbackTintAlpha))
                 drawContent()
-                if (!frosted) rim.draw(
+                if (!frosted && !glassOff) rim.draw(
                     drawContext.canvas.nativeCanvas,
                     size.width,
                     size.height,

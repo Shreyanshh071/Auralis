@@ -123,6 +123,9 @@ fun AuralisDesktopApp(
     isTextInputActive: () -> Boolean = { false },
     selfTest: SelfTest? = null,
     onSelfTestDone: (Boolean) -> Unit = {},
+    perfProbe: com.auralis.music.windows.dev.PerfProbe? = null,
+    windowReadyForProbe: Boolean = true,
+    onPerfProbeDone: () -> Unit = {},
     /** Discord status through the desktop Discord app; null when unavailable. */
     discordControl: com.auralis.music.ui.settings.DiscordControl? = null,
     listeningStats: com.auralis.music.desktop.library.DesktopListeningStats,
@@ -245,7 +248,10 @@ fun AuralisDesktopApp(
             com.auralis.music.data.playlistsync.SyncService.YOUTUBE to youtubeLibrary.playlistSyncRemote(),
             com.auralis.music.data.playlistsync.SyncService.SPOTIFY to com.auralis.music.data.playlistsync.SpotifyPlaylistSync()))
     }
-    androidx.compose.runtime.LaunchedEffect(playlistSync) { playlistSync.start(scope) }
+    androidx.compose.runtime.LaunchedEffect(playlistSync) {
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
+        playlistSync.start(scope)
+    }
     val youtubeState by youtubeLibrary.state.collectAsState()
     val youtubeSessionRevision by com.auralis.music.data.network.YouTubeSession.revision.collectAsState()
     androidx.compose.runtime.LaunchedEffect(youtubeSessionRevision) { youtubeLibrary.refresh() }
@@ -290,7 +296,10 @@ fun AuralisDesktopApp(
         }
     }
     val tasteReleases = remember { com.auralis.music.windows.home.TasteReleases(listeningStats, backgroundSearch) }
-    androidx.compose.runtime.LaunchedEffect(tasteReleases) { tasteReleases.collect() }
+    androidx.compose.runtime.LaunchedEffect(tasteReleases) {
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
+        tasteReleases.collect()
+    }
     val tasteShelf by tasteReleases.shelf.collectAsState()
     // Quick picks: most played in the last 30 days (all time when that's too few), by plays then time.
     val allListens by com.auralis.music.windows.library.musicListens(listeningStats)
@@ -305,6 +314,7 @@ fun AuralisDesktopApp(
             portraits::musicArtists, portraits::localPhoto)
     }
     androidx.compose.runtime.LaunchedEffect(topArtistCandidates.map { it.name }) {
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
         topArtistCandidates.forEach { stat ->
             val name = stat.name
             artistLookup.cached(name)?.let { artistLookups[name] = it }
@@ -483,6 +493,7 @@ fun AuralisDesktopApp(
     // the title bar's refresh pulls again.
     androidx.compose.runtime.LaunchedEffect(accountState.profile?.uid, refreshTick) {
         if (accountState.profile?.uid.isNullOrBlank()) return@LaunchedEffect
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup") && refreshTick == 0) kotlinx.coroutines.delay(90_000L)
         account.syncCloudLibrary(library, listeningStats, history)
         libraryViewModel.refresh()
         // On the account's own scope: this effect restarts often, and a cancelled run synced nothing.
@@ -513,6 +524,7 @@ fun AuralisDesktopApp(
     // every 15 minutes, because every check there is a billed read for every running desktop.
     androidx.compose.runtime.LaunchedEffect(accountState.profile?.uid) {
         if (accountState.profile?.uid.isNullOrBlank()) return@LaunchedEffect
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
         account.onLibraryChanged = { update ->
             if (account.syncCloudLibrary(library, listeningStats, history, update)) libraryViewModel.refresh()
         }
@@ -589,33 +601,40 @@ fun AuralisDesktopApp(
     }
     androidx.compose.runtime.LaunchedEffect(fullPlayerVisible, reducedMotion) {
         val end = if (fullPlayerVisible) 1f else 0f
-        if (fullPlayerVisible) {
-            onPlayerFullscreen(true)
-            // animateTo takes its first timestamp on the next display frame.
-        }
-        if (fullPlayerVisible && playerPull.displaced) playerPull.restore(scope, reducedMotion)
-        if (reducedMotion || playerProgress.value == end) {
-            playerProgress.snapTo(end)
-        } else {
-            settledPlayerOpen = null
-            val spec = when {
-                !fullPlayerVisible -> PlayerCloseSpec
-                playerProgress.value > 0f -> PlayerReopenSpec
-                else -> PlayerOpenSpec
+        val spanName = if (fullPlayerVisible) "player_open" else "player_close"
+        val needSpan = !reducedMotion && playerProgress.value != end
+        if (needSpan) com.auralis.music.windows.dev.PerformanceProfiler.beginSpan(spanName)
+        try {
+            if (fullPlayerVisible) {
+                onPlayerFullscreen(true)
+                // animateTo takes its first timestamp on the next display frame.
             }
-            runDesktopTransition(appearance.highRefreshRate, limitFrameGaps = true, maxFrameNanos = PlayerFrameLimitNanos) {
-                playerProgress.animateTo(end, spec)
+            if (fullPlayerVisible && playerPull.displaced) playerPull.restore(scope, reducedMotion)
+            if (reducedMotion || playerProgress.value == end) {
+                playerProgress.snapTo(end)
+            } else {
+                settledPlayerOpen = null
+                val spec = when {
+                    !fullPlayerVisible -> PlayerCloseSpec
+                    playerProgress.value > 0f -> PlayerReopenSpec
+                    else -> PlayerOpenSpec
+                }
+                runDesktopTransition(appearance.highRefreshRate, limitFrameGaps = true, maxFrameNanos = PlayerFrameLimitNanos) {
+                    playerProgress.animateTo(end, spec)
+                }
+                // Give the collapsed frame a draw pass before the native window changes size.
+                if (!fullPlayerVisible) androidx.compose.runtime.withFrameNanos { }
             }
-            // Give the collapsed frame a draw pass before the native window changes size.
-            if (!fullPlayerVisible) androidx.compose.runtime.withFrameNanos { }
+            if (!fullPlayerVisible) {
+                playerPull.move(0f)
+                lyricsOrigin = null
+                onPlayerFullscreen(false)
+                if (!reducedMotion && movingPlayer) androidx.compose.runtime.withFrameNanos { }
+            }
+            settledPlayerOpen = fullPlayerVisible
+        } finally {
+            if (needSpan) com.auralis.music.windows.dev.PerformanceProfiler.endSpan(spanName)
         }
-        if (!fullPlayerVisible) {
-            playerPull.move(0f)
-            lyricsOrigin = null
-            onPlayerFullscreen(false)
-            if (!reducedMotion && movingPlayer) androidx.compose.runtime.withFrameNanos { }
-        }
-        settledPlayerOpen = fullPlayerVisible
     }
     var retainedStageChoice by remember { mutableStateOf<com.auralis.music.windows.player.StagePlaybackChoice?>(null) }
     // Measure the first song's player once while Home is idle. The unplaced
@@ -751,6 +770,38 @@ fun AuralisDesktopApp(
     var leftSidebarWidth by remember { mutableStateOf(initialSidebars.left) }
     var rightSidebarWidth by remember { mutableStateOf(initialSidebars.right) }
     var leftCollapsed by remember { mutableStateOf(initialSidebars.leftCollapsed) }
+    val probeLeftSettledRef = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+    val probeLeftTargetRef = remember { java.util.concurrent.atomic.AtomicBoolean(initialSidebars.leftCollapsed) }
+    val latestWindowReady = androidx.compose.runtime.rememberUpdatedState(windowReadyForProbe)
+    val latestSettledOpen = androidx.compose.runtime.rememberUpdatedState(settledPlayerOpen)
+    if (perfProbe != null) {
+        androidx.compose.runtime.LaunchedEffect(perfProbe) {
+            perfProbe.run(object : com.auralis.music.windows.dev.PerfProbe.Driver {
+                override fun isWindowVisibleAndReady(): Boolean = latestWindowReady.value
+                override fun setPlayerOpen(open: Boolean) { showPlayer = open }
+                override fun isPlayerSettled(open: Boolean): Boolean =
+                    latestSettledOpen.value == open && showPlayer == open
+                override fun isLeftSidebarCollapsed(): Boolean = leftCollapsed
+                override fun setLeftSidebarCollapsed(collapsed: Boolean) {
+                    probeLeftTargetRef.set(collapsed)
+                    probeLeftSettledRef.set(false)
+                    leftCollapsed = collapsed
+                }
+                override fun isLeftSidebarSettled(): Boolean = probeLeftSettledRef.get()
+                override fun isPlaying(): Boolean =
+                    playback?.state?.value == com.auralis.music.desktop.playback.VlcAudioPlayer.State.PLAYING
+                override fun startPlaybackIfPossible() {
+                    val pb = playback ?: return
+                    if (pb.state.value != com.auralis.music.desktop.playback.VlcAudioPlayer.State.PLAYING &&
+                        pb.queue.value.current != null
+                    ) {
+                        pb.togglePlayPause()
+                    }
+                }
+            })
+            onPerfProbeDone()
+        }
+    }
     val navigationScroll = androidx.compose.foundation.rememberScrollState()
     // The right panel shows Now playing, or lyrics / the queue from the player bar's buttons.
     var sidePanel by remember { mutableStateOf(com.auralis.music.windows.player.SidePanel.NOW_PLAYING) }
@@ -960,7 +1011,7 @@ fun AuralisDesktopApp(
         // its translucent surface. No screenshot/readback is needed to open the dialog.
         // The hand cursor over anything clickable (each control reports its hover; see HandCursor).
         Surface(modifier = Modifier.fillMaxSize().handCursorRoot().then(
-            if (showSignIn) Modifier.blur(18.dp) else Modifier
+            if (showSignIn && !com.auralis.music.windows.dev.PerfFlags.off("blur")) Modifier.blur(18.dp) else Modifier
         ), color = MaterialTheme.colorScheme.background) {
             val windowVisualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
             val windowCovered by com.auralis.music.windows.media.WindowOcclusion.covered
@@ -1054,7 +1105,7 @@ fun AuralisDesktopApp(
                     refreshing = browse.top == null && destination == DesktopDestination.HOME && (homeRefreshing || homeViewRefreshing)
                 ))
                 }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (showYouTubeAccounts) Modifier.blur(18.dp) else Modifier)) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (showYouTubeAccounts && !com.auralis.music.windows.dev.PerfFlags.off("blur")) Modifier.blur(18.dp) else Modifier)) {
                   val showNowPlaying = queue?.current != null && playback != null && lyrics != null
                   val leftTarget = if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, 320f)
                   val rightLimit = nowPlayingWidthLimit(maxWidth.value, maxHeight.value, leftTarget)
@@ -1064,8 +1115,16 @@ fun AuralisDesktopApp(
                   val leftLimit = (maxWidth.value - rightTarget.value - 360f - 12f).coerceIn(180f, 320f)
                   val windowSize = maxWidth to maxHeight
                   val leftWidth = (if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, leftLimit)).dp
-                  val leftDisplay = animatedSidebarWidth(leftWidth, windowSize, reducedMotion)
+                  val leftDisplay = animatedSidebarWidth(leftWidth, windowSize, reducedMotion, spanPrefix = "left_sidebar")
                   val rightDisplay = animatedSidebarWidth(rightTarget, windowSize, reducedMotion)
+                  val latestLeftWidth = androidx.compose.runtime.rememberUpdatedState(leftWidth)
+                  androidx.compose.runtime.LaunchedEffect(leftDisplay) {
+                      androidx.compose.runtime.snapshotFlow {
+                          !leftDisplay.moving &&
+                              leftDisplay.settledAt(latestLeftWidth.value) &&
+                              leftCollapsed == probeLeftTargetRef.get()
+                      }.collect { settled -> probeLeftSettledRef.set(settled) }
+                  }
                   androidx.compose.runtime.LaunchedEffect(leftDisplay, rightDisplay) {
                       try {
                           androidx.compose.runtime.snapshotFlow { leftDisplay.moving || rightDisplay.moving }

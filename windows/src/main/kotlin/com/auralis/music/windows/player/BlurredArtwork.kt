@@ -80,13 +80,14 @@ internal fun decodeArtwork(url: String, blurFraction: Float = 0f): ImageBitmap? 
     artworkBytes(url)?.let { renderArtwork(it, blurFraction) }
 
 internal suspend fun loadBlurredArtwork(artwork: String, blurFraction: Float): ImageBitmap? {
-    val key = blurredKey(artwork, blurFraction)
+    val effectiveBlur = if (com.auralis.music.windows.dev.PerfFlags.off("blur")) 0f else blurFraction
+    val key = blurredKey(artwork, effectiveBlur)
     blurredCache[key]?.let { return it }
     return blurLocks[key.hashCode().and(Int.MAX_VALUE) % blurLocks.size].withLock {
         blurredCache[key]?.let { return@withLock it }
         val bytes = withContext(Dispatchers.IO) { artworkBytes(auraTextureKey(artwork)) } ?: return@withLock null
         withContext(DesktopCaches.artworkDecoders) {
-            renderArtwork(bytes, blurFraction)?.also { blurredCache[key] = it }
+            renderArtwork(bytes, effectiveBlur)?.also { blurredCache[key] = it }
         }
     }
 }
@@ -94,13 +95,14 @@ internal suspend fun loadBlurredArtwork(artwork: String, blurFraction: Float): I
 /** The blurred artwork, keeping the previous one until a new one is ready (no flash between songs). */
 @Composable
 internal fun rememberBlurredArtwork(artwork: String?, blurFraction: Float): State<ImageBitmap?> {
-    val cached = remember { mutableStateOf(artwork?.let { blurredCache[blurredKey(it, blurFraction)] }) }
-    LaunchedEffect(artwork, blurFraction) {
+    val effectiveBlur = if (com.auralis.music.windows.dev.PerfFlags.off("blur")) 0f else blurFraction
+    val cached = remember { mutableStateOf(artwork?.let { blurredCache[blurredKey(it, effectiveBlur)] }) }
+    LaunchedEffect(artwork, effectiveBlur) {
         if (artwork == null) cached.value = null
         else {
             var attempt = 0
             while (true) {
-                val loaded = loadBlurredArtwork(artwork, blurFraction)
+                val loaded = loadBlurredArtwork(artwork, effectiveBlur)
                 if (loaded != null) { cached.value = loaded; break }
                 kotlinx.coroutines.delay(minOf(30_000L, 1000L shl attempt.coerceAtMost(5)))
                 attempt++

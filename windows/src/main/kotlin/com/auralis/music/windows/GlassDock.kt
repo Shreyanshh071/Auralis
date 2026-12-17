@@ -106,15 +106,19 @@ internal fun GlassDock(
             }
             .onGloballyPositioned { coordinates = it }
             .drawWithCache {
+                val dockOff = com.auralis.music.windows.dev.PerfFlags.off("dockglass") ||
+                    com.auralis.music.windows.dev.PerfFlags.off("liquidglass")
+                val blurOff = com.auralis.music.windows.dev.PerfFlags.off("blur")
                 val padding = 54.dp.toPx()
                 val glassDensity = androidx.compose.ui.unit.Density(density, fontScale)
-                glassLayer.renderEffect = if (com.auralis.music.windows.dev.PerfFlags.off("dockglass")) null
+                glassLayer.renderEffect = if (dockOff) null
                     else glassEffect.create(size.width, size.height, padding, density,
-                        cornerRadius = 30.dp.toPx(), blurDp = 6.5f, lensHeightDp = 24f,
+                        cornerRadius = 30.dp.toPx(), blurDp = if (blurOff) 0f else 6.5f, lensHeightDp = 24f,
                         lensAmountDp = 36f, lensBand = .48f, chromaticAberration = 0f)
                 onDrawWithContent {
                     // Record only the page, with blur overscan: never blur icons or sample the dock itself.
-                    if (backdrop != null) {
+                    if (backdrop != null && !dockOff) {
+                        com.auralis.music.windows.dev.PerformanceProfiler.count("effect.dock_glass_record")
                         glassLayer.record(glassDensity, layoutDirection, IntSize((size.width + padding * 2).toInt(), (size.height + padding * 2).toInt())) {
                             drawContext.canvas.translate(padding, padding)
                             with(backdrop) { drawBackdrop(glassDensity, coordinates) {
@@ -137,7 +141,7 @@ internal fun GlassDock(
                         listOf(Color.White.copy(alpha = glow), Color.Transparent), center = pointer, radius = size.minDimension * 1.6f),
                         blendMode = BlendMode.Plus)
                     drawContent()
-                    rim.draw(drawContext.canvas.nativeCanvas, size.width, size.height, 30.dp.toPx(), density,
+                    if (!dockOff) rim.draw(drawContext.canvas.nativeCanvas, size.width, size.height, 30.dp.toPx(), density,
                         alpha = .55f, falloff = 1.8f, clipInside = true)
                 }
             }

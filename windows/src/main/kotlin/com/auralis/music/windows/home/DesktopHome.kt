@@ -98,7 +98,10 @@ internal fun DesktopHome(
     val remoteState by remote.state.collectAsState()
     val youtubeSessionRevision by com.auralis.music.data.network.YouTubeSession.revision.collectAsState()
     val languageChanges by com.auralis.music.data.network.ContentSettingsSource.languageChanges.collectAsState()
-    LaunchedEffect(youtubeSessionRevision) { remote.refresh() }
+    LaunchedEffect(youtubeSessionRevision) {
+        if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
+        remote.refresh()
+    }
     LaunchedEffect(languageChanges) { if (languageChanges > 0) remote.refresh() }
     // The title bar's Refresh used to rebuild the whole page; the YouTube feed (this page's own
     // DesktopRemoteHome) is what a signed-in Home shows, so it is reloaded here, in place.

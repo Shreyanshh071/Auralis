@@ -58,17 +58,21 @@ internal fun NowPlayingSidebar(playback: DesktopPlaybackController, lyrics: Desk
         SidebarCreditsCard(track, library, onOpenArtist, cardModifier, credits)
         SidebarNextInQueueCard(playback, onOpenQueue, cardModifier)
     }, onExpandFromLyrics = onExpandFromLyrics) {
-        val state by lyrics.state.collectAsState()
-        val playerState by playback.state.collectAsState()
-        val remote by playback.connectRemote.collectAsState()
-        val position = com.auralis.music.ui.lyrics.rememberLyricsClock(playback.clock,
-            enabled = remote?.playing ?: (playerState == VlcAudioPlayer.State.PLAYING),
-            fallbackPositionMs = rememberShownPosition(playback, remote))
-        key(track.id) {
-            if (state.lyrics == null && state.isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White.copy(alpha = .7f), modifier = Modifier.size(24.dp))
-            } else SidebarLyricsView(state.lyrics, position, playback::seekTo, track.duration * 1000L,
-                lineGap = 4.dp, followAnchorFraction = .50f, introAnchorFraction = .12f)
+        if (com.auralis.music.windows.dev.PerfFlags.off("lyrics")) {
+            Box(Modifier.fillMaxSize())
+        } else {
+            val state by lyrics.state.collectAsState()
+            val playerState by playback.state.collectAsState()
+            val remote by playback.connectRemote.collectAsState()
+            val position = com.auralis.music.ui.lyrics.rememberLyricsClock(playback.clock,
+                enabled = remote?.playing ?: (playerState == VlcAudioPlayer.State.PLAYING),
+                fallbackPositionMs = rememberShownPosition(playback, remote))
+            key(track.id) {
+                if (state.lyrics == null && state.isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = .7f), modifier = Modifier.size(24.dp))
+                } else SidebarLyricsView(state.lyrics, position, playback::seekTo, track.duration * 1000L,
+                    lineGap = 4.dp, followAnchorFraction = .50f, introAnchorFraction = .12f)
+            }
         }
     }
 }
@@ -188,7 +192,7 @@ internal fun SidebarLyricsCard(
                 LyricsCardButton(onToggle, Icons.Default.KeyboardArrowUp,
                     if (collapsed) "Show lyrics" else "Collapse lyrics") { 180f * (1f - reveal.value) }
             }
-            if (!collapsed || visible) {
+            if ((!collapsed || visible) && !com.auralis.music.windows.dev.PerfFlags.off("lyrics")) {
                 Box(Modifier.fillMaxWidth().height(contentHeight).clipToBounds().then(com.auralis.music.windows.dev.perfSkip("lyrics")).graphicsLayer { alpha = reveal.value }) {
                     lyricContent()
                 }

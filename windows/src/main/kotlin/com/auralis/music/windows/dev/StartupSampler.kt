@@ -274,15 +274,23 @@ internal fun timedLayout(name: String): androidx.compose.ui.Modifier =
  */
 internal object PerfFlags {
     private val off: Set<String> = runCatching {
-        File(com.auralis.music.util.desktopAppDataDir(), "perf-off").takeIf { it.isFile }?.readText()
-            ?.split(Regex("[ ,\t\r\n]+"))?.filter { it.isNotBlank() }?.map { it.lowercase() }?.toSet()
+        val fileFlags = File(com.auralis.music.util.desktopAppDataDir(), "perf-off").takeIf { it.isFile }?.readText()
+            ?.split(Regex("[ ,\t\r\n]+"))?.filter { it.isNotBlank() }?.map { it.lowercase() }.orEmpty()
+        val propFlags = System.getProperty("auralis.perfOff").orEmpty()
+            .split(Regex("[ ,\t\r\n]+")).filter { it.isNotBlank() }.map { it.lowercase() }
+        (fileFlags + propFlags).toSet()
     }.getOrNull().orEmpty().also { if (it.isNotEmpty()) Log.i("PerfFlags", "Effects off for measurement: $it") }
     private val experimentOff = androidx.compose.runtime.mutableStateOf(emptySet<String>())
 
-    fun off(effect: String) = effect in off || effect in experimentOff.value
+    fun off(effect: String): Boolean {
+        val key = effect.lowercase()
+        return key in off || key in experimentOff.value
+    }
+
+    fun activeList(): List<String> = (off + experimentOff.value).sorted()
 
     /** Set by [GpuExperiment] on the UI thread. */
-    fun experiment(effects: String) { experimentOff.value = effects.split(',').filter { it.isNotBlank() }.toSet() }
+    fun experiment(effects: String) { experimentOff.value = effects.split(',').filter { it.isNotBlank() }.map { it.lowercase() }.toSet() }
 }
 
 /** Leaves out the drawing of what it wraps while [PerfFlags] has [name] off (layout stays). */
