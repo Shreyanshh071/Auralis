@@ -75,6 +75,9 @@ fun main(args: Array<String>) {
     args.firstOrNull { it.startsWith("--render-api=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
         System.setProperty("skiko.renderApi", it)
     }
+    args.firstOrNull { it.startsWith("--render-quality=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.renderQuality", it)
+    }
     args.firstOrNull { it.startsWith("--perf-off=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
         System.setProperty("auralis.perfOff", it)
     }
@@ -1081,6 +1084,7 @@ fun main(args: Array<String>) {
                 java.awt.EventQueue.invokeLater {
                     Log.i(TAG, "Rendering with ${runCatching { window.renderApi }.getOrNull()}")
                     com.auralis.music.windows.dev.installRenderTiming(window, dataDir)
+                    com.auralis.music.windows.AdaptiveRenderQuality.attachWindow(window)
                     com.auralis.music.windows.dev.PerformanceProfiler.attachWindow(window, window.windowHandle)
                 }
                 window.addComponentListener(object : java.awt.event.ComponentAdapter() {

@@ -164,12 +164,15 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
     val anchor = remember { mutableFloatStateOf(0f) }
     val fast = remember { mutableFloatStateOf(0f) }
     val slow = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(active) {
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
+    LaunchedEffect(active, quality.meshTickMs) {
         if (!active) return@LaunchedEffect
         var prev = withFrameNanos { it }
         while (true) {
+            val tickMs = quality.meshTickMs
+            if (tickMs > 0L) kotlinx.coroutines.delay(tickMs - System.currentTimeMillis() % tickMs)
             val now = withFrameNanos { it }
-            val dtSec = ((now - prev).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+            val dtSec = ((now - prev).coerceIn(0L, 120_000_000L)) / 1_000_000_000f
             prev = now
             anchor.floatValue = (anchor.floatValue - dtSec * (360f / 80f)) % 360f
             fast.floatValue = (fast.floatValue + dtSec * (360f / 40f)) % 360f
@@ -183,9 +186,9 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
         Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.7f; scaleY = 1.7f }) {
             // Drawn at half size and scaled up: three full-window blurs per frame are costly.
             Box(Modifier.align(Alignment.Center).fillMaxSize(.5f).graphicsLayer { scaleX = 2f; scaleY = 2f }) {
-                MeshLayer(url, saturate, anchor, 25, Alignment.Center, 1f)
-                MeshLayer(url, saturate, fast, 30, Alignment.TopStart, .6f)
-                MeshLayer(url, saturate, slow, 30, Alignment.BottomEnd, .5f)
+                MeshLayer(url, saturate, anchor, (25f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.Center, 1f)
+                MeshLayer(url, saturate, fast, (30f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.TopStart, .6f)
+                MeshLayer(url, saturate, slow, (30f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.BottomEnd, .5f)
             }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .2f)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .25f)))))

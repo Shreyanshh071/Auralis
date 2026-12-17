@@ -184,6 +184,7 @@ internal fun Modifier.liquidPopupGlass(
 ): Modifier {
     val glassOff = com.auralis.music.windows.dev.PerfFlags.off("liquidglass")
     val blurOff = com.auralis.music.windows.dev.PerfFlags.off("blur")
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
     val shape = RoundedCornerShape(cornerRadius)
     val layer = rememberGraphicsLayer()
     val effect = remember { DockGlassEffect() }
@@ -210,13 +211,18 @@ internal fun Modifier.liquidPopupGlass(
         ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f)).clip(shape)
         .onGloballyPositioned { localOrigin = it.positionInWindow() }
         .drawWithCache {
-            val scale = if (Vitro.enabled && size.minDimension <= 64.dp.toPx()) 1f else if (frosted) .5f else glassScale
+            val scale = if (Vitro.enabled && size.minDimension <= 64.dp.toPx()) 1f
+            else if (frosted) .5f * quality.liquidGlassScaleRatio
+            else glassScale * quality.liquidGlassScaleRatio
             val padding = 54.dp.toPx() * scale
             val copiedDensity = Density(density, fontScale)
-            val effectiveBlurDp = if (blurOff) 0f else blurDp
+            val effectiveBlurDp = if (blurOff) 0f else blurDp * quality.blurScale
             layer.renderEffect = when {
                 glassOff -> null
-                frosted && !Vitro.enabled -> if (blurOff) null else androidx.compose.ui.graphics.BlurEffect(24.dp.toPx() * scale, 24.dp.toPx() * scale)
+                frosted && !Vitro.enabled -> if (blurOff) null else androidx.compose.ui.graphics.BlurEffect(
+                    24.dp.toPx() * scale * quality.blurScale,
+                    24.dp.toPx() * scale * quality.blurScale
+                )
                 else -> effect.create(size.width * scale, size.height * scale, padding, density * scale,
                     cornerRadius.toPx() * scale, blurDp = effectiveBlurDp, lensHeightDp = lensHeightDp, lensAmountDp = lensAmountDp,
                     lensBand = lensBand, chromaticAberration = chromaticAberration)

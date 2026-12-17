@@ -231,8 +231,11 @@ internal fun WinterAppSnowOverlay(
 ) {
     if (reducedMotion || com.auralis.music.windows.dev.PerfFlags.off("snow")) return
     val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
-    val timeSeconds = rememberWinterSnowClock(animate = active, paused = transientPaused)
-    val flakes = remember(flakeCount) { createSnowFlakes(flakeCount, appWide = true) }
+    val covered = com.auralis.music.windows.media.WindowOcclusion.covered.value
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
+    val effectiveFlakeCount = (flakeCount * quality.snowFlakeScale).roundToInt().coerceAtLeast(1)
+    val timeSeconds = rememberWinterSnowClock(animate = active && !covered, paused = transientPaused, tickMs = quality.snowTickMs)
+    val flakes = remember(effectiveFlakeCount) { createSnowFlakes(effectiveFlakeCount, appWide = true) }
 
     Spacer(
         modifier = modifier.graphicsLayer {}.drawWithCache {
@@ -268,10 +271,15 @@ internal fun WinterDockSnowOverlay(
     modifier: Modifier = Modifier,
 ) {
     val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    val covered = com.auralis.music.windows.media.WindowOcclusion.covered.value
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
     val snowEnabled = showFallingSnow && !com.auralis.music.windows.dev.PerfFlags.off("snow")
-    val timeSeconds = if (snowEnabled) rememberWinterSnowClock(animate = active && !reducedMotion, paused = transientPaused) else null
-    val flakes = remember(flakeCount, snowEnabled) {
-        if (snowEnabled) createSnowFlakes(flakeCount, appWide = false) else emptyList()
+    val effectiveFlakeCount = (flakeCount * quality.snowFlakeScale).roundToInt().coerceAtLeast(1)
+    val timeSeconds = if (snowEnabled) {
+        rememberWinterSnowClock(animate = active && !reducedMotion && !covered, paused = transientPaused, tickMs = quality.snowTickMs)
+    } else null
+    val flakes = remember(effectiveFlakeCount, snowEnabled) {
+        if (snowEnabled) createSnowFlakes(effectiveFlakeCount, appWide = false) else emptyList()
     }
 
     Spacer(
@@ -341,22 +349,24 @@ internal fun WinterDockSnowOverlay(
 @Composable
 private fun rememberWinterSnowClock(
     animate: Boolean,
-    paused: State<Boolean> = remember { mutableStateOf(false) }
+    paused: State<Boolean> = remember { mutableStateOf(false) },
+    tickMs: Long = SNOW_TICK_MS,
 ): State<Float> {
     val time = remember { mutableFloatStateOf(1.4f) }
-    LaunchedEffect(animate, paused) {
+    LaunchedEffect(animate, paused, tickMs) {
         if (!animate) return@LaunchedEffect
+        val cadenceMs = tickMs.coerceAtLeast(SNOW_TICK_MS)
         var prevNanos = 0L
         while (true) {
             if (paused.value) {
                 prevNanos = 0L
                 snapshotFlow { paused.value }.first { !it }
             }
-            delay(SNOW_TICK_MS - System.currentTimeMillis() % SNOW_TICK_MS)
+            delay(cadenceMs - System.currentTimeMillis() % cadenceMs)
             if (paused.value) continue
             withFrameNanos { now ->
                 if (prevNanos != 0L) {
-                    val dt = ((now - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dt = ((now - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     time.floatValue += dt
                 }
                 prevNanos = now
