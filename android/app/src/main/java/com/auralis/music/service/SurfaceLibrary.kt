@@ -3,6 +3,7 @@ package com.auralis.music.service
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.room.withTransaction
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -111,6 +112,13 @@ internal class SurfaceLibrary(context: Context) {
     suspend fun recentSearches() = search.getRecentSearchQueries().first().take(20)
     suspend fun recordSearch(query: String) { if (query.isNotBlank()) search.recordSearchQuery(query.trim()) }
 
+    suspend fun quickAdd(id: String, track: Track): Boolean = db.withTransaction {
+        if (playlists().none { it.id == id }) return@withTransaction false
+        com.auralis.music.data.repository.LibraryRepositoryImpl(
+            db.trackDao(), db.playlistDao(), db.libraryDao()
+        ).addTrackToPlaylist(id, track)
+    }
+
     suspend fun playlists() = db.playlistDao().getAllPlaylistsFlow().first()
     suspend fun find(query: String): List<Track> = if (query.isBlank()) emptyList() else search.searchSongs(query.trim())
     suspend fun carSearch(query: String): List<Track> {
@@ -131,6 +139,7 @@ internal class SurfaceLibrary(context: Context) {
     companion object {
         const val RECENT_SEARCHES = "auralis_recent_searches"
         const val RECENT_SEARCH_PREFIX = "auralis_recent_search:"
+        const val PIN_PREFIX = "auralis_pin:"
         const val QUICK_PICKS = "auralis_quick_picks"
         const val ARTISTS = "auralis_artists"
         const val ALBUMS = "auralis_albums"

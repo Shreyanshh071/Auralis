@@ -17,7 +17,7 @@ internal fun matchingDownloads(tracks: List<Track>, query: String): List<Track> 
     }.sortedByDescending { it.title.equals(query.trim(), ignoreCase = true) }
 }
 
-internal data class BrowseSelection(val queue: List<Track>, val index: Int) {
+internal data class BrowseSelection(val queue: List<Track>, val index: Int, val allowAutoplay: Boolean = true, val shuffle: Boolean? = null) {
     val track get() = queue[index]
 }
 
