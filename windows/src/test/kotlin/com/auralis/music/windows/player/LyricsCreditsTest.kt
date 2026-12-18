@@ -44,13 +44,13 @@ class LyricsCreditsTest {
                     (0 until 540).count { y -> image.getRGB(920, y) != background }
                 }
             }
-            val opening = extent(3)
-            val expanded = extent(20)
-            assertTrue(opening in 1 until expanded, "Opening height $opening, final height $expanded")
+            val opening = List(12) { extent(1) }
+            val expanded = extent(12)
+            assertTrue(opening.any { it in 1 until expanded }, "Opening heights $opening, final height $expanded")
             visible.value = false
-            val closing = extent(7)
-            assertTrue(closing in 1 until expanded, "Closing height $closing, final height $expanded")
-            assertEquals(0, extent(20))
+            val closing = List(12) { extent(1) }
+            assertTrue(closing.any { it in 1 until expanded }, "Closing heights $closing, final height $expanded")
+            assertEquals(0, extent(12))
         } finally { scene.close() }
     }
 

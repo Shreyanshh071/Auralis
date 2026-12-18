@@ -5,7 +5,7 @@
   <br />
 
   <a href="https://github.com/Shreyanshh071/Auralis/releases/latest"><img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" height="42" alt="Download for Android" /></a>
-  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.4"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" height="42" alt="Download for Windows" /></a>
+  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.5"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" height="42" alt="Download for Windows" /></a>
   <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos"><img src="https://img.shields.io/badge/Download-macOS%20(beta)-111111?style=for-the-badge&logo=apple&logoColor=white" height="42" alt="Download for macOS" /></a>
   <br />
   <a href="https://discord.gg/nPUZBWcyuQ"><img src="https://img.shields.io/badge/Join%20the-Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="42" alt="Join the Auralis Discord" /></a>
@@ -65,7 +65,7 @@ Auralis brings syllable-synced lyrics from 14 sources to Android, Windows and ma
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
 | **Android** | [Auralis-v1.1.4.5-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/download/v1.1.4.5/Auralis-v1.1.4.5-universal.apk) | Android 7.0+ · [Release notes](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.5) |
-| **Windows** | [Auralis-1.0.4.msi](https://github.com/Shreyanshh071/Auralis/releases/download/windows-v1.0.4/Auralis-1.0.4.msi) | Installer · updates itself from Settings → Updates |
+| **Windows** | [Auralis-1.0.5.msi](https://github.com/Shreyanshh071/Auralis/releases/download/windows-v1.0.5/Auralis-1.0.5.msi) | Installer · updates itself from Settings → Updates |
 | **macOS** | [Auralis-1.0.1.dmg](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos) | Beta |
 
 The APK (~42 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64` CPUs — one download works on all of them.
