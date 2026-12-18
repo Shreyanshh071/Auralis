@@ -108,6 +108,11 @@ fun SettingsScreen(
             item(key = "tile_downloads", contentType = "tiles") {
                 SettingsTile(Icons.Default.Download, str(R.string.downloads), str(R.string.settings_hint_downloads), Modifier.fillMaxWidth(), destination = sectionPush) { activeDialog = SettingsDialogType.DOWNLOADS }
             }
+            item(key = "car_settings", contentType = "tiles") {
+                SettingsTile(Icons.Default.DirectionsCar, "Android Auto", "Playback buttons", Modifier.fillMaxWidth(), destination = sectionPush) {
+                    activeDialog = SettingsDialogType.ANDROID_AUTO
+                }
+            }
             item(key = "group_system", contentType = "group") {
                 SettingsGroup(str(R.string.system_about)) {
                     SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings", destination = sectionPush) { activeDialog = SettingsDialogType.BACKUP_RESTORE }
@@ -281,6 +286,32 @@ fun SettingsScreen(
 
                     SettingsDialogType.LYRICS_TRANSLATION -> AiLyricsTranslationScreen(onDismiss = { activeDialog = null })
 
+                    SettingsDialogType.ANDROID_AUTO -> {
+                        val carPrefs = com.auralis.music.service.CarMediaPreferences
+                        LaunchedEffect(context) { carPrefs.load(context) }
+                        val buttons by carPrefs.buttons.collectAsState()
+                        SettingsPage(title = "Android Auto", onBack = { activeDialog = null }) {
+                            item {
+                                SettingsGroup("Playback buttons") {
+                                    SettingsSwitchRow(Icons.Default.Favorite, "Favorite", checked = buttons.favorite) {
+                                        carPrefs.save(context, buttons.copy(favorite = it))
+                                    }
+                                    SettingsSwitchRow(Icons.Default.Repeat, "Repeat", checked = buttons.repeat) {
+                                        carPrefs.save(context, buttons.copy(repeat = it))
+                                    }
+                                    SettingsSwitchRow(Icons.Default.Shuffle, "Shuffle", checked = buttons.shuffle) {
+                                        carPrefs.save(context, buttons.copy(shuffle = it))
+                                    }
+                                    SettingsSwitchRow(Icons.Default.Radio, "Start radio", checked = buttons.radio) {
+                                        carPrefs.save(context, buttons.copy(radio = it))
+                                    }
+                                    SettingsSwitchRow(Icons.Default.Lyrics, "Lyrics", "Synced artwork for parked listening", buttons.lyrics) {
+                                        carPrefs.save(context, buttons.copy(lyrics = it))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     SettingsDialogType.CONTENT -> ContentSettingsScreen(onDismiss = { activeDialog = null })
 
                     SettingsDialogType.PRIVACY -> PrivacySettingsScreen(
@@ -309,6 +340,7 @@ fun SettingsScreen(
 
 private enum class SettingsDialogType {
     APPEARANCE,
+    ANDROID_AUTO,
     CONTENT,
     PLAYER_AUDIO,
     LYRICS_TRANSLATION,
@@ -323,6 +355,7 @@ private enum class SettingsDialogType {
 @Composable
 private fun sectionStyle(section: SettingsDialogType): SettingsSection = when (section) {
     SettingsDialogType.APPEARANCE -> SettingsSection(Icons.Default.Palette, str(R.string.settings_hint_appearance))
+    SettingsDialogType.ANDROID_AUTO -> SettingsSection(Icons.Default.DirectionsCar, "Playback buttons")
     SettingsDialogType.CONTENT -> SettingsSection(Icons.Default.LibraryMusic, str(R.string.settings_hint_content))
     SettingsDialogType.PLAYER_AUDIO -> SettingsSection(Icons.Default.PlayArrow, str(R.string.settings_hint_player))
     SettingsDialogType.LYRICS_TRANSLATION -> SettingsSection(Icons.Default.Translate, str(R.string.settings_hint_ai_lyrics))

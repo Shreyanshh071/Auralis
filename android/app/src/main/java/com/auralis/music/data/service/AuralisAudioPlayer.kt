@@ -520,6 +520,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                                 }
                             }
                             Player.STATE_ENDED -> {
+                                // A controller can prepare the empty ExoPlayer while the selected
+                                // track is still resolving. Only an actual media item can finish.
+                                if (exoPlayer.playbackState != Player.STATE_ENDED || exoPlayer.currentMediaItem == null) return
                                 if (isUsingExoPlayer) {
                                     val curPos = try { exoPlayer.currentPosition } catch (_: Exception) { _playbackPositionMs.value }
                                     val dur = try { exoPlayer.duration } catch (_: Exception) { _durationMs.value }

@@ -188,6 +188,9 @@
     <string name="your_year_in_music_from_your_real_listen">Your year in music, from your real listens</string>
     <string name="open_wrapped">Open Wrapped</string>
     <string name="quick_picks">Quick picks</string>
+    <string name="car_top_played">Top played</string>
+    <string name="car_recents">Recents</string>
+    <string name="car_liked_songs">Liked songs</string>
     <string name="play_all">Play all</string>
     <string name="keep_listening">Keep listening</string>
     <string name="similar_to">Similar to</string>
