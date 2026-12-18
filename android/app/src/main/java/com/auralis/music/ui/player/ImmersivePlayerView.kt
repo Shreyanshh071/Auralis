@@ -620,6 +620,7 @@ fun ImmersivePlayerContainer(
                             }
                     ) {
                         Spacer(Modifier.weight(1f))
+                        if (currentTab == NowPlayingTab.PLAYER) PlayerAudioStatsLine()
                         ImmersiveTitleBlock(
                             track = titleTrack,
                             queue = queue,
@@ -1020,16 +1021,16 @@ internal fun PlayerSwipeArtwork(
     }
     fun offset() = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
 
-    // Keep the two artwork pages over the same viewport. The higher page's mask
-    // exposes the lower page underneath, so reversing direction reverses the wipe.
+    // Keep the pages over the same viewport, with the incoming cover above the settled one.
+    // Reveal it from its own edge even when a Canvas hides the outgoing cover.
     Box(
         Modifier.fillMaxSize()
-            .zIndex(page.toFloat())
+            .zIndex(if (page == pagerState.settledPage) 0f else 1f)
             .then(modifier)
             .graphicsLayer {
                 val distance = offset()
                 translationX = -distance * size.width * direction
-                compositingStrategy = if (distance > .001f && distance < .999f)
+                compositingStrategy = if (page != pagerState.settledPage && kotlin.math.abs(distance) > .001f && kotlin.math.abs(distance) < .999f)
                     CompositingStrategy.Offscreen else CompositingStrategy.Auto
                 alpha = if (kotlin.math.abs(distance) >= .999f) 0f else 1f
                 clip = true
@@ -1038,14 +1039,15 @@ internal fun PlayerSwipeArtwork(
                 val distance = offset()
                 if (kotlin.math.abs(distance) >= .999f) return@drawWithContent
                 drawContent()
-                if (distance <= .001f || size.width <= 0f) return@drawWithContent
+                val amount = kotlin.math.abs(distance)
+                if (page == pagerState.settledPage || amount <= .001f || size.width <= 0f) return@drawWithContent
 
                 val feather = size.width * .38f
                 val reach = size.width * 1.05f
-                val centerX = if (direction > 0f) size.width + reach else -reach
+                val centerX = if (distance * direction > 0f) size.width + reach else -reach
                 val farCorner = kotlin.math.hypot(size.width + reach, size.height / 2f)
                 val firstContact = reach - feather
-                val solidRadius = firstContact + (farCorner - firstContact) * (1f - distance)
+                val solidRadius = firstContact + (farCorner - firstContact) * (1f - amount)
                 val outerRadius = solidRadius + feather
                 drawRect(
                     brush = Brush.radialGradient(

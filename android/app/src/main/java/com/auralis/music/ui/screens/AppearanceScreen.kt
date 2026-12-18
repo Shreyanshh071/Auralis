@@ -330,6 +330,13 @@ fun AppearanceScreen(
                     onCheckedChange = { update { copy(enableSwipeToChangeSong = it) } }
                 )
                 AppearanceSwitchItem(
+                    icon = Icons.Default.GraphicEq,
+                    title = str(R.string.stats_for_nerds),
+                    subtitle = str(R.string.show_player_audio_stats_description),
+                    isChecked = settings.showPlayerAudioStats,
+                    onCheckedChange = { update { copy(showPlayerAudioStats = it) } }
+                )
+                AppearanceSwitchItem(
                     icon = Icons.Default.VisibilityOff,
                     title = str(R.string.hide_status_bar_in_player),
                     subtitle = str(R.string.hide_status_bar_in_player_description),

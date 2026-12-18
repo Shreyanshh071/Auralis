@@ -623,6 +623,7 @@ object AuralisDownloadManager {
                         }
                     } else {
                         Log.w(TAG, "Download attempt with UA '$ua' returned HTTP ${response.code}")
+                        AudioStreamResolver.invalidateUnavailableMuzoStream(appContext, trackId, streamUrl, response.code)
                     }
                 }
             } catch (e: CancellationException) {

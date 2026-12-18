@@ -141,6 +141,7 @@ class AppearanceSettingsDataStore(
                 },
                 showDownloadButton = preferences[SHOW_DOWNLOAD_BUTTON] ?: defaults.showDownloadButton,
                 enableSwipeToChangeSong = preferences[ENABLE_SWIPE_TO_CHANGE_SONG] ?: defaults.enableSwipeToChangeSong,
+                showPlayerAudioStats = preferences[SHOW_PLAYER_AUDIO_STATS] ?: defaults.showPlayerAudioStats,
                 miniPlayerSwipeSensitivity = preferences[MINI_PLAYER_SWIPE_SENSITIVITY] ?: defaults.miniPlayerSwipeSensitivity,
 
                 experimentalLyrics = legacyExpLyrics,
@@ -222,6 +223,7 @@ class AppearanceSettingsDataStore(
         val IMMERSIVE_BLEND_TARGETS = stringSetPreferencesKey("immersive_blend_targets")
         val SHOW_DOWNLOAD_BUTTON = booleanPreferencesKey("show_download_button")
         val ENABLE_SWIPE_TO_CHANGE_SONG = booleanPreferencesKey("enable_swipe_to_change_song")
+        val SHOW_PLAYER_AUDIO_STATS = booleanPreferencesKey("show_player_audio_stats")
         val MINI_PLAYER_SWIPE_SENSITIVITY = intPreferencesKey("mini_player_swipe_sensitivity")
 
         // Lyrics
@@ -326,6 +328,7 @@ class AppearanceSettingsDataStore(
                 preferences[PLAYER_SLIDER_STYLE] = settings.playerSliderStyle
                 preferences[SHOW_DOWNLOAD_BUTTON] = settings.showDownloadButton
                 preferences[ENABLE_SWIPE_TO_CHANGE_SONG] = settings.enableSwipeToChangeSong
+                preferences[SHOW_PLAYER_AUDIO_STATS] = settings.showPlayerAudioStats
                 preferences[MINI_PLAYER_SWIPE_SENSITIVITY] = settings.miniPlayerSwipeSensitivity
 
                 preferences[EXPERIMENTAL_LYRICS] = settings.experimentalLyrics

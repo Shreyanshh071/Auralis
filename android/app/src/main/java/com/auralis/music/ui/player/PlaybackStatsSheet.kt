@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
@@ -55,6 +56,43 @@ import java.util.Locale
 // The player's maxBufferMs: a full meter is everything it will hold ahead.
 private const val BufferCapacityMs = 50_000L
 private const val BufferTicks = 28
+
+/** Only show format information that is reported by the currently playing media. */
+@Composable
+internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
+    if (!LocalAppearanceSettings.current.showPlayerAudioStats) return
+    val context = LocalContext.current
+    val player = remember(context) { AuralisAudioPlayer.getInstance(context) }
+    var signal by remember { mutableStateOf<PlaybackSignal?>(null) }
+    LaunchedEffect(player) {
+        while (true) {
+            signal = player.playbackSignal()
+            delay(500L)
+        }
+    }
+    val current = signal ?: return
+    val codec = current.codec ?: return
+    val text = listOfNotNull(
+        codec,
+        current.outputBits?.let { str(R.string.stats_inline_output_bits, it) },
+        current.sampleRateHz?.let { String.format(Locale.US, "%.1f kHz", it / 1000f) },
+        current.kbps?.let { "$it kbps" },
+        current.channels?.let { channels -> when (channels) {
+            1 -> str(R.string.stats_inline_mono)
+            2 -> str(R.string.stats_inline_stereo)
+            else -> str(R.string.stats_inline_channel_count, channels)
+        } }
+    ).joinToString(" · ")
+    Text(
+        text = text,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+        color = Color.White.copy(alpha = .78f),
+        fontSize = 11.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
 
 /** Stats for nerds: a live readout of the audio on its way from the source to the speaker. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -104,10 +142,10 @@ internal fun PlaybackStatsSheet(onDismiss: () -> Unit) {
                 signal?.let { current ->
                     if (current.kbps != null) {
                         SignalHeadline(current.kbps.toString(), "kbps", foreground)
-                    } else if (current.codec?.equals("FLAC", ignoreCase = true) == true || current.source == SignalSource.LOSSLESS) {
+                    } else if (current.codec == "FLAC") {
                         SignalHeadline("Lossless", "FLAC", foreground)
                     }
-                    val sourceAndCodec = listOfNotNull(sourceName(current.source), current.codec)
+                    val sourceAndCodec = listOfNotNull(sourceName(current.source, current.codec, current.sourceLabel), current.codec)
                     if (sourceAndCodec.isNotEmpty()) {
                         Text(sourceAndCodec.joinToString(" · "), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -176,12 +214,12 @@ private fun ReadoutGrid(rows: List<Pair<String, String>>, foreground: Color) {
 }
 
 @Composable
-private fun sourceName(source: SignalSource): String? = when (source) {
+private fun sourceName(source: SignalSource, codec: String?, sourceLabel: String?): String? = when (source) {
     SignalSource.NOT_STARTED -> null
     SignalSource.YOUTUBE -> "YouTube"
     SignalSource.JIOSAAVN -> "JioSaavn"
     SignalSource.DOWNLOAD -> str(R.string.stats_source_download)
-    SignalSource.LOSSLESS -> com.auralis.music.data.datastore.LosslessSourcesManager.activeStream.value?.second?.sourceName?.ifBlank { "Lossless Source" } ?: "Lossless Source"
+    SignalSource.LOSSLESS -> if (codec == "FLAC") sourceLabel?.ifBlank { null } ?: "Lossless Source" else str(R.string.stats_source_other)
     SignalSource.OTHER -> str(R.string.stats_source_other)
 }
 

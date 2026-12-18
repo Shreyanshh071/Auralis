@@ -260,6 +260,7 @@ object AudioStreamResolver {
     const val PREMIUM_LOOKUP_TIMEOUT_MS = 6_000L
     private const val PREMIUM_HEAD_START_MS = 2_500L
     private const val LOSSLESS_HEAD_START_MS = 3_500L
+    private const val MUZO_HEAD_START_MS = 8_000L
     private const val LOSSLESS_MISS_TTL_MS = 10 * 60 * 1000L
 
     private val premiumMissCache = ConcurrentHashMap<String, Long>()
@@ -344,6 +345,8 @@ object AudioStreamResolver {
         }
         val t0Resolve = System.currentTimeMillis()
         val cacheKey = "${effectiveTargetId}_${quality.name}"
+        val mappedId = matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId]
+        val actualTargetId = if (!mappedId.isNullOrBlank() && !mappedId.startsWith("sp_") && !mappedId.startsWith("spotify:")) mappedId else effectiveTargetId
         val canUseLossless = allowLossless &&
             quality != com.auralis.music.domain.model.AudioQuality.LOW && canRequestLossless(context, title)
         if (allowLossless && quality != com.auralis.music.domain.model.AudioQuality.LOW) {
@@ -352,6 +355,11 @@ object AudioStreamResolver {
                 return@withContext cached.url
             }
             if (canUseLossless) {
+                cachedMuzoStream(context, actualTargetId)?.let { cached ->
+                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, cached)
+                    diagLog("[Diag-Resolver] Reusing saved Muzo stream for '$title'")
+                    return@withContext cached.url
+                }
                 getCachedStream("LOSSLESS_$effectiveTargetId")?.let { cached ->
                     readPersistedLossless(context, effectiveTargetId, videoId)?.takeIf { it.url == cached }?.let {
                         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
@@ -374,8 +382,6 @@ object AudioStreamResolver {
             }
         }
 
-        val mappedId = matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId]
-        val actualTargetId = if (!mappedId.isNullOrBlank() && !mappedId.startsWith("sp_") && !mappedId.startsWith("spotify:")) mappedId else effectiveTargetId
         val losslessMissKey = "${com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.hashCode()}:$actualTargetId"
         val shouldAttemptLossless = canUseLossless && !isLosslessMiss(losslessMissKey)
 
@@ -428,11 +434,12 @@ object AudioStreamResolver {
                         }
                     }
                     val fallbackJob = async { resolveNonLossless() }
-                    awaitWithHeadStart(LOSSLESS_HEAD_START_MS, losslessJob, fallbackJob)
+                    awaitWithHeadStart(losslessHeadStartMs(), losslessJob, fallbackJob)
                 }
                 if (!wonLossless) {
                     com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
                 }
+                diagLog("[Diag-Resolver] ${if (wonLossless) "Selected lossless" else "Lossless unavailable; using fallback"} for '$title'")
                 return@withContext resolvedUrl
             }
 
@@ -756,7 +763,12 @@ object AudioStreamResolver {
     private fun streamKbps(stream: org.schabi.newpipe.extractor.stream.AudioStream): Int =
         stream.averageBitrate.takeIf { it > 0 } ?: (stream.bitrate / 1000)
 
-    private fun canRequestLossless(context: android.content.Context?, title: String): Boolean {
+    internal fun losslessHeadStartMs(): Long =
+        if (com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources.any {
+                it.enabled && it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()
+            }) MUZO_HEAD_START_MS else LOSSLESS_HEAD_START_MS
+
+    internal fun canRequestLossless(context: android.content.Context?, title: String): Boolean {
         val settings = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
         return title.isNotBlank() && settings.enabled && settings.sources.any { it.enabled } &&
             (!settings.wifiOnly || !isMeteredConnection(context))
@@ -768,6 +780,7 @@ object AudioStreamResolver {
     ): com.auralis.music.domain.model.ResolvedLosslessStream? {
         if (!canRequestLossless(context, title)) return null
         val target = KNOWN_STUDIO_REPLACEMENTS[trackId] ?: trackId
+        cachedMuzoStream(context, recordingId ?: target)?.let { return it }
         return try {
             LosslessSourceResolver.default.resolve(
                 com.auralis.music.domain.model.Track(id = recordingId ?: target, title = title, artist = artist, duration = duration),
@@ -790,6 +803,46 @@ object AudioStreamResolver {
         listOfNotNull(id, target, getMatchedVideoId(target), getMatchedVideoId(id))
     }.distinct()
 
+    /** Muzo CDN URLs are reusable, unlike signed YouTube URLs. Restore authorization from the
+     * current source configuration rather than storing credentials alongside the cached URL. */
+    private fun cachedMuzoStream(
+        context: android.content.Context?, recordingId: String
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        val settings = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+        if (!settings.enabled) return null
+        val sources = settings.sources.filter {
+            it.enabled && it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()
+        }
+        val cached = readPersistedLossless(context, recordingId) ?: return null
+        val source = sources.firstOrNull { it.id == cached.sourceId } ?: return null
+        return cached.copy(headers = mapOf("Authorization" to "Bearer ${source.apiKey}")).also {
+            NetworkClientProvider.registerStreamHeaders(it.url, it.headers)
+            cacheStream("LOSSLESS_$recordingId", it.url)
+        }
+    }
+
+    /** A CDN rejection invalidates only that saved URL. Fully cached audio needs no new lookup. */
+    internal fun invalidateUnavailableMuzoStream(
+        context: android.content.Context?, trackId: String, url: String?, httpCode: Int?
+    ) {
+        if (url == null || httpCode !in listOf(401, 403, 404, 410)) return
+        val app = context?.applicationContext ?: return
+        val prefs = losslessPrefs(app) ?: return
+        val sourceIds = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources
+            .filter { it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT }.map { it.id }.toSet()
+        val aliases = prefs.all.keys.filter { id ->
+            readPersistedLossless(app, id)?.let { it.url == url && it.sourceId in sourceIds } == true
+        }
+        if (aliases.isEmpty() || completeLosslessKey(app, url, trackId, *aliases.toTypedArray()) != null) return
+        val editor = prefs.edit()
+        aliases.forEach { id ->
+            editor.remove(id)
+            streamCache.remove("LOSSLESS_$id")
+        }
+        editor.apply()
+        losslessMissCache.clear()
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun completeLosslessKey(context: android.content.Context, url: String, vararg trackIds: String): String? =
         losslessIds(*trackIds).asSequence()
@@ -808,11 +861,8 @@ object AudioStreamResolver {
     }
 
     private fun losslessPrefs(context: android.content.Context?): android.content.SharedPreferences? {
-        losslessCachePreferences?.let { return it }
-        val app = context?.applicationContext ?: return null
-        return app.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE).also {
-            losslessCachePreferences = it
-        }
+        val app = context?.applicationContext ?: return losslessCachePreferences
+        return app.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE)
     }
 
     private fun persistLosslessStream(

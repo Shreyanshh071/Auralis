@@ -587,42 +587,56 @@ class LosslessSourceResolver(
             .header("Accept", "application/json")
             .build()
         timedClient(RESOLVE_TIMEOUT_MS).newCall(req).execute().use { res ->
+            com.auralis.music.util.Log.d("MuzoResolver", "Lookup ${track.id}: HTTP ${res.code}")
             if (res.code == 401 || res.code == 403 || res.code == 429 || res.code >= 500) {
                 markFailed(source.id)
                 return null
             }
             if (!res.isSuccessful) return null
             val json = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull() ?: return null
-            val streamUrl = json.optString("url").trim().ifBlank {
-                json.optJSONArray("urls")?.optString(0)?.trim().orEmpty()
-            }
-            val parsedStream = streamUrl.toHttpUrlOrNull() ?: return null
-            if (parsedStream.scheme !in setOf("http", "https")) return null
+            val exactVideoId = track.id == targetVideoId && json.optString("id") == targetVideoId
+            val urls = buildList {
+                add(json.optString("url"))
+                json.optJSONArray("urls")?.let { alternatives ->
+                    for (i in 0 until alternatives.length()) add(alternatives.optString(i))
+                }
+            }.mapNotNull { it.trim().toHttpUrlOrNull() }
+                .filter { it.isHttps || (!base.isHttps && it.host == base.host) }
+                .distinct().take(3)
 
             // Muzo can return a different song for a valid video ID. Verify the file itself
             // before publishing its URL to playback, preloading, downloads or the offline cache.
-            val probe = Request.Builder().url(parsedStream)
-                .header("Authorization", "Bearer ${source.apiKey}")
-                .header("Range", "bytes=0-65535")
-                .header("Accept-Encoding", "identity")
-                .build()
-            val duration = try {
-                timedClient(RESOLVE_TIMEOUT_MS).newCall(probe).execute().use { audio ->
-                    if (!audio.isSuccessful) return null
-                    val input = audio.body?.source() ?: return null
-                    MuzoRecording.verifiedDuration(input, track) ?: return null
+            val client = timedClient(RESOLVE_TIMEOUT_MS)
+            for ((index, url) in urls.withIndex()) {
+                val probe = Request.Builder().url(url)
+                    .header("Authorization", "Bearer ${source.apiKey}")
+                    .header("Range", "bytes=0-65535")
+                    .header("Accept-Encoding", "identity")
+                    .build()
+                val duration = try {
+                    client.newCall(probe).execute().use { audio ->
+                        if (!audio.isSuccessful) return@use null
+                        val input = audio.body?.source() ?: return@use null
+                        MuzoRecording.verifiedDuration(input, track, exactVideoId)
+                    }
+                } catch (_: java.io.IOException) {
+                    null
                 }
-            } catch (_: java.io.IOException) {
-                return null
+                if (duration == null) {
+                    com.auralis.music.util.Log.d("MuzoResolver", "Recording ${track.id}: candidate ${index + 1} could not be verified")
+                    continue
+                }
+                com.auralis.music.util.Log.d("MuzoResolver", "Recording ${track.id}: verified candidate ${index + 1} (${duration}s)")
+                return ResolvedLosslessStream(
+                    url = url.toString(),
+                    sourceId = source.id,
+                    sourceName = source.name.ifBlank { "Muzo Data FLAC" },
+                    format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
+                    durationSec = duration,
+                    headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
+                )
             }
-            return ResolvedLosslessStream(
-                url = streamUrl,
-                sourceId = source.id,
-                sourceName = source.name.ifBlank { "Muzo Data FLAC" },
-                format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
-                durationSec = duration,
-                headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
-            )
+            return null
         }
     }
 

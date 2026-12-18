@@ -48,6 +48,7 @@ data class AppearanceSettings(
     val immersiveBlendTargets: Set<ImmersiveBlendTarget> = ImmersiveBlendTarget.entries.toSet(),
     val showDownloadButton: Boolean = true,
     val enableSwipeToChangeSong: Boolean = true,
+    val showPlayerAudioStats: Boolean = false,
     val miniPlayerSwipeSensitivity: Int = 73,
     val hideNavigationBarInPlayer: Boolean = false,
 

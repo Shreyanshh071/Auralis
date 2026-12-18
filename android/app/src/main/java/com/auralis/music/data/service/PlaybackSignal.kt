@@ -12,6 +12,7 @@ enum class SignalSource { NOT_STARTED, YOUTUBE, JIOSAAVN, DOWNLOAD, LOSSLESS, OT
  */
 data class PlaybackSignal(
     val source: SignalSource,
+    val sourceLabel: String? = null,
     val mediaId: String? = null,
     val itag: Int? = null,
     val codec: String? = null,
@@ -36,7 +37,7 @@ internal object PlaybackSignals {
             lower.startsWith("file:") || lower.startsWith("content:") || lower.startsWith("/") -> SignalSource.DOWNLOAD
             "saavncdn.com" in lower -> SignalSource.JIOSAAVN
             "googlevideo.com" in lower -> SignalSource.YOUTUBE
-            LosslessSourcesManager.activeStream.value != null -> SignalSource.LOSSLESS
+            LosslessSourcesManager.activeStream.value?.second?.url == url -> SignalSource.LOSSLESS
             lower.contains(".flac") || lower.contains("/flac/") || lower.contains("workers.dev") -> SignalSource.LOSSLESS
             else -> SignalSource.OTHER
         }
@@ -59,7 +60,7 @@ internal object PlaybackSignals {
             ?: (reportedBitsPerSecond / 1000).takeIf { it > 0 }
             ?: if (sourceOf(url) == SignalSource.JIOSAAVN) SaavnBitrate.find(url)?.groupValues?.get(1)?.toIntOrNull() else null
         if (calculated != null) return calculated
-        val lossless = LosslessSourcesManager.activeStream.value?.second
+        val lossless = LosslessSourcesManager.activeStream.value?.second?.takeIf { it.url == url }
         val kbps = lossless?.bitrateKbps
         if (kbps != null && kbps > 0) return kbps
         return null

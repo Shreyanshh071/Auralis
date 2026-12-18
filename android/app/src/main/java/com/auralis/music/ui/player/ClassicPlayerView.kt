@@ -504,6 +504,7 @@ fun ClassicPlayerView(
 
         }
 
+        if (heroActionsEnabled) PlayerAudioStatsLine()
         Spacer(modifier = Modifier.playerGap(ideal = 13.dp * spacing, minimum = 4.dp))
 
         if (!uiState.showInlineLyrics) {

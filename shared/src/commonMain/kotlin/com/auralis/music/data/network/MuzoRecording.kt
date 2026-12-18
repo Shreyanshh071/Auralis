@@ -3,11 +3,14 @@ package com.auralis.music.data.network
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
 import okio.BufferedSource
+import kotlin.math.abs
 
 /** Only read the first 64 KiB, even when a server ignores the Range header. */
 internal object MuzoRecording {
-    fun verifiedDuration(input: BufferedSource, requested: Track): Long? {
-        if (input.readUtf8(4) != "fLaC" || input.readInt() != 34) return null
+    fun verifiedDuration(input: BufferedSource, requested: Track, exactVideoId: Boolean = false): Long? {
+        if (input.readUtf8(4) != "fLaC") return null
+        val streamInfoHeader = input.readInt()
+        if ((streamInfoHeader and 0x7fffffff) != 34) return null
         // STREAMINFO packs sample rate (20 bits) and total samples (36 bits) in one word.
         input.skip(10)
         val packed = input.readLong()
@@ -16,6 +19,12 @@ internal object MuzoRecording {
         if (rate == 0L || samples == 0L) return null
         val seconds = (samples + rate / 2) / rate
         input.skip(16)
+        // Some Muzo copies contain only STREAMINFO and a seek table. An exact ID echoed by
+        // the API plus a known, matching duration is required before accepting an untagged file.
+        fun untaggedDuration(): Long? = seconds.takeIf {
+            exactVideoId && requested.duration > 0 && abs(requested.duration - seconds) <= 1
+        }
+        if (streamInfoHeader < 0) return untaggedDuration()
         var remaining = 65536 - 42
         while (remaining >= 4) {
             val header = input.readInt()
@@ -42,14 +51,15 @@ internal object MuzoRecording {
                         "ARTIST" -> artists.add(value)
                     }
                 }
-                if (title.isBlank() || artists.isEmpty()) return null
+                if (title.isBlank() && artists.none { it.isNotBlank() }) return untaggedDuration()
+                if (title.isBlank() || artists.none { it.isNotBlank() }) return null
                 val actual = Track(title = title, artist = artists.joinToString(", "), duration = seconds)
                 if (!SearchQueryMatcher.isSameSong(requested, actual)) return null
                 if (SearchQueryMatcher.recordingMismatch(requested, actual) != null) return null
                 return seconds
             }
-            if (header < 0) return null
             input.skip(length.toLong())
+            if (header < 0) return untaggedDuration()
         }
         return null
     }

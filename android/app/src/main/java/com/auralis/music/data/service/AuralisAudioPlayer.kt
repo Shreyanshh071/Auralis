@@ -608,6 +608,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             if (nativeRetryCount < 2) {
                                 nativeRetryCount++
                                 Log.w("AuralisPlayback", "[ExoPlayer Auto-Recovery #$nativeRetryCount] Re-resolving direct audio stream for '${curTrack.title}' at ${savedPos}ms (error=${error.errorCodeName})...")
+                                AudioStreamResolver.invalidateUnavailableMuzoStream(
+                                    appContext, curTrack.id, exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString(), httpCode
+                                )
                                 AudioStreamResolver.invalidateStream(curTrack.id)
                                 restartFailedPlayback(curTrack, savedPos)
                             } else {
@@ -1083,21 +1086,22 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             } else {
                 try {
                     val quality = currentAudioQuality
-                    val preferJioSaavn = quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
-                    val preferredRecordingId = if (preferJioSaavn) AudioStreamResolver.resolvePlaybackVideoId(track) else null
-                    // Finish the bounded JioSaavn lookup before letting YouTube start.
-                    if (preferredRecordingId != null && !recovering) {
-                        directUrl = AudioStreamResolver.resolveJioSaavn320(track)
-                        if (directUrl != null) {
-                            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
-                        }
-                    }
-                    val cachedLossless = if (!preferJioSaavn && quality != AudioQuality.LOW) {
+                    val losslessActive = quality != AudioQuality.LOW && AudioStreamResolver.canRequestLossless(appContext, track.title)
+                    val preferJioSaavn = !losslessActive && quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
+                    val cachedLossless = if (quality != AudioQuality.LOW) {
                         withContext(Dispatchers.IO) { AudioStreamResolver.completeLosslessStream(appContext, track.id) }
                     } else null
                     if (cachedLossless != null) {
                         directUrl = cachedLossless.url
                         com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, cachedLossless)
+                    }
+                    val preferredRecordingId = if (directUrl == null && preferJioSaavn) AudioStreamResolver.resolvePlaybackVideoId(track) else null
+                    // Finish the bounded JioSaavn lookup before letting YouTube start.
+                    if (directUrl == null && preferredRecordingId != null && !recovering) {
+                        directUrl = AudioStreamResolver.resolveJioSaavn320(track)
+                        if (directUrl != null) {
+                            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, null)
+                        }
                     }
                     val recordingId = if (directUrl == null) {
                         if (preferJioSaavn) preferredRecordingId else AudioStreamResolver.resolvePlaybackVideoId(track)
@@ -1121,11 +1125,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                         }
                         nativeStreamPreparation = preparation
-                        val losslessActive = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.let {
-                            !preferJioSaavn && it.enabled && it.sources.any { s -> s.enabled }
-                        }
                         val startupWait = when {
-                            losslessActive -> 4_500L
+                            losslessActive -> AudioStreamResolver.losslessHeadStartMs() + 1_000L
                             AudioStreamResolver.prefersPremium(quality) -> 3_000L
                             else -> 250L
                         }
@@ -1294,17 +1295,27 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     // or the next song never preloads and crossfade/AutoMix/gapless have nothing to mix into.
                     val recordingId = AudioStreamResolver.resolvePlaybackVideoId(track) ?: return@launch
                     val quality = currentAudioQuality
-                    val preferJioSaavn = quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
-                    val saavn = if (preferJioSaavn) {
+                    val losslessActive = quality != AudioQuality.LOW && AudioStreamResolver.canRequestLossless(appContext, track.title)
+                    val preferJioSaavn = !losslessActive && quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
+                    val cachedLossless = if (quality != AudioQuality.LOW) {
+                        AudioStreamResolver.completeLosslessStream(appContext, track.id)
+                    } else null
+                    if (cachedLossless != null) {
+                        com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(track.id, cachedLossless)
+                    }
+                    val saavn = if (cachedLossless == null && preferJioSaavn) {
                         AudioStreamResolver.resolveJioSaavn320(track)
                     } else null
-                    saavn ?: resolvePlaybackStream(
-                        track, recordingId, quality, allowLossless = false, allowJioSaavn = !preferJioSaavn
+                    cachedLossless?.url ?: saavn ?: resolvePlaybackStream(
+                        track, recordingId, quality, allowJioSaavn = !preferJioSaavn
                     )
                 }
 
                 // 🚀 TRUE GAPLESS PLAYBACK PRE-BUFFERING
                 if (!streamUrl.isNullOrBlank() && (isGaplessEnabled || runtimeSettings.crossfadeEnabled || runtimeSettings.automixEnabled) && isUsingExoPlayer) {
+                    val effectiveMediaId = AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
+                    val cacheKey = AudioStreamResolver.completeLosslessKey(appContext, streamUrl, track.id, effectiveMediaId)
+                        ?: SongCache.keyFor(effectiveMediaId, streamUrl)
                     withContext(Dispatchers.Main) {
                         if (exoPlayer.mediaItemCount == 1 && _isPlaying.value && queueManager.gaplessNextTrack()?.id == track.id) {
                             val effectiveThumb = if (com.auralis.music.data.download.AuralisDownloadManager.isDownloadedCoverHidden(track.id)) {
@@ -1316,7 +1327,6 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             }
                             val highResThumb = getHighResArtworkUrl(effectiveThumb) ?: effectiveThumb
                             val artworkUri = if (!highResThumb.isNullOrBlank()) Uri.parse(highResThumb) else null
-                            val effectiveMediaId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
 
                             val isRedundantNext = com.auralis.music.data.network.AlbumMetadataResolver.isRedundantOrSingle(track.album, track.title)
                             val displayNextAlbum = if (isRedundantNext) null else track.album
@@ -1324,7 +1334,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             val nextMediaItem = MediaItem.Builder()
                                 .setUri(streamUrl)
                                 .setMediaId(effectiveMediaId)
-                                .setCustomCacheKey(SongCache.keyFor(effectiveMediaId, streamUrl.toString()))
+                                .setCustomCacheKey(cacheKey)
                                 .setMediaMetadata(
                                     MediaMetadata.Builder()
                                         .setTitle(track.title)
@@ -2378,20 +2388,28 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         val item = exoPlayer.currentMediaItem
         val uri = item?.localConfiguration?.uri
         val url = uri?.toString().orEmpty()
-        val source = PlaybackSignals.sourceOf(url)
-        val format = exoPlayer.audioFormat
+        // READY means the renderer has initialized and can play this item. During initial
+        // buffering, a source URL or a previous renderer's format cannot prove the codec.
+        val format = exoPlayer.audioFormat.takeIf {
+            item != null && (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_ENDED)
+        }
+        val lossless = com.auralis.music.data.datastore.LosslessSourcesManager.resolvedStreamFor(_currentTrack.value?.id.orEmpty())
+            ?.takeIf { it.url == url }
+        val source = if (lossless != null) SignalSource.LOSSLESS else PlaybackSignals.sourceOf(url)
         val durationMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val fileBytes = uri?.takeIf { it.scheme == "file" }?.path?.let { java.io.File(it).length() }
+            ?: item?.localConfiguration?.customCacheKey?.let(SongCache::knownContentLength)
         return PlaybackSignal(
             source = source,
+            sourceLabel = lossless?.sourceName?.takeIf { format?.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_FLAC },
             mediaId = item?.mediaId,
             itag = if (source == SignalSource.YOUTUBE) PlaybackSignals.itagOf(url) else null,
             codec = PlaybackSignals.codecName(format?.sampleMimeType),
             kbps = PlaybackSignals.bitrateOf(url, durationMs, fileBytes, format?.bitrate ?: -1),
             sampleRateHz = format?.sampleRate?.takeIf { it > 0 },
             channels = format?.channelCount?.takeIf { it > 0 },
-            decoder = signalDecoder,
-            outputBits = signalOutputBits,
+            decoder = signalDecoder.takeIf { format != null },
+            outputBits = signalOutputBits.takeIf { format != null },
             outputDevice = activeOutputName(),
             bufferedMs = item?.let { exoPlayer.totalBufferedDuration.takeIf { duration -> duration >= 0L } },
             networkKbps = if (source == SignalSource.DOWNLOAD) null else signalNetworkKbps,

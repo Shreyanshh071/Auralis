@@ -48,4 +48,11 @@ class PlaybackSignalTest {
     @Test fun `an unknown bitrate stays unknown`() {
         assertEquals(null, PlaybackSignals.bitrateOf("https://example.com/a_320.mp4", null, null, -1))
     }
+
+    @Test fun `a lossless url alone cannot determine the playing codec`() {
+        assertEquals(SignalSource.LOSSLESS, PlaybackSignals.sourceOf("https://example.com/song.flac"))
+        assertEquals(null, PlaybackSignals.codecName(null))
+        assertEquals("AAC", PlaybackSignals.codecName(androidx.media3.common.MimeTypes.AUDIO_AAC))
+        assertEquals("FLAC", PlaybackSignals.codecName(androidx.media3.common.MimeTypes.AUDIO_FLAC))
+    }
 }

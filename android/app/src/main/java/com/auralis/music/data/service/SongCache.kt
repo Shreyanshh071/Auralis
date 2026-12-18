@@ -94,6 +94,12 @@ object SongCache {
         }.getOrDefault(false)
     }
 
+    /** The upstream file length is recorded when its response is opened, even during buffering. */
+    fun knownContentLength(cacheKey: String): Long? = cache?.let { disk ->
+        runCatching { ContentMetadata.getContentLength(disk.getContentMetadata(cacheKey)) }
+            .getOrNull()?.takeIf { it > 0L }
+    }
+
     /** Copies an already complete song without creating an upstream network source. */
     suspend fun copyCompleteTrack(context: Context, url: String, key: String, destination: File): Boolean {
         if (!hasCompleteTrack(context, key)) return false
