@@ -99,39 +99,48 @@ fun MorphingPlayPauseGlyph(
 ) {
     val target = if (playing) 1f else 0f
     val progress by if (LocalReducedMotion.current) rememberUpdatedState(target)
-    else animateFloatAsState(target, tween(300, easing = FastOutSlowInEasing), label = "playPauseShape")
+    else animateFloatAsState(target, tween(PLAY_PAUSE_DURATION_MS, easing = FastOutSlowInEasing), label = "playPauseShape")
     Canvas(modifier.semantics { contentDescription = label }) {
-        val t = progress
-        val round = size.height * .14f
-        val inset = round / 2
-        val left = size.width * .20f
-        val right = size.width * .98f - inset
-        val top = inset
-        val bottom = size.height - inset
-        val midY = size.height / 2
-        val seam = (left + right) / 2
-        val seamTop = (top + midY) / 2
-        val seamBottom = (bottom + midY) / 2
-        val bar = size.width * .38f
-        val start = size.width * .02f
-        val firstLeft = start + inset
-        val firstRight = (start + bar - inset).coerceAtLeast(firstLeft)
-        val secondLeft = size.width - start - bar + inset
-        val secondRight = (size.width - start - inset).coerceAtLeast(secondLeft)
-        fun half(from: List<Offset>, to: List<Offset>): Path = Path().apply {
-            from.zip(to).forEachIndexed { i, (a, b) ->
-                val point = a + (b - a) * t
-                if (i == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+        playPauseHalves(size, progress) { points, round ->
+            val path = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+                close()
             }
-            close()
+            roundedFill(path, color, round)
         }
-        roundedFill(half(
-            listOf(Offset(left, top), Offset(seam, seamTop), Offset(seam, seamBottom), Offset(left, bottom)),
-            listOf(Offset(firstLeft, top), Offset(firstRight, top), Offset(firstRight, bottom), Offset(firstLeft, bottom))
-        ), color, round)
-        roundedFill(half(
-            listOf(Offset(seam, seamTop), Offset(right, midY), Offset(right, midY), Offset(seam, seamBottom)),
-            listOf(Offset(secondLeft, top), Offset(secondRight, top), Offset(secondRight, bottom), Offset(secondLeft, bottom))
-        ), color, round)
     }
+}
+
+const val PLAY_PAUSE_DURATION_MS = 300
+
+/** The full player and the Swing tray draw the same two interpolated polygons. */
+fun playPauseHalves(size: Size, progress: Float, drawHalf: (List<Offset>, Float) -> Unit) {
+    val round = size.height * .14f
+    val inset = round / 2
+    val left = size.width * .20f
+    val right = size.width * .98f - inset
+    val top = inset
+    val bottom = size.height - inset
+    val midY = size.height / 2
+    val seam = (left + right) / 2
+    val seamTop = (top + midY) / 2
+    val seamBottom = (bottom + midY) / 2
+    val bar = size.width * .38f
+    val start = size.width * .02f
+    val firstLeft = start + inset
+    val firstRight = (start + bar - inset).coerceAtLeast(firstLeft)
+    val secondLeft = size.width - start - bar + inset
+    val secondRight = (size.width - start - inset).coerceAtLeast(secondLeft)
+    fun half(from: List<Offset>, to: List<Offset>) {
+        drawHalf(from.indices.map { i -> from[i] + (to[i] - from[i]) * progress }, round)
+    }
+    half(
+        listOf(Offset(left, top), Offset(seam, seamTop), Offset(seam, seamBottom), Offset(left, bottom)),
+        listOf(Offset(firstLeft, top), Offset(firstRight, top), Offset(firstRight, bottom), Offset(firstLeft, bottom))
+    )
+    half(
+        listOf(Offset(seam, seamTop), Offset(right, midY), Offset(right, midY), Offset(seam, seamBottom)),
+        listOf(Offset(secondLeft, top), Offset(secondRight, top), Offset(secondRight, bottom), Offset(secondLeft, bottom))
+    )
 }

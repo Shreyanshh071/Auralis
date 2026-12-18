@@ -843,7 +843,7 @@ fun AuralisDesktopApp(
             turnOn = { playback?.setShuffle(true) }
         )
     }
-    var showLyricsProviders by remember { mutableStateOf(false) }
+    var lyricsProviderAnchor by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
     val menuInvocation = remember { com.auralis.music.windows.library.MenuInvocationAnchor() }
     val cardExpansion = remember { CardExpansion() }
     val desktopDensity = androidx.compose.ui.unit.Density(nativeDensity.density * densityScale, nativeDensity.fontScale)
@@ -857,7 +857,7 @@ fun AuralisDesktopApp(
         com.auralis.music.ui.player.LocalShuffleControl provides shuffleControl,
         com.auralis.music.ui.components.LocalTypingFocusTracker provides typingFocusTracker,
         com.auralis.music.ui.lyrics.LocalLyricsProviderPicker provides
-            if (lyrics != null) ({ showLyricsProviders = true }) else null,
+            if (lyrics != null) ({ lyricsProviderAnchor = com.auralis.music.windows.library.pointerInWindow() }) else null,
         com.auralis.music.ui.components.LocalDesktopListScroll provides { list ->
             com.auralis.music.windows.player.desktopListScroll(list)
         },
@@ -921,13 +921,14 @@ fun AuralisDesktopApp(
                 com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync, showMessage = showUnavailable) { syncPlaylistId = null }
             }
         }
-        AnimatedModalSlot(visible = showLyricsProviders && lyrics != null) { targetVisible, onExitComplete ->
+        AnimatedNullableSlot(lyricsProviderAnchor.takeIf { lyrics != null }) { anchor, targetVisible, onExitComplete ->
             lyrics?.let {
                 com.auralis.music.windows.player.LyricsProviderPicker(
                     controller = it,
+                    anchor = anchor,
                     visible = targetVisible,
                     onExitComplete = onExitComplete
-                ) { showLyricsProviders = false }
+                ) { lyricsProviderAnchor = null }
             } ?: androidx.compose.runtime.LaunchedEffect(Unit) { onExitComplete() }
         }
         AnimatedModalSlot(visible = showImport) { targetVisible, onExitComplete ->
@@ -1005,8 +1006,9 @@ fun AuralisDesktopApp(
                 onDisconnected = { youtubeLibrary.signOut() }
             ) { showSignIn = false }
         }
+        com.auralis.music.windows.update.DesktopUpdatePrompt()
         val modalOverlayActive = showImport || showDiscord || showSettings || showTogether ||
-            showCreatePlaylist || showSignIn || showLyricsProviders || syncPlaylistId != null ||
+            showCreatePlaylist || showSignIn || lyricsProviderAnchor != null || syncPlaylistId != null ||
             menuTrack != null || showYouTubeAccounts || youtubeFallback != null
         // Blur the actual page beneath sign-in, rather than letting crisp rows show through
         // its translucent surface. No screenshot/readback is needed to open the dialog.
@@ -1413,7 +1415,6 @@ fun AuralisDesktopApp(
                             }
                         }
                         }
-                        com.auralis.music.windows.update.DesktopUpdatePrompt(Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, end = 16.dp, bottom = 18.dp))
                     }
                     if (showNowPlaying && playback != null && lyrics != null) {
                       if (rightLimit > rightMinimum.value) {

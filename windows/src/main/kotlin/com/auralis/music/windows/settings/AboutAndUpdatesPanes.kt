@@ -451,10 +451,10 @@ internal fun UpdatesPane() {
     }
     key(revision) {
         SettingsGroup("Update settings", Icons.Outlined.SystemUpdateAlt) {
-            SettingToggle("Automatically check for updates", "Once a day while Auralis is open", UpdatePreferences.autoCheck) {
+            SettingToggle("Automatically check for updates", "On startup and hourly while Auralis is open", UpdatePreferences.autoCheck) {
                 UpdatePreferences.autoCheck = it
             }
-            SettingToggle("Enable update notifications", "A card in the corner when an update is ready", UpdatePreferences.prompts) {
+            SettingToggle("Enable update notifications", "Show a pop-up when a newer version is found", UpdatePreferences.prompts) {
                 UpdatePreferences.prompts = it
             }
         }

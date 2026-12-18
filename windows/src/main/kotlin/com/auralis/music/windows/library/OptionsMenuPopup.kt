@@ -264,7 +264,7 @@ internal fun OptionsMenuSurface(maxHeight: Dp, captureBackdrop: Boolean, rows: M
 }
 
 /** The pointer in window pixels (where the right-click or the â‹® click happened). */
-private fun pointerInWindow(): IntOffset = runCatching {
+internal fun pointerInWindow(): IntOffset = runCatching {
     val window = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
         ?: java.awt.Window.getWindows().firstOrNull { it.isVisible && it.isFocused }
         ?: error("No focused window")

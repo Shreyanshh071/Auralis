@@ -748,10 +748,13 @@ fun main(args: Array<String>) {
                 kotlin.system.exitProcess(0)
             }
         }
+        val hideToTray: () -> Unit = {
+            runCatching { flushWindowState() }
+            windowVisible = false
+        }
         val requestClose: () -> Unit = {
             if (isMac || com.auralis.music.windows.media.shouldCloseToTray(systemSettings.closeToTray, systemTray?.available == true)) {
-                runCatching { flushWindowState() }
-                windowVisible = false
+                hideToTray()
             } else closeApp()
         }
         val restartApp: () -> Unit = {
@@ -766,7 +769,7 @@ fun main(args: Array<String>) {
         }
         // "Restart to update" closes through the same orderly shutdown; its helper reopens Auralis.
         SideEffect { com.auralis.music.windows.update.DesktopUpdater.closeApp = closeApp }
-        // Update checks start once the app is up (off the UI thread, after a short delay of their own).
+        // Check for an update off the UI thread as soon as the app is up.
         LaunchedEffect(components != null) {
             if (components != null && selfTest == null && perfProbe == null && !syncPilot) com.auralis.music.windows.update.DesktopUpdater.start()
         }
@@ -817,12 +820,21 @@ fun main(args: Array<String>) {
         }
 
         // Install system tray at application scope so it stays present even when the window is hidden/minimized to tray
-        DisposableEffect(systemSettings.closeToTray || systemSettings.songNotifications) {
+        val trayScope = rememberCoroutineScope()
+        val trayReducedMotion = com.auralis.music.ui.theme.rememberReducedMotion()
+        val trayPlayback = remember(components, trayReducedMotion) {
+            components?.let { ready -> ready.playback?.let { player ->
+                com.auralis.music.windows.media.TrayPlayback(player, ready.library, trayScope, trayReducedMotion)
+            } }
+        }
+        DisposableEffect(systemSettings.closeToTray || systemSettings.songNotifications, trayPlayback) {
             val tray = if (systemSettings.closeToTray || systemSettings.songNotifications)
-                com.auralis.music.windows.media.DesktopSystemTray(openWindow, closeApp, onRestart = restartApp).also { it.install() } else null
+                com.auralis.music.windows.media.DesktopSystemTray(openWindow, closeApp, onRestart = restartApp,
+                    onHide = hideToTray, playback = trayPlayback).also { it.install() } else null
             systemTray = tray
             onDispose { tray?.close(); if (systemTray === tray) systemTray = null }
         }
+        LaunchedEffect(systemTray) { systemTray?.observePlayback() }
 
         // Continuously poll for restore requests at application scope so double-clicking the shortcut
         // or clicking the app icon restores the window even when minimized to the tray

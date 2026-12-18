@@ -59,7 +59,7 @@ class MacDesktopLifecycleTest {
                 assertTrue(visibleCount > 50, "Knot glyph must contain visible pixels")
 
                 val popup = added.popupMenu
-                assertEquals(3, popup.itemCount, "Menu should have Open, separator, and Quit")
+                assertEquals(4, popup.itemCount, "Menu should have Open, Restart, separator, and Quit")
 
                 val openItem = popup.getItem(0)
                 assertEquals("Open Auralis", openItem.label)
@@ -69,10 +69,11 @@ class MacDesktopLifecycleTest {
                 openItem.actionListeners.forEach { it.actionPerformed(ActionEvent(openItem, ActionEvent.ACTION_PERFORMED, "Open")) }
                 assertEquals(1, opens, "Open Auralis click must trigger onOpen")
 
-                val separatorItem = popup.getItem(1)
+                assertEquals("Restart Auralis", popup.getItem(1).label)
+                val separatorItem = popup.getItem(2)
                 assertEquals("-", separatorItem.label)
 
-                val quitItem = popup.getItem(2)
+                val quitItem = popup.getItem(3)
                 assertEquals("Quit Auralis", quitItem.label)
                 assertEquals(0, quits)
 

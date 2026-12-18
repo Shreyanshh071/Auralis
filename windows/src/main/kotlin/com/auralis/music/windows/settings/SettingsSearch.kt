@@ -162,8 +162,8 @@ internal val settingEntries: List<SettingEntry> = buildList {
     tab(SettingsTab.UPDATES) {
         group("Current version") { other("Check for updates", keywords = "version upgrade") }
         group("Update settings") {
-            row("Automatically check for updates", "Once a day while Auralis is open", "auto daily")
-            row("Enable update notifications", "A card in the corner when an update is ready", "prompt popup")
+            row("Automatically check for updates", "On startup and hourly while Auralis is open", "auto hourly")
+            row("Enable update notifications", "Show a pop-up when a newer version is found", "prompt popup")
         }
         group("Changelog") { other("Changelog", keywords = "release patch notes what's new") }
     }

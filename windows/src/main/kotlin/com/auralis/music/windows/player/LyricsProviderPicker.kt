@@ -16,17 +16,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.domain.model.LyricsProvider
 import com.auralis.music.domain.model.SyncType
 import com.auralis.music.ui.theme.*
-import com.auralis.music.windows.AnimatedModalPopup
+import com.auralis.music.windows.MacWindowChrome
+import com.auralis.music.windows.glassDropdownAbove
+import com.auralis.music.windows.menuPivot
+import com.auralis.music.windows.menuPopupMotion
+import com.auralis.music.windows.notifyFirstOverlayDraw
+import com.auralis.music.windows.rememberMenuMotion
 import com.auralis.music.windows.LiquidPopupSurface
 
 private fun LyricsProvider.displayName(): String = when (this) {
@@ -50,6 +65,7 @@ private fun LyricsProvider.displayName(): String = when (this) {
 @Composable
 internal fun LyricsProviderPicker(
     controller: DesktopLyricsController,
+    anchor: IntOffset,
     visible: Boolean = true,
     onExitComplete: () -> Unit = {},
     onDismiss: () -> Unit
@@ -61,15 +77,39 @@ internal fun LyricsProviderPicker(
         if (state.trackId != initialTrack || (pending != null && state.lyrics?.provider == pending &&
             state.providerStatus[pending] == DesktopLyricsController.ProviderStatus.FOUND)) onDismiss()
     }
-    LyricsProviderPickerContent(controller.selectableProviders(), state, visible = visible, onExitComplete = onExitComplete, onPick = {
+    LyricsProviderPickerContent(controller.selectableProviders(), state, anchor, visible = visible, onExitComplete = onExitComplete, onPick = {
         pending = it; controller.pickProvider(it)
     }, onDismiss = onDismiss)
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun LyricsProviderPickerContent(providers: List<LyricsProvider>, state: DesktopLyricsController.State,
+    anchor: IntOffset,
     visible: Boolean = true, onExitComplete: () -> Unit = {},
     onPick: (LyricsProvider) -> Unit, onDismiss: () -> Unit) {
+    MacWindowChrome.ModalOverlayEffect()
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val margin = with(density) { 8.dp.roundToPx() }
+    val maxHeight = with(density) {
+        val room = maxOf(anchor.y, window.height - anchor.y) - margin - margin / 2
+        room.coerceAtLeast(1).toDp()
+    }
+    val maxWidth = with(density) { (window.width - 2 * margin).coerceAtLeast(1).toDp() }
+    var pivot by remember(anchor) { mutableStateOf(TransformOrigin.Center) }
+    val position = remember(anchor, margin) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val point = IntRect(anchor, IntSize.Zero)
+                val origin = glassDropdownAbove(point, windowSize, popupContentSize, margin)
+                pivot = menuPivot(anchor, origin, popupContentSize)
+                return origin
+            }
+        }
+    }
+    val motion = rememberMenuMotion(visible, onExitComplete)
     val glass = LocalAppearanceSettings.current.liquidGlass
     val surface = MaterialTheme.dynamicSurface
     val accent = MaterialTheme.dynamicPrimary
@@ -116,22 +156,17 @@ internal fun LyricsProviderPickerContent(providers: List<LyricsProvider>, state:
             }
         }
     }
-    AnimatedModalPopup(
-        onDismiss = onDismiss,
-        visible = visible,
-        onExitComplete = onExitComplete,
-        scrimAlpha = .36f,
-        enterDurationMs = 170,
-        exitDurationMs = 130,
-        minScale = .94f,
-        translationDp = 10.dp
-    ) { _, _ ->
-        if (glass) LiquidPopupSurface(
-            tint = lerp(surface, accent, .10f).copy(alpha = .44f),
-            blurDp = 10f,
-            captureBackdrop = visible,
-            content = content
-        )
-        else Surface(shape = RoundedCornerShape(18.dp), color = surface, shadowElevation = 12.dp, content = content)
+    Popup(popupPositionProvider = position, onDismissRequest = { if (visible) onDismiss() },
+        properties = PopupProperties(focusable = true)) {
+        Box(Modifier.sizeIn(maxWidth = maxWidth, maxHeight = maxHeight)
+            .notifyFirstOverlayDraw(motion).menuPopupMotion(motion) { pivot }) {
+            if (glass) LiquidPopupSurface(
+                tint = lerp(surface, accent, .10f).copy(alpha = .44f),
+                blurDp = 10f,
+                captureBackdrop = visible,
+                content = content
+            )
+            else Surface(shape = RoundedCornerShape(18.dp), color = surface, shadowElevation = 12.dp, content = content)
+        }
     }
 }
