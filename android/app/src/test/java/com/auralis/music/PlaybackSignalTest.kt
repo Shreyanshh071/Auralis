@@ -1,11 +1,37 @@
 package com.auralis.music
 
+import com.auralis.music.data.service.PlaybackSignal
+import com.auralis.music.data.service.QualityBadge
+import com.auralis.music.data.service.qualityBadge
 import com.auralis.music.data.service.PlaybackSignals
 import com.auralis.music.data.service.SignalSource
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlaybackSignalTest {
+    @Test fun `badge follows detected audio and lookup state`() {
+        val opus = PlaybackSignal(SignalSource.YOUTUBE, codec = "Opus", kbps = 160)
+        assertEquals(null, opus.qualityBadge())
+        assertEquals(QualityBadge.CHECKING, opus.copy(checkingLossless = true).qualityBadge())
+        assertEquals(null, opus.copy(kbps = 255).qualityBadge())
+        assertEquals(QualityBadge.HIGH, opus.copy(kbps = 256).qualityBadge())
+        assertEquals(QualityBadge.ATMOS, opus.copy(codec = "EAC3-JOC").qualityBadge())
+        val flac = opus.copy(codec = "FLAC", outputBits = "24-bit", sampleRateHz = 48000)
+        assertEquals(QualityBadge.LOSSLESS, flac.qualityBadge())
+        assertEquals(QualityBadge.HI_RES, flac.copy(sourceBits = 24).qualityBadge())
+        assertEquals(QualityBadge.HI_RES, flac.copy(sampleRateHz = 96000).qualityBadge())
+    }
+
+    @Test fun `reads FLAC depth from streaminfo only`() {
+        val data = "fLaC".toByteArray().copyOf(42)
+        data[7] = 34
+        data[20] = 1
+        data[21] = 0x70
+        assertEquals(24, PlaybackSignals.flacDepth(data))
+        assertEquals(null, PlaybackSignals.flacDepth(data.copyOf(20)))
+        assertEquals(null, PlaybackSignals.flacDepth(ByteArray(42)))
+    }
+
     private val youtube = "https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1&itag=251&clen=4000000&mime=audio%2Fwebm"
     private val saavn = "https://aac.saavncdn.com/123/abc_320.mp4"
 

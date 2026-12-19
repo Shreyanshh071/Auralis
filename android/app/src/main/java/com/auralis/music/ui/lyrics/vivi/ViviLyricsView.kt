@@ -138,6 +138,7 @@ import com.auralis.music.ui.lyrics.LocalLyricsContainTranscription
 import com.auralis.music.ui.lyrics.showLyricSubtitle
 import com.auralis.music.ui.lyrics.LyricsCredits
 import com.auralis.music.ui.lyrics.LyricsIntervalIndicator
+import com.auralis.music.ui.lyrics.lyricsDotsAlignment
 import com.auralis.music.ui.lyrics.LyricsResyncButton
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -542,8 +543,9 @@ internal fun ViviLyricsView(
                             visible = isSynced && nearCurrent && effectivePlaybackPosition in (listItem.gapStartMs - 300L)..listItem.gapEndMs,
                             color = expressiveAccent,
                             isMetroLyrics = isMetro,
+                            horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
                             onSkip = { onSeekTo(listItem.gapEndMs) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                             )
                         }
                         is LyricsListItem.Line -> {

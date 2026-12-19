@@ -1,5 +1,6 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
@@ -305,7 +306,7 @@ fun DownloadedHubView(
         }
     }
     Box(
-        modifier = Modifier.fillMaxSize().statusBarsPadding()
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(playerStatusBarInsets)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (!floatHeader) header()

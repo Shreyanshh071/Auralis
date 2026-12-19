@@ -1143,6 +1143,8 @@ fun ExperimentalLyricsView(
                                         currentTimeMsState = introTimeState,
                                         introDurationMs = introDurationMs,
                                         isMetroLyrics = true,
+                                        horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                         onSkipIntro = { onSeekTo(introDurationMs) }
                                     )
                                 }
@@ -1249,6 +1251,8 @@ fun ExperimentalLyricsView(
                                 visible = indicatorVisible,
                                 color = Color.White,
                                 isMetroLyrics = true,
+                                horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
+                                modifier = Modifier.padding(horizontal = 16.dp),
                                 onSkip = { onSeekTo(listItem.gapEndMs) }
                             )
                         }

@@ -918,6 +918,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         onTrackCompletedListeners.remove(listener)
     }
 
+    private val lookupSession = MutableStateFlow<Long?>(null)
     private val currentSessionId = java.util.concurrent.atomic.AtomicLong(0L)
     private var activeTimingTracker: PlaybackTimingTracker? = null
 
@@ -1032,6 +1033,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         )
         activeTimingTracker = tracker
         currentSessionId.set(requestId)
+        lookupSession.value = null
         streamResolveJob?.cancel()
         nativeStreamPreparation?.cancel()
         nativeStreamPreparation = null
@@ -1116,7 +1118,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                                     track, recordingId, quality,
                                     allowLossless = !preferJioSaavn,
                                     retryFailedExtraction = recovering,
-                                    allowJioSaavn = !preferJioSaavn
+                                    allowJioSaavn = !preferJioSaavn,
+                                    onLosslessLookup = { active ->
+                                        lookupSession.update { previous ->
+                                            when {
+                                                active && currentSessionId.get() == requestId -> requestId
+                                                !active && previous == requestId -> null
+                                                else -> previous
+                                            }
+                                        }
+                                    }
                                 )
                             } catch (e: Throwable) {
                                 if (e is CancellationException) throw e
@@ -1264,7 +1275,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         quality: com.auralis.music.domain.model.AudioQuality,
         allowLossless: Boolean = true,
         retryFailedExtraction: Boolean = false,
-        allowJioSaavn: Boolean = true
+        allowJioSaavn: Boolean = true,
+        onLosslessLookup: ((Boolean) -> Unit)? = null
     ): String? = AudioStreamResolver.resolveAudioStream(
             videoId = track.id,
             title = track.title,
@@ -1275,7 +1287,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             retryFailedExtraction = retryFailedExtraction,
             allowLossless = allowLossless,
             premiumRecordingId = recordingId,
-            allowJioSaavn = allowJioSaavn
+            allowJioSaavn = allowJioSaavn,
+            onLosslessLookup = onLosslessLookup
         )
 
     fun prefetchTrack(track: Track?) {
@@ -2379,6 +2392,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         youTubeEngine.stop()
     }
 
+    internal val checkingLossless: Flow<Boolean> = lookupSession.map { it == currentSessionId.get() }.distinctUntilChanged()
+
     /** Stats for nerds. Reads the player, so call it on the main thread. */
     suspend fun playbackSignal(): PlaybackSignal {
         if (!isUsingExoPlayer) {
@@ -2405,6 +2420,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             mediaId = item?.mediaId,
             itag = if (source == SignalSource.YOUTUBE) PlaybackSignals.itagOf(url) else null,
             codec = PlaybackSignals.codecName(format?.sampleMimeType),
+            sourceBits = format?.initializationData?.firstNotNullOfOrNull(PlaybackSignals::flacDepth),
             kbps = PlaybackSignals.bitrateOf(url, durationMs, fileBytes, format?.bitrate ?: -1),
             sampleRateHz = format?.sampleRate?.takeIf { it > 0 },
             channels = format?.channelCount?.takeIf { it > 0 },

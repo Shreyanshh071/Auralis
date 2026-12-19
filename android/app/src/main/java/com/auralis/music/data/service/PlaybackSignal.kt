@@ -25,8 +25,23 @@ data class PlaybackSignal(
     val bufferedMs: Long? = null,
     val networkKbps: Int? = null,
     val underruns: Int = 0,
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    val sourceBits: Int? = null,
+    val checkingLossless: Boolean = false
 )
+
+internal enum class QualityBadge { CHECKING, LOSSLESS, HI_RES, ATMOS, HIGH }
+
+private val losslessCodecs = setOf("FLAC", "ALAC", "X-FLAC", "X-ALAC", "RAW")
+
+internal fun PlaybackSignal.qualityBadge(): QualityBadge? = when {
+    codec in losslessCodecs || codec?.startsWith("DSD") == true ->
+        if ((sourceBits ?: 0) > 16 || (sampleRateHz ?: 0) > 48000) QualityBadge.HI_RES else QualityBadge.LOSSLESS
+    codec == "EAC3-JOC" -> QualityBadge.ATMOS
+    checkingLossless -> QualityBadge.CHECKING
+    codec != null && (kbps ?: 0) >= 256 -> QualityBadge.HIGH
+    else -> null
+}
 
 internal object PlaybackSignals {
     private val SaavnBitrate = Regex("_(\\d{2,3})\\.mp4", RegexOption.IGNORE_CASE)
@@ -64,6 +79,14 @@ internal object PlaybackSignals {
         val kbps = lossless?.bitrateKbps
         if (kbps != null && kbps > 0) return kbps
         return null
+    }
+
+    // Media3 FLAC initialization data starts with fLaC and a STREAMINFO metadata block.
+    fun flacDepth(data: ByteArray): Int? {
+        if (data.size < 42 || data[0] != 0x66.toByte() || data[1] != 0x4c.toByte() ||
+            data[2] != 0x61.toByte() || data[3] != 0x43.toByte() || data[4].toInt() and 127 != 0
+        ) return null
+        return (((data[20].toInt() and 1) shl 4) or ((data[21].toInt() and 255) shr 4)) + 1
     }
 
     fun codecName(mime: String?): String? = when (mime) {

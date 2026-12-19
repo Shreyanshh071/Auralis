@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import com.auralis.music.ui.glass.frostInset
 import com.auralis.music.ui.glass.pageBackgroundGlass
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.Spring
@@ -45,7 +47,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -308,7 +309,7 @@ internal fun ThemeAndColorsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .rubberBandOverscroll(scrollState)
-                .statusBarsPadding().verticalScroll(scrollState),
+                .windowInsetsPadding(playerStatusBarInsets).verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             com.auralis.music.ui.glass.PageHeading(

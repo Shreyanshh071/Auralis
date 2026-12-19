@@ -52,6 +52,7 @@ import com.auralis.music.ui.glass.*
 import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
 // The player's maxBufferMs: a full meter is everything it will hold ahead.
@@ -67,9 +68,21 @@ internal fun rememberPlayerSignal(trackId: String?): State<PlaybackSignal?>? {
     val player = remember(context) { AuralisAudioPlayer.getInstance(context) }
     val signal = remember(trackId) { mutableStateOf<PlaybackSignal?>(null) }
     LaunchedEffect(player, trackId) {
-        while (true) {
-            signal.value = player.playbackSignal()
-            delay(500L)
+        player.checkingLossless.collectLatest { checking ->
+            if (checking) {
+                signal.value = PlaybackSignal(SignalSource.NOT_STARTED, checkingLossless = true)
+                return@collectLatest
+            }
+            var fastReads = 5
+            while (true) {
+                val reading = player.playbackSignal()
+                // Keep the previous label through initial preparation and same-item rebuffering.
+                val previous = signal.value
+                val waiting = reading.codec == null && player.isBuffering.value &&
+                    (previous?.checkingLossless == true || previous?.mediaId == reading.mediaId)
+                if (!waiting) signal.value = reading
+                delay(if (reading.codec == null && fastReads-- > 0) 100L else 500L)
+            }
         }
     }
     return signal
@@ -82,7 +95,7 @@ internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
     // A blank line keeps the same height while the decoder is loading or buffering.
     val text = if (current?.codec == null) "" else listOfNotNull(
         current.codec,
-        current.outputBits?.let { str(R.string.stats_inline_output_bits, it) },
+        current.sourceBits?.let { "$it-bit" } ?: current.outputBits?.let { str(R.string.stats_inline_output_bits, it) },
         current.sampleRateHz?.let { String.format(Locale.US, "%.1f kHz", it / 1000f) },
         current.kbps?.let { "$it kbps" },
         current.channels?.let { channels -> when (channels) {
@@ -94,8 +107,12 @@ internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
     Text(
         text = text,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        color = Color.White.copy(alpha = .78f),
-        fontSize = 11.sp,
+        color = Color.White.copy(alpha = .65f),
+        style = MaterialTheme.typography.labelSmall.copy(
+            shadow = androidx.compose.ui.graphics.Shadow(
+                Color.Black.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(0f, 1f), 4f
+            )
+        ),
         textAlign = TextAlign.Center,
         minLines = 1,
         maxLines = 1,

@@ -564,6 +564,7 @@ internal fun InstrumentalIntroIndicator(
     modifier: Modifier = Modifier,
     isMetroLyrics: Boolean = false,
     indicatorSize: Dp = if (isMetroLyrics) com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.MetroIndicatorSize else com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.StandardIndicatorSize,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     onSkipIntro: (() -> Unit)? = null
 ) {
     val currentTimeMs = currentTimeMsState.value
@@ -575,7 +576,7 @@ internal fun InstrumentalIntroIndicator(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 4.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = horizontalAlignment
     ) {
         LyricsDots(
             elapsedMs = currentTimeMs,

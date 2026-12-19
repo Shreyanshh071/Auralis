@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.OptionalGlassCard
 import com.auralis.music.ui.glass.pageGlassSelection
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -272,7 +273,7 @@ fun StatsScreen(
                 title = str(R.string.stats),
                 onBack = onDismiss,
                 backdrop = contentBackdrop,
-                modifier = Modifier.statusBarsPadding()
+                modifier = Modifier.windowInsetsPadding(playerStatusBarInsets)
             ) {
                 com.auralis.music.ui.glass.FloatingPageButton(
                     Icons.Rounded.AutoAwesome, str(R.string.your_wrapped), contentBackdrop, onClick = onOpenWrapped

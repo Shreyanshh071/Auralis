@@ -144,6 +144,10 @@
     <string name="stats_for_nerds">Stats for nerds</string>
     <string name="show_player_audio_stats_description">Show live audio format and quality on the player</string>
     <string name="stats_inline_output_bits">%1$s output</string>
+    <string name="stats_upgrading">Upgrading quality</string>
+    <string name="stats_lossless_label">Lossless</string>
+    <string name="stats_hi_res_label">Hi-Res Lossless</string>
+    <string name="stats_atmos_label">Dolby Atmos</string>
     <string name="stats_inline_mono">Mono</string>
     <string name="stats_inline_stereo">Stereo</string>
     <string name="stats_inline_channel_count">%1$d channels</string>

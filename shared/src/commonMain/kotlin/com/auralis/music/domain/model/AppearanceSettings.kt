@@ -44,7 +44,7 @@ data class AppearanceSettings(
     val inlineLyricsOldPlayer: Boolean = true,
     val inlineLyricsImmersive: Boolean = true,
     val playerButtonColors: String = "Default",
-    val playerSliderStyle: String = "Wavy",
+    val playerSliderStyle: String = "Slim",
     val immersiveBlendTargets: Set<ImmersiveBlendTarget> = ImmersiveBlendTarget.entries.toSet(),
     val showDownloadButton: Boolean = true,
     val enableSwipeToChangeSong: Boolean = true,
@@ -54,7 +54,7 @@ data class AppearanceSettings(
 
     // ── Lyrics ──
     val experimentalLyrics: Boolean = false,
-    val lyricsTextPosition: String = "Centre",
+    val lyricsTextPosition: String = "Left",
     val respectAgentPositioning: Boolean = true,
     val changeLyricsOnTap: Boolean = true,
     val autoScrollLyrics: Boolean = true,

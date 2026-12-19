@@ -269,7 +269,7 @@ fun ImmersivePlayerContainer(
     enableSwipeToChangeSong: Boolean = true,
     hidePlayerThumbnail: Boolean = false,
     cropAlbumArt: Boolean = true,
-    sliderStyle: String = "Wavy",
+    sliderStyle: String = "Slim",
     standardLyricsBlur: Boolean = false,
     onArtistClick: ((Artist) -> Unit)? = null,
     onAddToPlaylist: () -> Unit = {}

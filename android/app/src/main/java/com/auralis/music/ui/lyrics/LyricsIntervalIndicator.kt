@@ -120,6 +120,7 @@ fun LyricsIntervalIndicator(
     color: Color = Color.White,
     isMetroLyrics: Boolean = false,
     indicatorSize: Dp = if (isMetroLyrics) WavyProgressIndicatorDefaults.MetroIndicatorSize else WavyProgressIndicatorDefaults.StandardIndicatorSize,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     onSkip: (() -> Unit)? = null
 ) {
     val alphaAnim = remember { Animatable(if (visible) 1f else 0f) }
@@ -148,7 +149,11 @@ fun LyricsIntervalIndicator(
                     alpha = alphaAnim.value
                     clip = true
                 },
-            contentAlignment = Alignment.Center
+            contentAlignment = androidx.compose.ui.BiasAlignment(when (horizontalAlignment) {
+                Alignment.Start -> -1f
+                Alignment.End -> 1f
+                else -> 0f
+            }, 0f)
         ) {
             LyricsDots(
                 elapsedMs = currentPositionMs - gapStartMs,

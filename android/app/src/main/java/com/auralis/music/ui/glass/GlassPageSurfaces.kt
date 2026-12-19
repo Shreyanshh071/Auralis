@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -149,7 +148,7 @@ internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modif
     val pageGlow = remember { PageGlow() }
     pageGlow.enabled = glass != null || glowWithoutGlass
     pageGlow.topOffsetPx = if (glowBehindStatusBar)
-        androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current) else 0
+        com.auralis.music.ui.player.playerStatusBarInsets.getTop(androidx.compose.ui.platform.LocalDensity.current) else 0
     if (glowBehindStatusBar) DisposableEffect(pageGlow) {
         onDispose { StatusBarGlow.release(pageGlow) }
     }
@@ -212,7 +211,7 @@ internal object StatusBarGlow {
  */
 @Composable
 internal fun Modifier.clipToBoundsBelowStatusBar(): Modifier {
-    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
+    val inset = com.auralis.music.ui.player.playerStatusBarInsets.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
     return drawWithContent {
         clipRect(left = 0f, top = -inset, right = size.width, bottom = size.height) { this@drawWithContent.drawContent() }
     }

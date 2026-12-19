@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.components.rubberBandOverscroll
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 
@@ -164,7 +165,7 @@ fun MoodAndGenresScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.dynamicBackground)
-            .statusBarsPadding()
+            .windowInsetsPadding(playerStatusBarInsets)
     ) {
         // ── TOP HEADER ──
         Text(

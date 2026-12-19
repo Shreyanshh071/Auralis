@@ -1,6 +1,7 @@
 package com.auralis.music.data.datastore
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -26,8 +27,25 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
+internal val APPEARANCE_DEFAULTS_1146 = booleanPreferencesKey("appearance_defaults_1146_applied")
+
+internal object AppearanceDefaults1146Migration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[APPEARANCE_DEFAULTS_1146] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            this[AppearanceSettingsDataStore.LYRICS_TEXT_POSITION] = "Left"
+            this[AppearanceSettingsDataStore.PLAYER_SLIDER_STYLE] = "Slim"
+            this[APPEARANCE_DEFAULTS_1146] = true
+        }
+
+    override suspend fun cleanUp() = Unit
+}
+
 val Context.appearanceSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "auralis_appearance_settings",
+    produceMigrations = { listOf(AppearanceDefaults1146Migration) },
     corruptionHandler = ReplaceFileCorruptionHandler {
         emptyPreferences()
     }

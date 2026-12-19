@@ -335,7 +335,8 @@ object AudioStreamResolver {
         retryFailedExtraction: Boolean = false,
         allowLossless: Boolean = true,
         premiumRecordingId: String? = null,
-        allowJioSaavn: Boolean = true
+        allowJioSaavn: Boolean = true,
+        onLosslessLookup: ((Boolean) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
         val effectiveTargetId = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
@@ -426,11 +427,16 @@ object AudioStreamResolver {
             if (shouldAttemptLossless) {
                 val (wonLossless, resolvedUrl) = coroutineScope {
                     val losslessJob = async {
-                        resolveLosslessSource(context, videoId, actualTargetId, title, artist, duration)?.also {
-                            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
-                        }?.url ?: run {
-                            losslessMissCache[losslessMissKey] = System.currentTimeMillis()
-                            null
+                        onLosslessLookup?.invoke(true)
+                        try {
+                            resolveLosslessSource(context, videoId, actualTargetId, title, artist, duration)?.also {
+                                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
+                            }?.url ?: run {
+                                losslessMissCache[losslessMissKey] = System.currentTimeMillis()
+                                null
+                            }
+                        } finally {
+                            onLosslessLookup?.invoke(false)
                         }
                     }
                     val fallbackJob = async { resolveNonLossless() }

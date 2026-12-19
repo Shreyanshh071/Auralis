@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.SettingsHeaderBackdrop
 import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
@@ -15,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,15 +25,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -138,7 +137,7 @@ internal fun SettingsPage(
     val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
     val progressiveBlurControlsHeader = progressiveBlur && supportsProgressiveHeaderBlur(appearance)
     val showHeaderBlur = progressiveBlurControlsHeader && appearance.progressiveHeaderBlur
-    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusBar = playerStatusBarInsets.asPaddingValues().calculateTopPadding()
     val bottom = bottomChromePadding().calculateBottomPadding()
     // The titles fade on their own graphics layers. A theme switch made while this page sits
     // hidden under a pushed page (alpha 0) left those layers showing the old colours: white on a
@@ -210,11 +209,11 @@ internal fun SettingsPage(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 str(R.string.back),
                 listBackdrop,
-                Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 14.dp, top = 12.dp),
+                Modifier.align(Alignment.TopStart).windowInsetsPadding(playerStatusBarInsets).padding(start = 14.dp, top = 12.dp),
                 onClick = onBack
             )
             Row(
-                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 12.dp),
+                Modifier.align(Alignment.TopEnd).windowInsetsPadding(playerStatusBarInsets).padding(end = 14.dp, top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) { actions(listBackdrop) }
             key(titleColor) { Text(
@@ -226,7 +225,7 @@ internal fun SettingsPage(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .statusBarsPadding()
+                    .windowInsetsPadding(playerStatusBarInsets)
                     .padding(start = 74.dp, end = 20.dp, top = 23.dp)
                     .graphicsLayer {
                         val scrolled = headerCollapse.value
