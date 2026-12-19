@@ -620,7 +620,7 @@ fun ImmersivePlayerContainer(
                             }
                     ) {
                         Spacer(Modifier.weight(1f))
-                        if (currentTab == NowPlayingTab.PLAYER) PlayerAudioStatsLine()
+                        PlayerAudioStatsLine()
                         ImmersiveTitleBlock(
                             track = titleTrack,
                             queue = queue,

@@ -23,8 +23,8 @@ class ClassicPlayerViewportMotionTest {
 
     @Test
     fun `hero flight outlasts the content crossfade and targets compact for both secondary tabs`() {
-        // Reference: 500ms cover morph, 350ms fade-in, 250ms fade-out (exit finishes first).
-        assertEquals(500, ClassicPlayerViewportMotion.HeroDurationMillis)
+        // Reference: 420ms cover morph, 350ms fade-in, 250ms fade-out (exit finishes first).
+        assertEquals(420, ClassicPlayerViewportMotion.HeroDurationMillis)
         assertTrue(ClassicPlayerViewportMotion.HeroDurationMillis > ClassicPlayerViewportMotion.ContentEnterDurationMillis)
         assertTrue(ClassicPlayerViewportMotion.ContentExitDurationMillis < ClassicPlayerViewportMotion.ContentEnterDurationMillis)
         assertEquals(0f, ClassicPlayerViewportMotion.heroProgressTarget(NowPlayingTab.PLAYER), epsilon)

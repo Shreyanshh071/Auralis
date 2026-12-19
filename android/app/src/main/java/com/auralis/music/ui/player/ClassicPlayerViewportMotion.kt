@@ -45,11 +45,11 @@ internal data class ClassicPlayerViewportMotionValues(
 )
 
 internal object ClassicPlayerViewportMotion {
-    // Timings: the cover flies into the header on a 500ms
+    // Timings: the cover flies into the header on a 420ms
     // FastOutSlowIn tween, and the body crossfades with the exit (250ms) finishing before the
     // enter (350ms) so the two never visibly overlap. No spring overshoot anywhere.
-    const val HeroDurationMillis = 500
-    const val HeroSettleFrames = 2
+    // BitChord's sleeve collapse uses the same easing and duration in both directions.
+    const val HeroDurationMillis = 420
     const val LayerPrepareDelayMillis = 900L
     /** Between pre-building the Lyrics tab and the Queue tab, so each lands in its own frame. */
     const val LayerPrepareGapMillis = 350L

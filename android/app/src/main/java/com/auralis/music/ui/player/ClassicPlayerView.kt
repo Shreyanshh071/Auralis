@@ -364,12 +364,18 @@ fun ClassicPlayerView(
                         heroArtworkPositionInRoot = coordinates.positionInRoot()
                         heroArtworkWidthPx = coordinates.size.width.toFloat()
                     }
-                }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            // Measure the stationary expanded slot, never the transformed sleeve.
+            Box(
+            modifier = Modifier
+                .fillMaxSize()
                 .then(artworkMotionModifier)
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0f)
                     val compactScale = if (heroArtworkWidthPx > 0f) {
-                        (nominalArtworkSizePx / heroArtworkWidthPx).coerceIn(0.12f, 0.4f)
+                        nominalArtworkSizePx / heroArtworkWidthPx
                     } else {
                         1f
                     }
@@ -503,20 +509,20 @@ fun ClassicPlayerView(
         }
 
         }
+        }
 
-        if (heroActionsEnabled) PlayerAudioStatsLine()
+        // Keep the measured cover bounds stable through the entire lyrics transition.
+        PlayerAudioStatsLine(Modifier.graphicsLayer {
+            alpha = controlsAlpha * ClassicPlayerViewportMotion.expandedMetadataAlpha(compactHeaderProgress.value)
+        })
         Spacer(modifier = Modifier.playerGap(ideal = 13.dp * spacing, minimum = 4.dp))
 
-        if (!uiState.showInlineLyrics) {
-            // Hidden preview keeps its room, so nothing moves when it is toggled; on a short
-            // screen this empty room is the first height given back.
-            Spacer(modifier = Modifier.playerGap(ideal = inlineLyricsSlotHeight(), minimum = 0.dp))
-        } else Box(
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = Modifier.fillMaxWidth().height(inlineLyricsSlotHeight())
                 .graphicsLayer { alpha = 1f - compactHeaderProgress.value },
             contentAlignment = Alignment.Center
         ) {
-            run {
+            if (uiState.showInlineLyrics) {
                 InlinePlayerLyrics(
                     lyrics = uiState.lyrics,
                     positionState = inlineLyricsPositionState,
@@ -1552,8 +1558,7 @@ internal fun rememberClassicPlayerMotion(
         }
     }
 
-    // The artwork and metadata share one interruption-safe spring path. The
-    // content follows with a softer upward spring and a short opacity ramp.
+    // The artwork and metadata share the same 420ms collapse in either direction.
     val heroProgress = remember { Animatable(ClassicPlayerViewportMotion.heroProgressTarget(currentTab)) }
     val compactHeaderProgress = remember(heroProgress) { heroProgress.asState() }
     LaunchedEffect(currentTab, reducedMotion) {
@@ -1561,10 +1566,6 @@ internal fun rememberClassicPlayerMotion(
         if (reducedMotion) {
             heroProgress.snapTo(target)
         } else if (heroProgress.value != target) {
-            // The tab's list spends its first frames being built. Leaving rest after that keeps
-            // the cover out of those long frames; a change mid-flight carries straight on.
-            val atRest = heroProgress.value <= 0.001f || heroProgress.value >= 0.999f
-            if (atRest) repeat(ClassicPlayerViewportMotion.HeroSettleFrames) { withFrameNanos { } }
             heroProgress.animateTo(target, heroMotionSpec)
         }
     }

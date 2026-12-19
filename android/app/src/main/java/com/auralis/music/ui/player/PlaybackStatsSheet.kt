@@ -24,6 +24,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,23 +58,30 @@ import java.util.Locale
 private const val BufferCapacityMs = 50_000L
 private const val BufferTicks = 28
 
-/** Only show format information that is reported by the currently playing media. */
+internal val LocalPlayerSignal = androidx.compose.runtime.compositionLocalOf<State<PlaybackSignal?>?> { null }
+
 @Composable
-internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
-    if (!LocalAppearanceSettings.current.showPlayerAudioStats) return
+internal fun rememberPlayerSignal(trackId: String?): State<PlaybackSignal?>? {
+    if (trackId == null || !LocalAppearanceSettings.current.showPlayerAudioStats) return null
     val context = LocalContext.current
     val player = remember(context) { AuralisAudioPlayer.getInstance(context) }
-    var signal by remember { mutableStateOf<PlaybackSignal?>(null) }
-    LaunchedEffect(player) {
+    val signal = remember(trackId) { mutableStateOf<PlaybackSignal?>(null) }
+    LaunchedEffect(player, trackId) {
         while (true) {
-            signal = player.playbackSignal()
+            signal.value = player.playbackSignal()
             delay(500L)
         }
     }
-    val current = signal ?: return
-    val codec = current.codec ?: return
-    val text = listOfNotNull(
-        codec,
+    return signal
+}
+
+@Composable
+internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
+    if (!LocalAppearanceSettings.current.showPlayerAudioStats) return
+    val current = LocalPlayerSignal.current?.value
+    // A blank line keeps the same height while the decoder is loading or buffering.
+    val text = if (current?.codec == null) "" else listOfNotNull(
+        current.codec,
         current.outputBits?.let { str(R.string.stats_inline_output_bits, it) },
         current.sampleRateHz?.let { String.format(Locale.US, "%.1f kHz", it / 1000f) },
         current.kbps?.let { "$it kbps" },
@@ -89,6 +97,7 @@ internal fun PlayerAudioStatsLine(modifier: Modifier = Modifier) {
         color = Color.White.copy(alpha = .78f),
         fontSize = 11.sp,
         textAlign = TextAlign.Center,
+        minLines = 1,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
     )

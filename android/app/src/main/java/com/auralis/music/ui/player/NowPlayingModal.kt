@@ -987,6 +987,7 @@ fun NowPlayingModal(
         else -> Color.White
     }
 
+    CompositionLocalProvider(LocalPlayerSignal provides rememberPlayerSignal(uiState.currentTrack?.id)) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -2286,6 +2287,8 @@ fun NowPlayingModal(
                 .windowInsetsPadding(playerNavigationBarInsets)
                 .padding(bottom = 64.dp)
         )
+    }
+
     }
 
     // Direct Track Options Bottom Sheet

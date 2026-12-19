@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
+import com.auralis.music.ui.player.LocalPlayerSignal
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -490,20 +494,44 @@ fun AuralisPlayerSlider(
         Spacer(modifier = Modifier.height(2.dp))
 
         // ── TIMESTAMPS ROW ──
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 4.dp)
         ) {
             Text(
+                modifier = Modifier.align(Alignment.CenterStart),
                 text = formatDuration(currentPosMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
+            val codec = LocalPlayerSignal.current?.value?.codec
+            if (codec == "FLAC" || codec == "ALAC") {
+                Row(
+                    modifier = Modifier.matchParentSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Canvas(Modifier.size(16.dp, 10.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val waves = Path()
+                        repeat(3) { i ->
+                            val x = w * (.05f + .18f * i)
+                            waves.moveTo(x, h * .55f)
+                            waves.cubicTo(x + w * .22f, -h, x + w * .24f, h * 1.9f, x + w * .54f, h * .45f)
+                        }
+                        drawPath(waves, textColor, style = Stroke(1.dp.toPx(), cap = StrokeCap.Round))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text("Lossless", color = textColor, style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp, maxLines = 1)
+                }
+            }
             Text(
+                modifier = Modifier.align(Alignment.CenterEnd),
                 text = formatDuration(totalDurationMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor,
