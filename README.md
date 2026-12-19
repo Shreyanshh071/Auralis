@@ -4,7 +4,7 @@
   <br />
   <br />
 
-  <a href="https://github.com/Shreyanshh071/Auralis/releases/latest"><img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" height="42" alt="Download for Android" /></a>
+  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6"><img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" height="42" alt="Download for Android" /></a>
   <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.5"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" height="42" alt="Download for Windows" /></a>
   <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos"><img src="https://img.shields.io/badge/Download-macOS%20(beta)-111111?style=for-the-badge&logo=apple&logoColor=white" height="42" alt="Download for macOS" /></a>
   <br />
@@ -14,7 +14,7 @@
   <br />
 
   ![GitHub release (latest by date)](https://img.shields.io/github/v/release/Shreyanshh071/Auralis?style=for-the-badge&color=8A2BE2)
-  ![APK Size](https://img.shields.io/badge/APK%20Size-41%20MB%20(Universal)-32CD32?style=for-the-badge&logo=android&logoColor=white)
+  ![APK Size](https://img.shields.io/badge/APK%20Size-44%20MB%20(Universal)-32CD32?style=for-the-badge&logo=android&logoColor=white)
   ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
@@ -64,11 +64,11 @@ Auralis brings syllable-synced lyrics from 14 sources to Android, Windows and ma
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **Android** | [Auralis-v1.1.4.5-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/download/v1.1.4.5/Auralis-v1.1.4.5-universal.apk) | Android 7.0+ · [Release notes](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.5) |
+| **Android** | [Auralis-v1.1.4.6-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/download/v1.1.4.6/Auralis-v1.1.4.6-universal.apk) | Android 7.0+ · [Release notes](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6) |
 | **Windows** | [Auralis-1.0.5.msi](https://github.com/Shreyanshh071/Auralis/releases/download/windows-v1.0.5/Auralis-1.0.5.msi) | Installer · updates itself from Settings → Updates |
 | **macOS** | [Auralis-1.0.1.dmg](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos) | Beta |
 
-The APK (~42 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64` CPUs — one download works on all of them.
+The APK (~44 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64` CPUs — one download works on all of them.
 
 ---
 
@@ -215,8 +215,9 @@ The APK (~42 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 - **Play anything available on YouTube Music** — search, browse and listen.
 - **Offline downloads** — save songs and whole playlists, including eligible Muzo tracks in lossless FLAC on Android.
 - **Offline song cache** — replay fully cached tracks, including supported lossless streams, within a storage limit you choose.
+- **Android Auto** lets you browse your library, search by voice, and access driving playlists from your car display.
 - **Gapless playback**, with adjustable **Crossfade** and beat-aware **Automix** transitions on Android.
-- **Sound Studio** (Android) includes playback speed and pitch, reverb, 8D rotation, loudness normalization, spatial audio, a 3D room, and a sound mixer. Find it under **Settings → Player and audio**.
+- **Sound Studio** (Android) includes Master Clarity, playback speed and pitch, reverb, 8D rotation, loudness normalization, spatial audio, a 3D room, and a sound mixer. Find it under **Settings → Player and audio**.
 - **Persistent queue** — your queue is still there when you reopen the app.
 - **Endless listening** — more songs load automatically when your queue is about to finish.
 - **Audio quality options** — choose Auto, High, Standard or Data Saver, or connect a custom lossless (FLAC) source.
@@ -254,7 +255,7 @@ The APK (~42 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 
 #### Experience
 
-- **Appearance styles** — choose Solid, Liquid Glass, Frost, or Light Glass on Android. Light Glass keeps live blur with simpler effects.
+- **Appearance styles** — choose Solid, Liquid Glass, Frosted Liquid Glass, Frost, or Light Glass on Android. Light Glass keeps live blur with simpler effects.
 - **Motion & animations** (Android) lets you adjust animation style, speed, touch feedback, and blur. Settings pages open from their tiles and return to them on back.
 - **Spotify Canvas and animated covers** — play available Canvas videos on the full player, with animated or still artwork as a fallback. Control Canvas, animated covers and Wi-Fi-only loading in Appearance.
 - **Battery Saver mode** — simplify blur and animations, pause animated artwork, and optionally activate with Android Battery Saver.
@@ -354,7 +355,7 @@ The app itself — native **Jetpack Compose** and **AndroidX Media3**, shrunk wi
 <summary><b>Which APK should I download? Do I need to know my phone's CPU architecture?</b></summary>
 <br>
 
-Download the universal APK from the [latest release](https://github.com/Shreyanshh071/Auralis/releases/latest). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
+Download the universal APK from the [Android release](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
 </details>
 
 <details>
