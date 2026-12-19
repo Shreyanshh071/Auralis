@@ -4,11 +4,6 @@ import android.os.Bundle
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.alpha
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.auralis.music.ui.glass.isLiquidGlassSupported
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clipToBounds
 import com.auralis.music.data.sync.StatsCloudSync
@@ -24,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.input.key.*
@@ -95,7 +89,9 @@ class TvActivity : ComponentActivity() {
                 MaterialTheme(colorScheme = darkColorScheme(
                     primary = accent, background = Night, surface = Panel, onSurface = Color.White
                 )) {
-                    TvShell(models, player, auth, home, library, options)
+                    CompositionLocalProvider(LocalTvLibraryRepository provides models.libraryRepository) {
+                        TvShell(models, player, auth, home, library, options)
+                    }
                 }
             }
         }
@@ -129,13 +125,14 @@ private enum class Page(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Outlined.Settings)
 }
 
-internal data class TvRelease(val cover: String?, val subtitle: String?, val id: String)
+internal data class TvRelease(val cover: String?, val subtitle: String?, val id: String, val localPlaylist: Boolean = false)
 
 internal data class TvCollection(
     val title: String,
     val songs: Flow<List<Track>>,
     val release: TvRelease? = null,
-    val downloads: Boolean = false
+    val downloads: Boolean = false,
+    val artist: com.auralis.music.domain.model.Artist? = null
 ) {
     constructor(title: String, load: suspend () -> List<Track>) :
         this(title, kotlinx.coroutines.flow.flow { emit(load()) })
@@ -151,6 +148,14 @@ private fun TvShell(
     val account by auth.uiState.collectAsState()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var detail by remember { mutableStateOf<TvCollection?>(null) }
+    val detailHistory = remember { mutableStateListOf<TvCollection>() }
+    fun openDetail(next: TvCollection) {
+        detail?.let { detailHistory.add(it) }
+        detail = next
+    }
+    fun closeDetail() {
+        detail = if (detailHistory.isNotEmpty()) detailHistory.removeAt(detailHistory.lastIndex) else null
+    }
     var startPanel by rememberSaveable { mutableStateOf(PlayerPanel.DEFAULT) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val track = state.currentTrack
@@ -162,7 +167,7 @@ private fun TvShell(
     BackHandler(full || detail != null || page != Page.HOME) {
         when {
             full -> expanded = false
-            detail != null -> detail = null
+            detail != null -> closeDetail()
             else -> page = Page.HOME
         }
     }
@@ -172,12 +177,8 @@ private fun TvShell(
         expanded = true
     }
     val palette by ArtworkPaletteCache.currentPalette.collectAsState()
-    val shellBackdrop = rememberLayerBackdrop()
-    val frostSupported = isLiquidGlassSupported() && !options.reduced
     Box(Modifier.fillMaxSize().background(Night)) {
-        Box(Modifier.matchParentSize().then(
-            if (frostSupported) Modifier.layerBackdrop(shellBackdrop) else Modifier
-        )) {
+        Box(Modifier.matchParentSize()) {
             if (track != null && !full) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(
                     listOf(palette.primary, palette.secondary, palette.tertiary)
@@ -209,24 +210,10 @@ private fun TvShell(
                 var expandedNav by remember { mutableStateOf(true) }
                 val railWidth by animateDpAsState(if (expandedNav) 176.dp else 62.dp,
                     tween(if (options.reduced) 0 else 260), label = "Navigation width")
-                val railShape = RoundedCornerShape(12.dp)
-                val glassTint = Brush.verticalGradient(listOf(
-                    Color(0xFF17171C).copy(.32f), Color(0xFF101115).copy(.48f)
-                ))
-                val glass = if (frostSupported) Modifier.drawBackdrop(
-                    backdrop = shellBackdrop,
-                    shape = { railShape },
-                    effects = { blur(32.dp.toPx() * .4f) },
-                    highlight = null,
-                    shadow = null,
-                    backdropScale = .4f
-                ) else Modifier
                 Column(Modifier.width(railWidth).fillMaxHeight()
                     .onFocusChanged { expandedNav = it.hasFocus }.focusGroup().focusProperties { right = contentFocus }
-                    .clip(railShape).then(glass).background(glassTint)
-                    .border(.8.dp, Brush.verticalGradient(listOf(
-                        Color.White.copy(.13f), Color.White.copy(.04f), Color.White.copy(.08f)
-                    )), railShape).padding(horizontal = 8.dp, vertical = 10.dp),
+                    .clip(RoundedCornerShape(12.dp)).background(Frost)
+                    .border(1.dp, Frost, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val labelAlpha by animateFloatAsState(
                         if (expandedNav) 1f else 0f, tween(if (options.reduced) 0 else 180),
@@ -247,6 +234,7 @@ private fun TvShell(
                                 Triple("History", Icons.Outlined.History, SurfaceLibrary.RECENT)).forEach { (title, icon, id) ->
                                 RailItem(title, icon, detail?.title == title, labelAlpha) {
                                     page = Page.LIBRARY
+                                    detailHistory.clear()
                                     detail = TvCollection(title, library.observeTracks(id))
                                 }
                             }
@@ -257,6 +245,7 @@ private fun TvShell(
                             if (item == Page.HOME && page == item && detail == null) Icons.Filled.Home else item.icon,
                             page == item && detail == null, labelAlpha,
                             if (page == item) Modifier.focusRequester(first) else Modifier) {
+                            detailHistory.clear()
                             detail = null
                             page = item
                         }
@@ -267,13 +256,13 @@ private fun TvShell(
                     val pages = rememberSaveableStateHolder()
                     val collection = detail
                     if (collection != null) {
-                        TvDetail(collection, player, { detail = null }, ::play)
+                        TvDetail(collection, models, player, ::closeDetail, ::openDetail, ::play)
                     } else pages.SaveableStateProvider(page.name) {
                         when (page) {
-                            Page.HOME -> TvHome(home, models, library, options, track?.id, { detail = it }, ::play) { page = Page.SEARCH }
-                            Page.EXPLORE -> TvExplore(models, { detail = it }, ::play)
-                            Page.SEARCH -> TvSearch(models, { detail = it }, ::play)
-                            Page.LIBRARY -> TvLibrary(library, { detail = it })
+                            Page.HOME -> TvHome(home, models, library, options, track?.id, ::openDetail, ::play) { page = Page.SEARCH }
+                            Page.EXPLORE -> TvExplore(models, ::openDetail, ::play)
+                            Page.SEARCH -> TvSearch(models, ::openDetail, ::play)
+                            Page.LIBRARY -> TvLibrary(library, models, ::openDetail)
                             Page.SETTINGS -> TvSettings(auth, options, state, player)
                         }
                     }
@@ -381,26 +370,24 @@ internal fun Transport(player: PlayerViewModel, state: PlayerUiState, modifier: 
     @Composable
     fun control(name: String, mod: Modifier = Modifier, action: () -> Unit, glyph: @Composable (Color) -> Unit) {
         var focus by remember { mutableStateOf(false) }
-        Box(mod.size(if (mini) 35.dp else 49.dp).clip(CircleShape)
+        Box(mod.size(if (mini) 36.dp else 49.dp).clip(CircleShape)
             .background(if (focus) Color.White.copy(.24f) else Color.Transparent)
             .onFocusChanged { focus = it.isFocused }.semantics { contentDescription = name }
             .clickable(onClick = action), contentAlignment = Alignment.Center) { glyph(Color.White) }
     }
-    val iconSize = if (mini) 18.dp else 24.dp
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 5.dp else 11.dp)) {
+    val iconSize = if (mini) 15.dp else 24.dp
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mini) 9.dp else 11.dp)) {
         control("Shuffle", action = { player.toggleShuffle() }) {
             Icon(Icons.Rounded.Shuffle, null, Modifier.size(iconSize), tint = if (state.isShuffled) Accent else it)
         }
         control("Previous", action = { player.previous() }) {
-            if (mini) Icon(Icons.Rounded.SkipPrevious, null, Modifier.size(23.dp), tint = it)
-            else ClassicSkipGlyph(false, it, Modifier.size(31.dp, 19.dp))
+            ClassicSkipGlyph(false, it, if (mini) Modifier.size(21.dp, 13.dp) else Modifier.size(31.dp, 19.dp))
         }
         control(if (state.isPlaying) "Pause" else "Play", modifier, player::togglePlayPause) {
-            MorphingPlayPauseGlyph(state.isPlaying, it, if (mini) Modifier.size(18.dp, 21.dp) else Modifier.size(25.dp, 29.dp))
+            MorphingPlayPauseGlyph(state.isPlaying, it, if (mini) Modifier.size(16.dp, 19.dp) else Modifier.size(25.dp, 29.dp))
         }
         control("Next", action = { player.next() }) {
-            if (mini) Icon(Icons.Rounded.SkipNext, null, Modifier.size(23.dp), tint = it)
-            else ClassicSkipGlyph(true, it, Modifier.size(31.dp, 19.dp))
+            ClassicSkipGlyph(true, it, if (mini) Modifier.size(21.dp, 13.dp) else Modifier.size(31.dp, 19.dp))
         }
         control("Repeat", action = { player.toggleRepeat() }) {
             Icon(if (state.repeatMode.name == "ONE") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, null,
@@ -410,7 +397,7 @@ internal fun Transport(player: PlayerViewModel, state: PlayerUiState, modifier: 
 }
 
 @Composable
-internal fun VolumeRail(vertical: Boolean) {
+internal fun VolumeRail(vertical: Boolean, compact: Boolean = false) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(android.media.AudioManager::class.java) }
     val stream = android.media.AudioManager.STREAM_MUSIC
@@ -431,18 +418,23 @@ internal fun VolumeRail(vertical: Boolean) {
         }
     }
     val fraction = level.toFloat() / max
-    val iconOverFill = fraction > (if (vertical) .13f else .16f)
+    val iconOverFill = fraction > .13f
     val thickness by animateDpAsState(if (focused) 24.dp else 20.dp, label = "Volume width")
-    val railSize = if (vertical) Modifier.width(thickness).fillMaxHeight(.34f) else Modifier.size(90.dp, 27.dp)
-    val dragVolume = Modifier.pointerInput(vertical, max) {
+    val railSize = if (vertical) Modifier.width(thickness).fillMaxHeight(.34f) else Modifier.size(if (compact) 56.dp else 88.dp, 36.dp)
+    val dragVolume = Modifier.pointerInput(vertical, max, compact) {
         detectDragGestures { event, _ ->
             event.consume()
-            val progress = if (vertical) 1f - event.position.y / size.height else event.position.x / size.width
+            val progress = if (vertical) 1f - event.position.y / size.height else {
+                val start = (if (compact) 20.dp else 26.dp).toPx()
+                (event.position.x - start) / (size.width - start).coerceAtLeast(1f)
+            }
             adjust((progress * max).roundToInt())
         }
     }
-    Box(railSize.then(dragVolume).clip(CircleShape).background(Color.Black.copy(.22f))
+    val surface = if (vertical) Modifier.background(Color.Black.copy(.22f))
         .border(1.dp, if (focused) Color.White else Color.White.copy(.24f), CircleShape)
+        else Modifier.background(if (focused) Frost else Color.Transparent)
+    Box(railSize.then(dragVolume).clip(if (vertical) CircleShape else RoundedCornerShape(8.dp)).then(surface)
         .onFocusChanged { focused = it.isFocused }
         .onPreviewKeyEvent {
             if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -456,21 +448,36 @@ internal fun VolumeRail(vertical: Boolean) {
         }.semantics { contentDescription = "Volume $level of $max. Up or down to adjust, OK to mute." }
         .clickable { if (level > 0) { restore = level; adjust(0) } else adjust(restore) },
         contentAlignment = if (vertical) Alignment.BottomCenter else Alignment.CenterStart) {
-        if (fraction > 0) Box((if (vertical) Modifier.fillMaxWidth().fillMaxHeight(fraction)
-            else Modifier.fillMaxHeight().fillMaxWidth(fraction)).background(Color.White.copy(.8f)))
-        Icon(if (level > 0) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, null,
-            Modifier.padding(3.dp, 6.dp).size(14.dp), tint = if (iconOverFill) Night else Color.White)
+        val icon = if (level > 0) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff
+        if (vertical) {
+            if (fraction > 0) Box(Modifier.fillMaxWidth().fillMaxHeight(fraction).background(Color.White.copy(.8f)))
+            Icon(icon, null, Modifier.padding(3.dp, 6.dp).size(14.dp), tint = if (iconOverFill) Night else Color.White)
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, Modifier.size(if (compact) 14.dp else 18.dp), tint = Color.White)
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+                Box(Modifier.weight(1f).height(if (focused) 4.dp else 2.dp).clip(CircleShape)
+                    .background(Color.White.copy(.35f))) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                }
+            }
+        }
     }
 }
+
+@Composable
+private fun Modifier.tvGlassSurface(shape: RoundedCornerShape): Modifier =
+    clip(shape)
+        .background(Brush.horizontalGradient(listOf(Accent.copy(.14f), Frost, Color.Black.copy(.2f))))
+        .border(1.dp, Frost, shape)
 
 @Composable
 private fun NowPlayingBar(player: PlayerViewModel, state: PlayerUiState, expand: (PlayerPanel) -> Unit) {
     val track = state.currentTrack ?: return
     val position = player.playbackPositionMs.collectAsState()
     var focused by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(16.dp))
-        .background(Brush.horizontalGradient(listOf(Accent.copy(.14f), Frost, Color.Black.copy(.2f))))
-        .border(1.dp, Frost, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp),
+    Row(Modifier.fillMaxWidth().height(74.dp)
+        .tvGlassSurface(RoundedCornerShape(16.dp)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (focused) Frost else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }.clickable { expand(PlayerPanel.DEFAULT) }.padding(4.dp),
@@ -480,18 +487,14 @@ private fun NowPlayingBar(player: PlayerViewModel, state: PlayerUiState, expand:
                 Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(track.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            ActionIcon(if (state.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                "Like", active = state.isFavorite) { player.toggleFavorite() }
         }
-        ActionIcon(if (state.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            "Like", active = state.isFavorite) { player.toggleFavorite() }
         Column(Modifier.weight(1.44f), horizontalAlignment = Alignment.CenterHorizontally) {
             Transport(player, state, mini = true)
             Progress(position, state.durationMs, player::seekTo, mini = true)
         }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            VolumeRail(false)
-            ActionIcon(Icons.Outlined.Textsms, "Lyrics") { expand(PlayerPanel.LYRICS) }
-            ActionIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Queue") { expand(PlayerPanel.QUEUE) }
-            ActionIcon(Icons.Default.Fullscreen, "Full player") { expand(PlayerPanel.DEFAULT) }
-        }
+        Spacer(Modifier.width(12.dp))
+        ActionIcon(Icons.Default.Fullscreen, "Full player") { expand(PlayerPanel.DEFAULT) }
     }
 }

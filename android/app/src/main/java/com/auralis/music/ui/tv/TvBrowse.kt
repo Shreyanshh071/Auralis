@@ -141,7 +141,8 @@ internal fun TvHome(home: HomeViewModel, models: AppViewModelProvider, library: 
             }
         }
         if (recent.isNotEmpty()) item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Recents", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                 ActionIcon(
                     if (options.compactRecents) Icons.Default.GridView else Icons.Default.ViewList,
@@ -229,7 +230,7 @@ internal fun TvSearch(models: AppViewModelProvider, open: Open, play: Play) {
         filters.requestFocus()
     }
     fun artistPage(artist: Artist) {
-        open(TvCollection(artist.name) { search.getArtistPage(artist)?.topSongs.orEmpty() })
+        open(TvCollection(artist.name, kotlinx.coroutines.flow.flowOf(emptyList()), artist = artist))
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,7 +312,100 @@ internal fun TvSearch(models: AppViewModelProvider, open: Open, play: Play) {
 }
 
 @Composable
-internal fun TvLibrary(library: SurfaceLibrary, open: Open) {
+private fun TvArtistPage(artist: Artist, models: AppViewModelProvider, back: () -> Unit, open: Open, play: Play) {
+    val focus = remember { FocusRequester() }
+    val source = remember(artist.id) {
+        kotlinx.coroutines.flow.flow { emit(models.searchRepository.getArtistPage(artist)) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Heading(artist.name)
+            TvButton("Back", Modifier.focusRequester(focus), onClick = back)
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        Observe(source) { page ->
+            if (page == null) {
+                Text("Artist details unavailable.", color = Muted)
+            } else {
+                var allAlbums by remember { mutableStateOf<List<PlaylistResult>?>(null) }
+                var allSingles by remember { mutableStateOf<List<PlaylistResult>?>(null) }
+                var loading by remember { mutableStateOf<String?>(null) }
+                var error by remember { mutableStateOf<String?>(null) }
+                val scope = rememberCoroutineScope()
+                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(page.artist.thumbnail ?: artist.thumbnail ?: page.bannerUrl, null,
+                                Modifier.size(126.dp).clip(CircleShape).background(Frost), contentScale = ContentScale.Crop)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(page.monthlyAudience ?: page.subscribers ?: "Artist", color = Muted, fontSize = 15.sp)
+                                if (!page.description.isNullOrBlank()) Text(page.description.orEmpty(), color = Color.White,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                                if (page.topSongs.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        TvButton("Play popular songs", icon = Icons.Default.PlayArrow) { play(page.topSongs, 0) }
+                                        TvButton("Shuffle", icon = Icons.Default.Shuffle) { play(page.topSongs.shuffled(), 0) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    songs("Popular songs", page.topSongs, play)
+                    if (page.albumsMore != null && allAlbums == null) item {
+                        TvButton(if (loading == "albums") "Loading albums…" else "Show all albums",
+                            enabled = loading == null) {
+                            scope.launch {
+                                loading = "albums"; error = null
+                                try {
+                                    allAlbums = models.innerTubeClient.getArtistReleases(checkNotNull(page.albumsMore), artist.name)
+                                        .ifEmpty { page.albums }
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = "Couldn't load all albums. Try again." }
+                                finally { loading = null }
+                            }
+                        }
+                    }
+                    albums("Albums", allAlbums ?: page.albums, models, open)
+                    if (page.singlesMore != null && allSingles == null) item {
+                        TvButton(if (loading == "singles") "Loading singles…" else "Show all singles & EPs",
+                            enabled = loading == null) {
+                            scope.launch {
+                                loading = "singles"; error = null
+                                try {
+                                    allSingles = models.innerTubeClient.getArtistReleases(checkNotNull(page.singlesMore), artist.name)
+                                        .ifEmpty { page.singles }
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = "Couldn't load all singles. Try again." }
+                                finally { loading = null }
+                            }
+                        }
+                    }
+                    albums("Singles & EPs", allSingles ?: page.singles, models, open)
+                    page.shelves.forEach { shelf ->
+                        songs(shelf.title, shelf.tracks, play)
+                        albums(shelf.title, shelf.playlists, models, open)
+                    }
+                    if (page.similarArtists.isNotEmpty()) item {
+                        Shelf("Similar artists") {
+                            items(page.similarArtists) { similar ->
+                                Cover(similar.name, similar.subscribers, similar.thumbnail, true) {
+                                    open(TvCollection(similar.name, kotlinx.coroutines.flow.flowOf(emptyList()), artist = similar))
+                                }
+                            }
+                        }
+                    }
+                    error?.let { message -> item { Text(message, color = Muted) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvLibrary(library: SurfaceLibrary, models: AppViewModelProvider, open: Open) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Heading("Your library")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -335,7 +429,11 @@ internal fun TvLibrary(library: SurfaceLibrary, open: Open) {
             }
         }
         Observe(remember(library) { library.observePlaylists() }) { playlists ->
-            Text("Playlists", color = Color.White, fontSize = 19.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Playlists", color = Color.White, fontSize = 19.sp)
+                CreateTvPlaylistButton(models.libraryRepository)
+            }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(15.dp)) {
                 if (playlists.isEmpty()) item { Text("Your saved playlists will appear here.", color = Muted) }
                 items(playlists.chunked(5)) { group ->
@@ -345,7 +443,7 @@ internal fun TvLibrary(library: SurfaceLibrary, open: Open) {
                                 open(TvCollection(
                                     playlist.title,
                                     library.observeTracks(SurfaceLibrary.PLAYLIST_PREFIX + playlist.id),
-                                    TvRelease(playlist.coverUrl, playlist.description, playlist.id)
+                                    TvRelease(playlist.coverUrl, playlist.description, playlist.id, localPlaylist = true)
                                 ))
                             }
                         }
@@ -381,14 +479,27 @@ internal fun TrackList(tracks: List<Track>, play: Play, active: Int = -1) {
 }
 
 @Composable
-internal fun TvDetail(detail: TvCollection, player: PlayerViewModel, back: () -> Unit, play: Play) {
+internal fun TvDetail(detail: TvCollection, models: AppViewModelProvider, player: PlayerViewModel, back: () -> Unit, open: Open, play: Play) {
+    if (detail.artist != null) {
+        key(detail.artist.id) { TvArtistPage(detail.artist, models, back, open, play) }
+        return
+    }
     if (detail.downloads) {
         TvDownloads(back, play)
         return
     }
     if (detail.release != null) {
         key(detail) {
-            Observe(detail.songs) { songs ->
+            if (detail.release.localPlaylist) {
+                Observe(remember(detail.release.id) { models.libraryRepository.getPlaylist(detail.release.id) }) { playlist ->
+                    if (playlist == null) {
+                        TvButton("Back", onClick = back)
+                    } else {
+                        ReleasePage(playlist.title, detail.release.copy(cover = playlist.coverUrl, subtitle = playlist.description),
+                            playlist.tracks, player, back, play)
+                    }
+                }
+            } else Observe(detail.songs) { songs ->
                 ReleasePage(detail.title, detail.release, songs, player, back, play)
             }
         }
@@ -494,6 +605,10 @@ private fun ReleasePage(
                             PlaylistDownloadAction(release.id, title, songs)
                         }
                     }
+                    if (release.localPlaylist) {
+                        Spacer(Modifier.height(6.dp))
+                        RenameTvPlaylistButton(release.id, title)
+                    }
                     LaunchedEffect(Unit) {
                         if (!entered) {
                             initial.requestFocus()
@@ -504,7 +619,8 @@ private fun ReleasePage(
             }
         }
         itemsIndexed(songs, key = { index, track -> "$index:${track.id}" }) { index, song ->
-            ReleaseTrack(song, state.currentTrack?.id == song.id, index < songs.lastIndex) {
+            ReleaseTrack(song, state.currentTrack?.id == song.id, index < songs.lastIndex,
+                playlistId = release.id.takeIf { release.localPlaylist }) {
                 play(songs, index)
             }
         }
@@ -533,9 +649,9 @@ internal fun ReleaseAction(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReleaseTrack(song: Track, current: Boolean, divider: Boolean, play: () -> Unit) {
+private fun ReleaseTrack(song: Track, current: Boolean, divider: Boolean, playlistId: String? = null, play: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    if (menu) TvSongDownloadMenu(song) { menu = false }
+    if (menu) TvSongDownloadMenu(song, playlistId = playlistId) { menu = false }
     var focused by remember { mutableStateOf(false) }
     val rowFocus = remember { FocusRequester() }
     val menuFocus = remember { FocusRequester() }
@@ -568,22 +684,22 @@ private fun ReleaseTrack(song: Track, current: Boolean, divider: Boolean, play: 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SongRow(song: Track, index: Int, active: Boolean, modifier: Modifier = Modifier, click: () -> Unit) {
+private fun SongRow(song: Track, index: Int, active: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, click: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     if (menu) TvSongDownloadMenu(song) { menu = false }
     var focused by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+    Row(modifier.fillMaxWidth().then(if (compact) Modifier.height(52.dp) else Modifier).clip(RoundedCornerShape(12.dp))
         .background(if (focused) Color.White.copy(.21f) else if (active) Accent.copy(.11f) else Color.Transparent)
-        .onFocusChanged { focused = it.isFocused }.combinedClickable(onClick = click, onLongClick = { menu = true }).padding(7.dp),
+        .onFocusChanged { focused = it.isFocused }.combinedClickable(onClick = click, onLongClick = { menu = true }).padding(horizontal = 7.dp, vertical = if (compact) 4.dp else 7.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (focused || active) Icon(if (focused) Icons.Default.PlayArrow else Icons.Default.GraphicEq, null,
+        if (!compact && (focused || active)) Icon(if (focused) Icons.Default.PlayArrow else Icons.Default.GraphicEq, null,
             Modifier.size(21.dp), tint = Accent)
-        else Text((index + 1).toString(), Modifier.width(21.dp), color = Muted, fontSize = 13.sp)
-        AsyncImage(song.thumbnail, null, Modifier.size(43.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
+        else if (!compact) Text((index + 1).toString(), Modifier.width(21.dp), color = Muted, fontSize = 13.sp)
+        AsyncImage(song.thumbnail, null, Modifier.size(if (compact) 40.dp else 43.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f)) {
             Text(song.title, color = if (active) Accent else Color.White, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
-            Text(song.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 18.sp)
+            Text(song.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 16.sp)
         }
         if (song.duration > 0) Text("%d:%02d".format(song.duration / 60, song.duration % 60), color = Muted, fontSize = 13.sp)
     }
@@ -592,12 +708,16 @@ private fun SongRow(song: Track, index: Int, active: Boolean, modifier: Modifier
 @Composable
 private fun CompactTracks(tracks: List<Track>, currentId: String?, play: Play) {
     val columns = remember(tracks) { tracks.chunked(3) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 14.dp)) {
-        itemsIndexed(columns) { group, songs ->
-            Column(Modifier.width(340.dp)) {
-                songs.forEachIndexed { i, song ->
-                    val index = group * 3 + i
-                    SongRow(song, index, song.id == currentId) { play(tracks, index) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val spacing = 14.dp
+        val columnWidth = (maxWidth - spacing * 2) / 3
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(spacing), contentPadding = PaddingValues(bottom = 8.dp)) {
+            itemsIndexed(columns) { group, songs ->
+                Column(Modifier.width(columnWidth)) {
+                    songs.forEachIndexed { i, song ->
+                        val index = group * 3 + i
+                        SongRow(song, index, song.id == currentId, compact = true) { play(tracks, index) }
+                    }
                 }
             }
         }

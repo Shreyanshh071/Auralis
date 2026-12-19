@@ -1,6 +1,7 @@
 package com.auralis.music.ui.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -66,15 +67,17 @@ internal fun TvPlayer(
     var queue by remember { mutableStateOf(startPanel == PlayerPanel.QUEUE) }
     var lyrics by remember { mutableStateOf(startPanel == PlayerPanel.LYRICS || options.lyrics) }
     val tabs = remember { FocusRequester() }
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val visuals = remember(track.id) { SongVisuals(track, context) }
     var tabsFocused by remember { mutableStateOf(false) }
     val panelOpen = lyrics || queue
     var wakeKey by remember { mutableStateOf<Key?>(null) }
     var hidden by remember { mutableStateOf(false) }
     var activity by remember { mutableIntStateOf(0) }
     var volumeFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(activity, volumeFocused, tabsFocused, queue, state.isPlaying, options.hide) {
+    LaunchedEffect(activity, volumeFocused, tabsFocused, visuals.menu, queue, state.isPlaying, options.hide) {
         hidden = false
-        if (!volumeFocused && !tabsFocused && !queue && state.isPlaying && options.hide) {
+        if (!volumeFocused && !tabsFocused && !visuals.menu && !queue && state.isPlaying && options.hide) {
             delay(6000)
             hidden = true
         }
@@ -93,11 +96,21 @@ internal fun TvPlayer(
             com.auralis.music.ui.lyrics.LocalDesktopDots provides !options.reduced,
             LocalAppearanceSettings provides AppearanceSettings(
             lyricsAnimation = if (options.reduced) LyricsAnimationMode.NONE.displayName else LyricsAnimationMode.SPICY_LYRICS.displayName,
+            spotifyCanvas = options.canvas && !options.reduced,
             lyricsTextPosition = options.align, respectAgentPositioning = options.align == "Centre",
             standardLyricsBlur = options.blur && !options.reduced,
             lyricsTextSize = options.size.toFloat(), reduceEffects = options.reduced,
             motion = MotionPreferences(reduced = options.reduced)
         )) {
+            val canvasUrl = com.auralis.music.ui.player.rememberCanvasBackdrop(track, state.lyrics?.spotifyTrackId) { visuals.missingCanvas = true }
+            val stage = rememberTvStage(track, canvasUrl, options, visuals)
+            var controlsFocused by remember { mutableStateOf(false) }
+            val stageVisible = stage.ready
+            // The dock replaces the cover controls when the first frame arrives.
+            val restoreControls = remember(stageVisible) { controlsFocused }
+            LaunchedEffect(stageVisible) {
+                if (restoreControls) focus.requestFocus()
+            }
             val opacity by animateFloatAsState(if (hidden) 0f else 1f, label = "Player controls")
             Box(Modifier.fillMaxSize().background(Night).onPreviewKeyEvent {
                 // Keep the release of the wake-up key away from the newly focused button.
@@ -122,45 +135,93 @@ internal fun TvPlayer(
                 }
                 false
             }) {
-                if (options.spicy && options.animated && !options.reduced) {
-                    ExpandedMiniPlayerAura(track.thumbnail, palette, Modifier.fillMaxSize())
-                } else PlayerBackground(if (options.animated && !options.reduced) options.style
-                    else PlayerBackgroundStyle.BLUR, track.thumbnail, palette, Modifier.fillMaxSize(),
-                    isPlaying = state.isPlaying)
-                Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Black.copy(.20f), Color.Transparent, Color.Black.copy(.20f))))
+                if (!stageVisible || android.os.Build.VERSION.SDK_INT < 31) {
+                    if (options.spicy && options.animated && !options.reduced) {
+                        ExpandedMiniPlayerAura(track.thumbnail, palette, Modifier.fillMaxSize())
+                    } else PlayerBackground(if (options.animated && !options.reduced) options.style
+                        else PlayerBackgroundStyle.BLUR, track.thumbnail, palette, Modifier.fillMaxSize(),
+                        isPlaying = state.isPlaying)
+                }
+                TvStageBackdrop(stage, state.isPlaying)
+                Column(Modifier.fillMaxSize().then(if (stageVisible) Modifier else Modifier.background(Brush.verticalGradient(
+                    listOf(Color.Black.copy(.20f), Color.Transparent, Color.Black.copy(.20f)))))
                     .padding(horizontal = 32.dp, vertical = 12.dp)) {
                     @Composable
                     fun tabsRow(modifier: Modifier = Modifier) {
-                        PanelTabs(if (queue) PlayerPanel.QUEUE else if (lyrics) PlayerPanel.LYRICS else PlayerPanel.DEFAULT,
-                            modifier.alpha(opacity).onFocusChanged { tabsFocused = it.hasFocus }.focusGroup().focusRequester(tabs),
-                            options.reduced, focus) { selected ->
-                            queue = selected == PlayerPanel.QUEUE
-                            if (!queue) lyrics = true
+                        Row(modifier.fillMaxWidth().alpha(opacity).onFocusChanged { tabsFocused = it.hasFocus }
+                            .focusGroup().focusRequester(tabs), verticalAlignment = Alignment.CenterVertically) {
+                            if (!panelOpen) Spacer(Modifier.weight(1f))
+                            PanelTabs(if (queue) PlayerPanel.QUEUE else if (lyrics) PlayerPanel.LYRICS else PlayerPanel.DEFAULT,
+                                Modifier,
+                                options.reduced, focus) { selected ->
+                                queue = selected == PlayerPanel.QUEUE
+                                if (!queue) lyrics = true
+                            }
+                            if (panelOpen) Spacer(Modifier.weight(1f))
+                            if (!options.reduced && (options.canvas || options.animated)) {
+                                TvVisualPicker(visuals, options, canvasUrl)
+                            }
                         }
                     }
                     if (!panelOpen) tabsRow(Modifier.align(Alignment.End))
                     Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                        Column(Modifier.weight(if (lyrics || queue) .43f else 1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Box(Modifier.fillMaxHeight(.63f).aspectRatio(1f)
-                                .shadow(14.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
-                                .background(Panel), contentAlignment = Alignment.BottomCenter) {
-                                AsyncImage(track.thumbnail, track.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                Box(Modifier.fillMaxSize().alpha(opacity)
-                                    .background(Brush.verticalGradient(listOf(Color.Black.copy(.15f), Color.Black.copy(.25f), Color.Black.copy(.60f))))
-                                    .padding(bottom = 18.dp), contentAlignment = Alignment.BottomCenter) {
-                                    Box(Modifier.align(Alignment.CenterEnd).onFocusChanged { volumeFocused = it.hasFocus }.focusProperties { left = focus; right = tabs }.padding(end = 14.dp)) { VolumeRail(true) }
-                                    Transport(player, state, Modifier.focusRequester(focus))
+                        Box(Modifier.weight(if (panelOpen) .43f else 1f).fillMaxHeight()
+                            .onFocusChanged { controlsFocused = it.hasFocus }.focusGroup(),
+                            contentAlignment = if (stageVisible) Alignment.BottomStart else Alignment.Center) {
+                            if (stageVisible) {
+                                Column(Modifier.widthIn(max = 300.dp).padding(bottom = 10.dp).alpha(opacity)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(track.title, Modifier.weight(1f, fill = false), color = Color.White,
+                                            fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 18.sp,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        LocalTvLibraryRepository.current?.let { repository ->
+                                            var adding by remember(track.id) { mutableStateOf(false) }
+                                            var addFocus by remember { mutableStateOf(false) }
+                                            Box(Modifier.size(28.dp).clip(CircleShape)
+                                                .background(if (addFocus) Frost else Color.Transparent)
+                                                .onFocusChanged { addFocus = it.isFocused }
+                                                .clickable { adding = true }, contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.AddCircleOutline, "Add to playlist",
+                                                    Modifier.size(16.dp), tint = Color.White.copy(.86f))
+                                            }
+                                            if (adding) TvAddToPlaylistDialog(repository, track) { adding = false }
+                                        }
+                                    }
+                                    Text(track.artist, color = Color.White.copy(.76f), fontSize = 12.sp, lineHeight = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(6.dp))
+                                    Progress(position, state.durationMs, player::seekTo, mini = true, dock = true)
+                                    Row(Modifier.fillMaxWidth().padding(start = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Transport(player, state, Modifier.focusRequester(focus), mini = true)
+                                        Box(Modifier.onFocusChanged { volumeFocused = it.hasFocus }
+                                            .focusProperties { right = tabs }) { VolumeRail(false, compact = true) }
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Box(Modifier.fillMaxHeight(.63f).aspectRatio(1f)
+                                        .shadow(14.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
+                                        .background(Panel), contentAlignment = Alignment.BottomCenter) {
+                                        AsyncImage(track.thumbnail, track.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                        Box(Modifier.fillMaxSize().alpha(opacity)
+                                            .background(Brush.verticalGradient(listOf(Color.Black.copy(.15f), Color.Black.copy(.25f), Color.Black.copy(.60f))))
+                                            .padding(bottom = 18.dp), contentAlignment = Alignment.BottomCenter) {
+                                            Box(Modifier.align(Alignment.CenterEnd).onFocusChanged { volumeFocused = it.hasFocus }.focusProperties { left = focus; right = tabs }.padding(end = 14.dp)) { VolumeRail(true) }
+                                            Transport(player, state, Modifier.focusRequester(focus))
+                                        }
+                                    }
+                                    Box(Modifier.widthIn(max = 340.dp)) { Progress(position, state.durationMs, player::seekTo) }
+                                    Text(track.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 21.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist, color = Color.White.copy(.76f), fontSize = 15.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            Box(Modifier.widthIn(max = 340.dp)) { Progress(position, state.durationMs, player::seekTo) }
-                            Text(track.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 21.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, color = Color.White.copy(.76f), fontSize = 15.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
                         }
                         if (panelOpen) {
                             Column(Modifier.weight(.58f).fillMaxHeight()) {
@@ -168,11 +229,14 @@ internal fun TvPlayer(
                                 Spacer(Modifier.height(12.dp))
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                     if (queue) {
-                                        TrackList(state.queue, { songs, i ->
-                                            player.playTrack(songs[i], songs, i, preserveQueueSource = true, keepQueueOrder = true)
-                                            queue = false
-                                            focus.requestFocus()
-                                        }, state.currentIndex)
+                                        TvQueueList(player, state) { i ->
+                                            val songs = state.queue
+                                            if (i in songs.indices) {
+                                                player.playTrack(songs[i], songs, i, preserveQueueSource = true, keepQueueOrder = true)
+                                                queue = false
+                                                focus.requestFocus()
+                                            }
+                                        }
                                     } else {
                                         val clock = rememberLyricsClock(player.playbackClockSource, true, position)
                                         SyncedLyricsView(lyrics = state.lyrics, positionState = clock,
@@ -236,10 +300,10 @@ private fun PanelTabs(
 }
 
 @Composable
-internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Unit, mini: Boolean = false) {
+internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Unit, mini: Boolean = false, dock: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
-    Row(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    val interaction = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
         .onPreviewKeyEvent {
             if (it.type != KeyEventType.KeyDown || duration <= 0) return@onPreviewKeyEvent false
             val change = when (it.key) {
@@ -249,18 +313,18 @@ internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Uni
             }
             seek((position.value + change).coerceIn(0L, duration))
             true
-        }.focusable().height(if (mini) 22.dp else 34.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+        }.focusable()
+    val font = if (dock) 11.sp else if (mini) 12.sp else 17.sp
+    val tint = Color.White.copy(.8f)
+    @Composable
+    fun seekTrack(modifier: Modifier) {
         var preview by remember(duration) { mutableStateOf<Float?>(null) }
         val thickness by animateDpAsState(
-            if (mini) { if (focused || preview != null) 5.dp else 3.dp } else if (focused || preview != null) 18.dp else 12.dp,
+            if (mini) { if (focused || preview != null) 4.dp else 2.dp } else if (focused || preview != null) 18.dp else 12.dp,
             label = "Seek height"
         )
-        val font = if (mini) 13.sp else 17.sp
-        val tint = Color.White.copy(.8f)
         val seekNow by rememberUpdatedState(seek)
-        Text(time(position.value), color = tint, fontSize = font)
-        Box(Modifier.weight(1f).padding(horizontal = 12.dp).fillMaxHeight()
+        Box(modifier
             .pointerInput(duration) {
                 if (duration <= 0) return@pointerInput
                 awaitEachGesture {
@@ -294,7 +358,21 @@ internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Uni
                     }).background(Color(0xCC28252B), RoundedCornerShape(7.dp)).padding(8.dp, 4.dp))
             }
         }
-        Text(time(duration), color = tint, fontSize = font)
+    }
+    if (dock) {
+        Column(interaction) {
+            seekTrack(Modifier.fillMaxWidth().height(30.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(time(position.value), color = tint, fontSize = font, lineHeight = 14.sp)
+                Text(time(duration), color = tint, fontSize = font, lineHeight = 14.sp)
+            }
+        }
+    } else {
+        Row(interaction.height(if (mini) 22.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(time(position.value), color = tint, fontSize = font)
+            seekTrack(Modifier.weight(1f).padding(horizontal = 12.dp).fillMaxHeight())
+            Text(time(duration), color = tint, fontSize = font)
+        }
     }
 }
 

@@ -30,6 +30,7 @@ import com.auralis.music.data.download.PlaylistDownloadJobEntity
 import com.auralis.music.data.download.PlaylistDownloadStatus
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.model.TrackSource
+import kotlinx.coroutines.launch
 
 private val manager = AuralisDownloadManager
 private val coordinator = PlaylistDownloadCoordinator
@@ -81,13 +82,36 @@ internal fun PlaylistDownloadAction(id: String, title: String, songs: List<Track
 }
 
 @Composable
-internal fun TvSongDownloadMenu(song: Track, dismiss: () -> Unit) {
+internal fun TvSongDownloadMenu(song: Track, playlistId: String? = null, dismiss: () -> Unit) {
     val context = LocalContext.current
     val saved by manager.downloadedTrackIds.collectAsState()
     val active by manager.activeDownloads.collectAsState()
     val downloaded = song.id in saved
     val progress = active[song.id]
     val local = song.source == TrackSource.LOCAL
+    val repository = LocalTvLibraryRepository.current
+    var add by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    if (add && repository != null) {
+        TvAddToPlaylistDialog(repository, song, dismiss)
+        return
+    }
+    if (remove && repository != null && playlistId != null) {
+        DownloadDialog(song.title, error ?: "Remove this song from the playlist?", "Remove song",
+            enabled = !busy, dismiss = { if (!busy) remove = false }) {
+            scope.launch {
+                busy = true
+                try { repository.removeTrackFromPlaylist(playlistId, song.id); dismiss() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "Could not remove song." }
+                finally { busy = false }
+            }
+        }
+        return
+    }
     DownloadDialog(
         title = song.title,
         description = when {
@@ -102,6 +126,12 @@ internal fun TvSongDownloadMenu(song: Track, dismiss: () -> Unit) {
             else -> "Download song"
         },
         enabled = !local || downloaded,
+        extra = {
+            if (repository != null) {
+                TvButton("Add to playlist", icon = Icons.Default.PlaylistAdd) { add = true }
+                if (playlistId != null) TvButton("Remove from playlist", icon = Icons.Default.Delete) { remove = true }
+            }
+        },
         dismiss = dismiss
     ) {
         when {
@@ -116,13 +146,18 @@ internal fun TvSongDownloadMenu(song: Track, dismiss: () -> Unit) {
 @Composable
 private fun DownloadDialog(
     title: String, description: String, action: String, enabled: Boolean = true,
-    dismiss: () -> Unit, confirm: () -> Unit
+    dismiss: () -> Unit, extra: @Composable () -> Unit = {}, confirm: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = { Text(description) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(description)
+                extra()
+            }
+        },
         confirmButton = {
             TvButton(action, Modifier.focusRequester(focus), enabled = enabled, onClick = confirm)
         },

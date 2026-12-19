@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -89,7 +90,7 @@ internal object CanvasBackdrop {
  * their Spotify id is only used for a second try when the first finds nothing.
  */
 @Composable
-internal fun rememberCanvasBackdrop(track: Track?, spotifyTrackId: String?): String? {
+internal fun rememberCanvasBackdrop(track: Track?, spotifyTrackId: String?, onMissing: () -> Unit = {}): String? {
     val settings = LocalAppearanceSettings.current
     // Set during composition so the lookup launched below already sees it.
     CanvasAccount.enabled = settings.spotifyAccountCanvas
@@ -106,6 +107,7 @@ internal fun rememberCanvasBackdrop(track: Track?, spotifyTrackId: String?): Str
         var canvas = try { PhoneCanvasLookup.find(context, track, first) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         if (canvas == null) {
+            onMissing()
             val later = snapshotFlow { hint }.filterNotNull().filter { it != first }.first()
             canvas = try { PhoneCanvasLookup.find(context, track, later) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
@@ -114,7 +116,7 @@ internal fun rememberCanvasBackdrop(track: Track?, spotifyTrackId: String?): Str
         // A Canvas that is only the album cover on a blur is no Canvas: the animated cover shows instead.
         val verdict = CoverOnlyCanvas.check(context, found.spotifyId, found.path, track.thumbnail)
         // Only a Canvas verified as a real moving video is shown; cover-only and unchecked ones never are.
-        if (verdict != false) return@LaunchedEffect
+        if (verdict != false) return@LaunchedEffect onMissing()
         // Stream the default loop at once; the sharp copy downloads meanwhile and fades in over it.
         CanvasBackdrop.store(track.id, found.path)
         PhoneCanvasLookup.awaitSharp(context, found.spotifyId)?.takeIf { it != found.path }?.let { sharp ->
@@ -237,8 +239,8 @@ internal fun CanvasBackdropVideo(trackId: String, url: String, isPlaying: Boolea
 /** One looping, silent video layer; remote URLs stream (through the disk cache), files play locally. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Float?, onFirstFrame: () -> Unit,
-    onShown: () -> Unit, onFailed: () -> Unit) {
+internal fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Float?, onFirstFrame: () -> Unit,
+    onShown: () -> Unit, onFailed: () -> Unit, stage: Boolean = false) {
     val context = LocalContext.current.applicationContext
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -287,7 +289,7 @@ private fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Flo
     // is filled by the same video, zoomed to cover and blurred, which the sharp loop fades into.
     val mirror = rememberGraphicsLayer()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val videoHeight = maxWidth / videoRatio
+        val videoHeight = if (stage) maxOf(maxHeight, maxWidth / videoRatio) else maxWidth / videoRatio
         val coversScreen = videoHeight >= maxHeight
         val enterAlpha = { if (failed) 0f else ((entrance ?: swapOpacity) / .55f).coerceIn(0f, 1f) }
         if (!coversScreen) {
@@ -309,7 +311,8 @@ private fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Flo
         }
         AndroidView(
             modifier = Modifier.align(if (coversScreen) Alignment.Center else Alignment.TopCenter)
-                .fillMaxWidth().requiredHeight(videoHeight)
+                .then(if (stage) Modifier.requiredWidth(maxOf(maxWidth, videoHeight * videoRatio)) else Modifier.fillMaxWidth())
+                .requiredHeight(videoHeight)
                 .graphicsLayer {
                     val enter = if (failed) 0f else entrance ?: swapOpacity
                     // Fades in fast, while settling from a slight zoom and coming into focus.

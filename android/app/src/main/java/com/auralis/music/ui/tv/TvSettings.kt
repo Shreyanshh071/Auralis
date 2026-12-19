@@ -47,6 +47,7 @@ internal class TvOptions(context: Context) {
     var animated by mutableStateOf(prefs.getBoolean("animated", true))
     var reduced by mutableStateOf(prefs.getBoolean("reduced", false))
     var hide by mutableStateOf(prefs.getBoolean("hide", true))
+    var canvas by mutableStateOf(prefs.getBoolean("canvas", true))
 
     var align by mutableStateOf(prefs.getString("align", "Left") ?: "Left")
     var blur by mutableStateOf(prefs.getBoolean("blur", true))
@@ -74,7 +75,7 @@ internal class TvOptions(context: Context) {
         prefs.edit().putBoolean("compactRecents", compactRecents).putBoolean("started", started).putBoolean("lyrics", lyrics)
             .putInt("size", size).putInt("offset", offset).putBoolean("animated", animated).putBoolean("spicy", spicy)
             .putString("align", align).putBoolean("blur", blur).putString("style", style.name)
-            .putBoolean("reduced", reduced).putBoolean("hide", hide).apply()
+            .putBoolean("reduced", reduced).putBoolean("hide", hide).putBoolean("canvas", canvas).apply()
     }
 }
 
@@ -255,6 +256,7 @@ internal fun TvSettings(auth: AuthViewModel, options: TvOptions, player: PlayerU
                 }
                 Section.DISPLAY -> {
                     option("Background · " + when { !options.animated -> "Blur"; options.spicy -> "Spicy Lyrics"; else -> options.style.displayName }) { options.cycleBackground() }
+                    option("Spotify Canvas · ${options.canvas.status()}") { options.canvas = !options.canvas }
                     option("Animated artwork · ${options.animated.status()}") { options.animated = !options.animated }
                     option("Reduce motion · ${options.reduced.status()}") { options.reduced = !options.reduced }
                     option("Auto-hide player controls · ${options.hide.status()}") { options.hide = !options.hide }
