@@ -615,8 +615,10 @@ class LosslessSourceResolver(
                 url = urls.firstOrNull() ?: return null,
                 sourceId = source.id,
                 sourceName = source.name.ifBlank { "Muzo Data FLAC" },
+                format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
                 headers = mapOf("Authorization" to "Bearer ${source.apiKey}"),
-                remainingMuzoUrls = urls
+                remainingMuzoUrls = urls,
+                verifiedMuzoVideoId = targetVideoId.takeIf { track.id == it && json.optString("id") == it }
             )
             return verifyNextMuzoUrl(stream, track)
         }
@@ -637,7 +639,9 @@ class LosslessSourceResolver(
                 client.newCall(probe).execute().use { audio ->
                     if (!audio.isSuccessful) return@use null
                     val input = audio.body?.source() ?: return@use null
-                    MuzoRecording.verifiedDuration(input, track)
+                    MuzoRecording.verifiedDuration(
+                        input, track, exactVideoId = stream.verifiedMuzoVideoId == track.id
+                    )
                 }
             } catch (_: java.io.IOException) {
                 null

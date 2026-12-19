@@ -258,9 +258,15 @@ class LosslessSourceResolverTest {
         var lookups = 0
         var taggedTitle = "Self Aware"
         var taggedDuration = 180L
+        var untagged = false
+        var echoedId = "R-hYM3BqTbA"
         server.createContext("/audio/") { ex ->
             val title = if (ex.requestURI.path == "/audio/wrong") "Different Song" else taggedTitle
-            val bytes = flac(title, "Artist", taggedDuration)
+            val bytes = if (untagged && ex.requestURI.path != "/audio/wrong") {
+                Buffer().writeUtf8("fLaC").writeInt(Int.MIN_VALUE or 34).write(ByteArray(10))
+                    .writeLong((44100L shl 44) or (44100L * taggedDuration)).write(ByteArray(16))
+                    .readByteArray()
+            } else flac(title, "Artist", taggedDuration)
             val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer muzo_key_123" &&
                 ex.requestHeaders.getFirst("Range") == "bytes=0-65535"
             ex.sendResponseHeaders(if (authorized) 206 else 403, bytes.size.toLong())
@@ -272,7 +278,7 @@ class LosslessSourceResolverTest {
             val query = ex.requestURI.rawQuery.orEmpty()
             val code = if (key == "muzo_key_123" && query.contains("id=R-hYM3BqTbA")) 200 else 404
             val body = if (code == 200) {
-                """{"id":"R-hYM3BqTbA","format":"flac","url":"$baseUrl/audio/wrong","urls":["$baseUrl/audio/wrong","$baseUrl/audio/2","$baseUrl/audio/3"]}"""
+                """{"id":"$echoedId","format":"flac","url":"$baseUrl/audio/wrong","urls":["$baseUrl/audio/wrong","$baseUrl/audio/2","$baseUrl/audio/3"]}"""
             } else {
                 """{"error":"not found"}"""
             }
@@ -317,6 +323,21 @@ class LosslessSourceResolverTest {
         assertNull(resolver.resolve(track, listOf(goodConfig)))
         taggedTitle = track.title
         taggedDuration = 30L
+        assertNull(resolver.resolve(track, listOf(goodConfig)))
+
+        untagged = true
+        taggedDuration = 181L
+        resolver = LosslessSourceResolver { OkHttpClient() }
+        val exact = assertNotNull(resolver.resolve(track, listOf(goodConfig)))
+        assertEquals("$baseUrl/audio/2", exact.url)
+        assertEquals(181L, exact.durationSec)
+        assertEquals("$baseUrl/audio/3", assertNotNull(resolver.nextMuzoStream(exact, track)).url)
+        assertNull(resolver.nextMuzoStream(exact, track.copy(id = "anotherSong")))
+        assertNull(resolver.resolve(track.copy(duration = 0), listOf(goodConfig)))
+        assertNull(resolver.resolve(track.copy(duration = 185), listOf(goodConfig)))
+
+        echoedId = "anotherSong"
+        resolver = LosslessSourceResolver { OkHttpClient() }
         assertNull(resolver.resolve(track, listOf(goodConfig)))
     } }
 

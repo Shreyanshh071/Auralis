@@ -46,7 +46,8 @@ data class ResolvedLosslessStream(
     val bitrateKbps: Int? = null,
     val durationSec: Long? = null,
     val headers: Map<String, String> = emptyMap(),
-    val remainingMuzoUrls: List<String> = emptyList()
+    val remainingMuzoUrls: List<String> = emptyList(),
+    val verifiedMuzoVideoId: String? = null
 ) {
     /** Human-readable quality pill, e.g. `FLAC • 24-bit / 96 kHz`. */
     fun qualityLabel(): String {
