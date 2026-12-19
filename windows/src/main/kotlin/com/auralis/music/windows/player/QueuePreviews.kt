@@ -30,6 +30,7 @@ import com.auralis.music.windows.PopupGlassSource
 import com.kyant.backdrop.Backdrop
 
 internal val Queue.showPreviews get() = current != null && tracks.size > 1
+internal val Queue.hasPreviousPreview get() = showPreviews && index > 0
 
 @Composable
 internal fun QueuePreviews(

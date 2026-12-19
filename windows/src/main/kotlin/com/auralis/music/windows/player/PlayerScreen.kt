@@ -14,7 +14,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
@@ -109,6 +111,7 @@ import com.auralis.music.ui.components.MorphingOptionsGlyph
 import com.auralis.music.ui.components.glidingTabIndicator
 import com.auralis.music.ui.player.ClassicSkipGlyph
 import com.auralis.music.ui.theme.LocalAppearanceSettings
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.windows.search.DesktopArtwork
 
 /**
@@ -228,6 +231,12 @@ internal fun PlayerScreen(
                 backdrop = glassBackdrop)
         }
         val contentBottomInset = if (queue.showPreviews) 96.dp else 32.dp
+        // NEXT sits on the other side, so only PREV needs space below the playback area.
+        val playbackBottomInset by animateDpAsState(
+            targetValue = if (queue.hasPreviousPreview) 96.dp else 32.dp,
+            animationSpec = if (LocalReducedMotion.current) snap() else tween(420, easing = FastOutSlowInEasing),
+            label = "Player position above previous track"
+        )
         // Keep the lyrics footer close to the edge while clearing the 77.dp queue pills.
         val lyricsBottomInset = if (queue.showPreviews) 88.dp else 8.dp
         BoxWithConstraints(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 32.dp)) {
@@ -235,7 +244,7 @@ internal fun PlayerScreen(
             val leftWidth = if (wide) maxWidth * 0.44f else maxWidth
             // Spicy Lyrics' layout: the cover with room around it, the seek bar under it, then
             // the title block; playback controls and volume appear on the cover while hovered.
-            val coverSize = minOf(leftWidth - 24.dp, maxHeight - contentBottomInset - 180.dp, 640.dp)
+            val coverSize = minOf(leftWidth - 24.dp, maxHeight - playbackBottomInset - 180.dp, 640.dp)
                 .coerceAtLeast(160.dp)
             Row(Modifier.fillMaxSize().graphicsLayer {
                 // Let only the contents overshoot. The window edges and drag handle stay fixed.
@@ -249,7 +258,7 @@ internal fun PlayerScreen(
                     modifier = Modifier
                         .fillMaxHeight()
                         .then(if (wide) Modifier.width(leftWidth) else Modifier.weight(1f))
-                        .padding(bottom = contentBottomInset)
+                        .padding(bottom = playbackBottomInset)
                 ) {
                     // Keep the tile solid for the start of the dissolve, while the stage underneath fills in.
                     stageTransition.AnimatedVisibility(visible = { !it }, enter = fadeIn(fade),
