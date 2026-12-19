@@ -125,7 +125,13 @@ internal fun AuralisOptionSheet(
 
 /** One choice: a radio mark, the name, and a soft fill when it's the current one. */
 @Composable
-internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun AuralisOptionRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    selectionOrder: Int? = null,
+    onClick: () -> Unit
+) {
     val accent = MaterialTheme.dynamicPrimary
     val foreground = androidx.compose.material3.LocalContentColor.current
     val motion = LocalInterfaceMotion.current
@@ -140,7 +146,7 @@ internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> U
             .fillMaxWidth()
             .clip(RowShape)
             .background(fill)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -154,16 +160,21 @@ internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> U
                 .clip(CircleShape)
                 .then(
                     if (selected) Modifier.background(accent)
-                    else Modifier.border(1.5.dp, foreground.copy(alpha = .35f), CircleShape)
+                    else Modifier.border(1.5.dp, foreground.copy(alpha = if (enabled) .35f else .16f), CircleShape)
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (selected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+            if (selectionOrder != null && selected) {
+                Text(selectionOrder.toString(), color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            } else if (selected) {
+                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+            }
         }
         Spacer(Modifier.width(14.dp))
         Text(
             text = label,
-            color = foreground,
+            color = if (enabled) foreground else foreground.copy(alpha = .38f),
             fontSize = 15.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

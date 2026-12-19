@@ -13,10 +13,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -48,7 +45,6 @@ import androidx.compose.ui.Modifier
 
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -560,13 +556,7 @@ internal fun computeClassicLyricsTextAlpha(
     else -> if (isBackground) 0.28f else 0.38f
 }
 
-/**
- * Modern circular progress countdown during song instrumental intros.
- *
- * For MetroLyrics, displays the thicker 40dp / 5.0dp MetroLyrics style.
- * For all other animation modes (Auralis Default, Apple Music, Fade, Glow, etc.),
- * displays the classic thin 34dp / 3.0dp style.
- */
+/** Instrumental intro countdown, with the same lead time as the original ring. */
 @Composable
 internal fun InstrumentalIntroIndicator(
     currentTimeMsState: State<Long>,
@@ -574,20 +564,11 @@ internal fun InstrumentalIntroIndicator(
     modifier: Modifier = Modifier,
     isMetroLyrics: Boolean = false,
     indicatorSize: Dp = if (isMetroLyrics) com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.MetroIndicatorSize else com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.StandardIndicatorSize,
-    strokeWidth: Dp = if (isMetroLyrics) com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.MetroStrokeWidth else com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.StandardStrokeWidth,
-    gapSize: Dp = if (isMetroLyrics) com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.MetroTrackGapSize else com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults.StandardTrackGapSize,
     onSkipIntro: (() -> Unit)? = null
 ) {
     val currentTimeMs = currentTimeMsState.value
     // Reaches 100% 650ms before line 0 starts singing, then completes and collapses smoothly
     val effectiveEnd = (introDurationMs - 650L).coerceAtLeast(1000L)
-    val progress = (currentTimeMs.toFloat() / effectiveEnd.toFloat()).coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 100, easing = androidx.compose.animation.core.LinearEasing),
-        label = "introProgress"
-    )
-
     val clickableSize = if (isMetroLyrics || indicatorSize.value >= 40f) 44.dp else 40.dp
 
     Column(
@@ -596,26 +577,12 @@ internal fun InstrumentalIntroIndicator(
             .padding(top = 4.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(clickableSize)
-                .then(
-                    if (onSkipIntro != null) {
-                        Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onSkipIntro)
-                    } else Modifier
-                )
-        ) {
-            WavyProgressIndicator(
-                progress = animatedProgress,
-                modifier = Modifier.size(indicatorSize),
-                color = Color.White.copy(alpha = 0.95f),
-                trackColor = Color.White.copy(alpha = 0.18f),
-                strokeWidth = strokeWidth,
-                gapSize = gapSize,
-            )
-        }
+        LyricsDots(
+            elapsedMs = currentTimeMs,
+            durationMs = effectiveEnd,
+            targetHeight = clickableSize,
+            color = Color.White.copy(alpha = .95f),
+            onSkip = onSkipIntro
+        )
     }
 }

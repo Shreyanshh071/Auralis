@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.auralis.music.ui.components.AuralisAlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -201,7 +202,7 @@ internal fun StudioRoom(studio: SoundStudio, room: StageSettings, back: () -> Un
             }
         }
     }
-    if (adding) AlertDialog(onDismissRequest = { adding = false }, title = { Text("Add source") },
+    if (adding) AuralisAlertDialog(onDismissRequest = { adding = false }, title = { Text("Add source") },
         text = {
             Column {
                 StageSource.entries.forEach { kind ->

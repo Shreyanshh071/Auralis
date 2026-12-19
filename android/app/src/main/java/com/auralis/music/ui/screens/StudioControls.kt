@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.auralis.music.ui.components.AuralisAlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -108,7 +109,7 @@ internal fun StudioPresets(studio: SoundStudio, mixes: Boolean = false) {
             }
         }
     }
-    if (adding) AlertDialog(
+    if (adding) AuralisAlertDialog(
         onDismissRequest = { adding = false }, title = { Text("Save preset") },
         text = { OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name") }, singleLine = true) },
         confirmButton = {
@@ -119,7 +120,7 @@ internal fun StudioPresets(studio: SoundStudio, mixes: Boolean = false) {
         }, dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } }
     )
     removing?.let { key ->
-        AlertDialog(onDismissRequest = { removing = null }, title = { Text("Delete “$key”?") },
+        AuralisAlertDialog(onDismissRequest = { removing = null }, title = { Text("Delete “$key”?") },
             confirmButton = { TextButton(onClick = { studio.save(key, mixes, true); removing = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }

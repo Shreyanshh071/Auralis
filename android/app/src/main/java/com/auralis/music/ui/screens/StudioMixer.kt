@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.auralis.music.ui.components.AuralisAlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -168,7 +169,7 @@ internal fun StudioMixer(studio: SoundStudio, mix: MixerState, back: () -> Unit)
             }
         }
     }
-    if (showFx) AlertDialog(onDismissRequest = { showFx = false }, title = { Text("Effects · ${bus.title}") },
+    if (showFx) AuralisAlertDialog(onDismissRequest = { showFx = false }, title = { Text("Effects · ${bus.title}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (bus.slots.size >= 16) StudioHint("Remove an effect to add another.")

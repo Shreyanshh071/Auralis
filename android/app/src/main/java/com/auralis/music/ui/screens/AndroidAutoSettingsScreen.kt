@@ -1,6 +1,5 @@
 package com.auralis.music.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,15 +7,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.auralis.music.R
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.service.CarMediaPreferences
 import com.auralis.music.service.PinnedPlayback
 import com.auralis.music.service.SearchPlayback
 import com.auralis.music.service.SurfaceLibrary
+import com.auralis.music.ui.components.AuralisOptionRow
+import com.auralis.music.ui.components.AuralisOptionSheet
+import com.auralis.music.ui.i18n.str
 
 @Composable
 internal fun AndroidAutoSettingsScreen(onBack: () -> Unit) {
@@ -39,18 +43,22 @@ internal fun AndroidAutoSettingsScreen(onBack: () -> Unit) {
         dialog = null
     }
 
-    SettingsPage(title = "Android Auto", onBack = onBack) {
+    SettingsPage(title = "Android Auto", onBack = onBack, progressiveBlur = true, predictiveBack = dialog == null) {
         item {
-            SettingsGroup("Driving preferences") {
+            SettingsGroup("Driving playlists") {
                 SettingsNavRow(Icons.Default.PlaylistAdd, "Quick-add playlist",
-                    playlists.firstOrNull { it.id == options.quickAddId }?.title ?: "Choose the playlist for Add to playlist") {
+                    playlists.firstOrNull { it.id == options.quickAddId }?.title ?: "None selected") {
                     dialog = "quick"
                 }
                 SettingsNavRow(Icons.Default.PushPin, "Pinned driving playlists",
-                    "Show favorite playlists first in Quick Picks · ${options.pinnedIds.size} of 6") {
+                    "${options.pinnedIds.size} of 6 pinned in Quick Picks") {
                     draftPins = options.pinnedIds.filter { id -> collections.any { it.first == id } }
                     dialog = "pins"
                 }
+            }
+        }
+        item {
+            SettingsGroup("Playback") {
                 SettingsNavRow(Icons.Default.PlayArrow, "Playlist playback", options.pinnedPlayback.label) { dialog = "playlist" }
                 SettingsNavRow(Icons.Default.Search, "Search song playback", options.searchPlayback.label) { dialog = "search" }
             }
@@ -67,51 +75,51 @@ internal fun AndroidAutoSettingsScreen(onBack: () -> Unit) {
         "search" -> AutoChoiceDialog("Search song playback", SearchPlayback.entries.map { it to it.label }, options.searchPlayback, { dialog = null }) {
             save(options.copy(searchPlayback = it))
         }
-        "pins" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Pinned driving playlists") },
-            text = {
+        "pins" -> AuralisOptionSheet(
+            onDismiss = { dialog = null },
+            title = {
                 Column {
-                    Text("Choose up to six. Your selection order is preserved.")
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(collections, key = { it.first }) { (id, name) ->
-                            val selected = id in draftPins
-                            Row(
-                                Modifier.fillMaxWidth().clickable(enabled = selected || draftPins.size < 6) {
-                                    draftPins = if (selected) draftPins - id else draftPins + id
-                                }.padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(selected, null, enabled = selected || draftPins.size < 6)
-                                Text(name, Modifier.weight(1f).padding(start = 12.dp))
-                                if (selected) Text((draftPins.indexOf(id) + 1).toString())
-                            }
-                        }
-                    }
+                    Text("Pinned driving playlists", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Choose up to six in the order they should appear.", fontSize = 13.sp,
+                        color = LocalContentColor.current.copy(alpha = .7f))
                 }
-            },
-            confirmButton = { TextButton(onClick = { save(options.copy(pinnedIds = draftPins)) }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } }
-        )
+            }
+        ) { close ->
+            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(collections, key = { it.first }) { (id, name) ->
+                    val order = draftPins.indexOf(id)
+                    AuralisOptionRow(
+                        label = name,
+                        selected = order >= 0,
+                        enabled = order >= 0 || draftPins.size < 6,
+                        selectionOrder = (order + 1).takeIf { it > 0 },
+                        onClick = { draftPins = if (order >= 0) draftPins - id else draftPins + id }
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { close { dialog = null } }) { Text(str(R.string.cancel)) }
+                Button(onClick = { close { save(options.copy(pinnedIds = draftPins)) } }) { Text(str(R.string.save)) }
+            }
+        }
     }
 }
 
 @Composable
 private fun <T> AutoChoiceDialog(title: String, choices: List<Pair<T, String>>, selected: T, onDismiss: () -> Unit, onSelect: (T) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(choices) { (value, label) ->
-                    Row(Modifier.fillMaxWidth().clickable { onSelect(value) }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(value == selected, null)
-                        Text(label, Modifier.padding(start = 12.dp))
-                    }
-                }
+    AuralisOptionSheet(
+        onDismiss = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp) }
+    ) { close ->
+        LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(choices) { (value, label) ->
+                AuralisOptionRow(label, value == selected, onClick = { close { onSelect(value) } })
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { close(onDismiss) }) { Text(str(R.string.cancel)) }
+        }
+    }
 }

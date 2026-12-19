@@ -176,7 +176,6 @@ fun AlbumScreen(
     val headerHeight = statusBarInset + 66.dp
     // Record the list separately from the glass controls reading it.
     val headerBlur = rememberScrollHeaderBlur()
-    val listBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val isSaved = savedAlbums.any { it.id == album.id || it.title.equals(album.title, ignoreCase = true) }
 
     com.auralis.music.ui.glass.OptionalGlassPage(
@@ -186,6 +185,7 @@ fun AlbumScreen(
         glowWithoutGlass = true,
         glowBehindStatusBar = false
     ) {
+        val listBackdrop = com.auralis.music.ui.glass.rememberDetailHeaderBackdrop(pageBackground, listState)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()

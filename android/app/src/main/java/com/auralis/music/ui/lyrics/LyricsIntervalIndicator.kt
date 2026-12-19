@@ -3,25 +3,20 @@ package com.auralis.music.ui.lyrics
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import com.auralis.music.ui.lyrics.wavy.CircularWavyProgressIndicator
 import com.auralis.music.ui.lyrics.wavy.WavyProgressIndicator
 import com.auralis.music.ui.lyrics.wavy.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -31,10 +26,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The instrumental break after [line], as the (start, end) the interval circle should span, or
+ * The instrumental break after [line], as the (start, end) the indicator should span, or
  * null when the gap before [nextStart] isn't a genuine break.
  *
- * The circle appears as soon as the singing stops and fills across the whole break, rather than
+ * The indicator appears as soon as the singing stops and fills across the whole break, rather than
  * only counting down the last few seconds.
  * - Word-synced lines know when the singing ends ([LyricLine.effectiveEndTime]); a break needs
  *   >= 5s of silence after it.
@@ -114,17 +109,7 @@ fun WavyProgressIndicator(
     )
 }
 
-/**
- * Modern lyrics instrumental music filler indicator.
- *
- * Displays a clean, elegant fluid progress ring that fills smoothly clockwise
- * as the instrumental gap between lyrics progresses.
- *
- * [isMetroLyrics] controls whether the indicator uses the thick MetroLyrics styling
- * (40dp size, 5.0dp stroke width) or the classic standard lyrics animation thinness
- * (34dp size, 3.0dp stroke width) used for Auralis Default, Apple Music, Fade, Glow, etc.
- * Includes smooth entry/exit animations and tap-to-skip support.
- */
+/** Keep the row's existing reveal, collapse and skip timing around the playback dots. */
 @Composable
 fun LyricsIntervalIndicator(
     gapStartMs: Long,
@@ -135,8 +120,6 @@ fun LyricsIntervalIndicator(
     color: Color = Color.White,
     isMetroLyrics: Boolean = false,
     indicatorSize: Dp = if (isMetroLyrics) WavyProgressIndicatorDefaults.MetroIndicatorSize else WavyProgressIndicatorDefaults.StandardIndicatorSize,
-    strokeWidth: Dp = if (isMetroLyrics) WavyProgressIndicatorDefaults.MetroStrokeWidth else WavyProgressIndicatorDefaults.StandardStrokeWidth,
-    gapSize: Dp = if (isMetroLyrics) WavyProgressIndicatorDefaults.MetroTrackGapSize else WavyProgressIndicatorDefaults.StandardTrackGapSize,
     onSkip: (() -> Unit)? = null
 ) {
     val alphaAnim = remember { Animatable(if (visible) 1f else 0f) }
@@ -152,24 +135,10 @@ fun LyricsIntervalIndicator(
         }
     }
 
-    val progress = if (gapEndMs > gapStartMs) {
-        ((currentPositionMs - gapStartMs).toFloat() / (gapEndMs - gapStartMs).toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 100, easing = LinearEasing),
-        label = "intervalProgress"
-    )
-
     val targetHeight = (if (isMetroLyrics || indicatorSize.value >= 40f) 48.dp else 44.dp) * heightAnim.value
     val clickableSize = if (isMetroLyrics || indicatorSize.value >= 40f) 44.dp else 40.dp
 
     if (heightAnim.value > 0.01f) {
-        val density = LocalDensity.current
-        val strokeWidthPx = with(density) { strokeWidth.coerceAtLeast(1.dp).toPx() }
-        val stroke = remember(strokeWidthPx) { Stroke(width = strokeWidthPx, cap = StrokeCap.Round) }
-
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -181,30 +150,13 @@ fun LyricsIntervalIndicator(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(clickableSize)
-                    .clip(CircleShape)
-                    .then(
-                        if (onSkip != null) {
-                            Modifier.clickable(onClick = onSkip)
-                        } else Modifier
-                    )
-            ) {
-                CircularWavyProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier.size(indicatorSize),
-                    color = color.copy(alpha = 0.95f),
-                    trackColor = color.copy(alpha = 0.18f),
-                    stroke = stroke,
-                    trackStroke = stroke,
-                    gapSize = gapSize,
-                    amplitude = WavyProgressIndicatorDefaults.indicatorAmplitude,
-                    wavelength = WavyProgressIndicatorDefaults.CircularWavelength,
-                    waveSpeed = WavyProgressIndicatorDefaults.CircularWavelength,
-                )
-            }
+            LyricsDots(
+                elapsedMs = currentPositionMs - gapStartMs,
+                durationMs = gapEndMs - gapStartMs,
+                targetHeight = clickableSize,
+                color = color.copy(alpha = .95f),
+                onSkip = onSkip
+            )
         }
     }
 }

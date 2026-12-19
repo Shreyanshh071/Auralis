@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.auralis.music.ui.components.rememberPageHeaderGlass
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
@@ -96,6 +98,43 @@ internal fun pageBackgroundGlass(): LiquidGlassContext? = LocalPageCardGlass.cur
 
 /** Blur for a small button over artwork: heavier averages everything under it into one colour. */
 internal val ARTWORK_GLASS_BLUR = 3.dp
+
+/** Record an opaque page beneath the list so gaps and transparent rows cannot leak raw content. */
+@Composable
+internal fun rememberDetailHeaderBackdrop(background: Color, listState: LazyListState): LayerBackdrop {
+    val pageGlow = LocalPageGlow.current
+    val record: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = remember(background, listState, pageGlow) {
+        {
+            // Invalidate the recording even when a lazy list moves an already-recorded item.
+            listState.firstVisibleItemIndex
+            listState.firstVisibleItemScrollOffset
+            drawRect(background)
+            // The layer is also drawn as the visible page, so preserve its themed glow.
+            pageGlow?.takeIf { it.enabled }?.let { glow ->
+                glow.image?.let { image ->
+                    drawImage(image, dstSize = glow.pageSize, filterQuality = FilterQuality.Low)
+                }
+            }
+            drawContent()
+        }
+    }
+    return rememberLayerBackdrop(onDraw = record)
+}
+
+/** The artwork gets a clear lens; scrolling text needs a deeper blur and readable tint. */
+@Composable
+internal fun Modifier.detailHeaderGlass(
+    glass: LiquidGlassContext,
+    shape: CornerBasedShape,
+    overArtwork: Boolean = false,
+    press: GlassPress? = null
+): Modifier = liquidGlass(
+    glass, shape,
+    tint = if (overArtwork) glassBarTint(glass.isDark) else glassSurfaceTint(glass.isDark),
+    press = press,
+    blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 24.dp,
+    vibrant = false
+)
 
 @Composable
 internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modifier = Modifier,
@@ -220,14 +259,16 @@ internal fun FloatingPageButton(
     modifier: Modifier = Modifier,
     /** Over a picture: keeps it recognisable through the button instead of a flat colour. */
     overArtwork: Boolean = false,
+    detailHeader: Boolean = false,
     onClick: () -> Unit
 ) {
     val glass = com.auralis.music.ui.components.rememberPageHeaderGlass(backdrop)
     val press = rememberGlassPress()
     val body = if (glass != null) {
         modifier.size(46.dp)
-            .liquidGlass(glass, CircleShape, tint = glassBarTint(glass.isDark), press = press,
-                blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 14.dp, vibrant = !overArtwork)
+            .then(if (detailHeader) Modifier.detailHeaderGlass(glass, CircleShape, overArtwork, press)
+                else Modifier.liquidGlass(glass, CircleShape, tint = glassBarTint(glass.isDark), press = press,
+                    blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 14.dp, vibrant = !overArtwork))
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
     } else {
         modifier.size(46.dp)
