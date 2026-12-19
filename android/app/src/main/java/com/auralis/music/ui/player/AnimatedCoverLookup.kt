@@ -1,6 +1,8 @@
 package com.auralis.music.ui.player
 
 import com.auralis.music.domain.model.Track
+import com.auralis.music.data.network.searchBody
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -32,16 +34,23 @@ internal object CanvasLookup {
             }
         }
         val sources = if (source == CanvasSource.AUTO) listOf(CanvasSource.APPLE, CanvasSource.TIDAL, CanvasSource.CURATED) else listOf(source)
-        val url = sources.firstNotNullOfOrNull { s ->
-            runCatching {
-                when (s) {
-                    CanvasSource.APPLE -> apple(track, disk)
-                    CanvasSource.TIDAL -> tidal(track)
-                    CanvasSource.CURATED -> curated(track)
-                    CanvasSource.AUTO -> null
+        val url = firstMotionResult(sources.map { provider ->
+            suspend {
+                try {
+                    when (provider) {
+                        CanvasSource.APPLE -> apple(track, disk)
+                        CanvasSource.TIDAL -> tidal(track)
+                        CanvasSource.CURATED -> curated(track)
+                        CanvasSource.AUTO -> null
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w(TAG, "${provider.label} lookup failed for '${track.title}': ${error.message}")
+                    null
                 }
-            }.onFailure { android.util.Log.w(TAG, "${s.label} lookup failed for '${track.title}': ${it.message}") }.getOrNull()
-        }
+            }
+        })
         runCatching { disk.edit().putString(key, "${url.orEmpty()}\t${System.currentTimeMillis()}").apply() }
         if (url != null) android.util.Log.i(TAG, "Animated cover for '${track.title}': $url")
         url
@@ -82,9 +91,13 @@ internal object CanvasLookup {
     private fun albumMatch(track: Track, returned: String) =
         track.album.isNullOrBlank() || returned.isBlank() || albumKey(track.album.orEmpty()) == albumKey(returned)
     private fun primaryArtist(track: Track) = track.artist.split(artistSplit).first().trim()
-    private fun get(url: String, headers: Map<String, String> = emptyMap()): String? {
+    private suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String? {
         val request = Request.Builder().url(url).header("User-Agent", UA).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        return http.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null }
+        return kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+            try { http.searchBody(request, 8_000L) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: java.io.IOException) { null }
+        }
     }
     private fun enc(s: String) = URLEncoder.encode(s, Charsets.UTF_8)
 
@@ -95,7 +108,7 @@ internal object CanvasLookup {
      * Apple's web-player token, which lasts months. Kept on disk too: fetching it means loading
      * Apple's page and a large script, which made the first animated cover of each launch slow.
      */
-    private fun appleToken(disk: android.content.SharedPreferences): String? {
+    private suspend fun appleToken(disk: android.content.SharedPreferences): String? {
         val now = System.currentTimeMillis()
         appleToken?.takeIf { now < appleTokenExpiry - 60_000 }?.let { return it }
         disk.getString("apple_token", null)?.let { saved ->
@@ -118,7 +131,7 @@ internal object CanvasLookup {
         return null
     }
 
-    private fun apple(track: Track, disk: android.content.SharedPreferences): String? {
+    private suspend fun apple(track: Track, disk: android.content.SharedPreferences): String? {
         val token = appleToken(disk) ?: return null
         val auth = mapOf("Authorization" to "Bearer $token", "Origin" to "https://music.apple.com", "Referer" to "https://music.apple.com/")
         val search = get("https://amp-api.music.apple.com/v1/catalog/us/search?term=${enc("${primaryArtist(track)} ${track.title}")}" +
@@ -151,7 +164,7 @@ internal object CanvasLookup {
     }
 
     // ── Tidal: album video covers (MP4), via the embed player's public token ──
-    private fun tidal(track: Track): String? {
+    private suspend fun tidal(track: Track): String? {
         val body = get("https://api.tidal.com/v1/search?query=${enc("${track.title} ${primaryArtist(track)}")}&limit=10&types=TRACKS&countryCode=US",
             mapOf("X-Tidal-Token" to "vNVdglQOjFJJGG2U")) ?: return null
         val items = JSONObject(body).optJSONObject("tracks")?.optJSONArray("items") ?: return null
@@ -171,7 +184,7 @@ internal object CanvasLookup {
     // ── The curated library (a JSON list of song, artist, album and video) ──
     @Volatile private var curatedItems: List<JSONObject>? = null
     @Volatile private var curatedExpiresAt = 0L
-    private fun curated(track: Track): String? {
+    private suspend fun curated(track: Track): String? {
         val items = curatedItems?.takeIf { System.currentTimeMillis() < curatedExpiresAt } ?: get("https://vivimusicanvas.mkmdevilmi.workers.dev/canvas.json")?.let { body ->
             JSONObject(body).optJSONArray("items")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
         }?.also { curatedItems = it; curatedExpiresAt = System.currentTimeMillis() + 60_000L } ?: return null

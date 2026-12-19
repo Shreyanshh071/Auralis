@@ -786,6 +786,8 @@ fun NowPlayingModal(
     val classicLyricsHazeState = LocalClassicLyricsHazeState.current ?: fallbackClassicLyricsHazeState
 
     val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
+    PrefetchMotionArtwork(queue.getOrNull(currentTrackIndex + 1))
+
     val isCuratedPalette = remember(appearance.colorPalette) {
         com.auralis.music.ui.theme.CuratedPalettes.any { it.id == appearance.colorPalette }
     }

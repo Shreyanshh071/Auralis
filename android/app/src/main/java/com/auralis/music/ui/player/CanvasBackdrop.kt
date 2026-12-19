@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -114,7 +115,14 @@ internal fun rememberCanvasBackdrop(track: Track?, spotifyTrackId: String?): Str
         // A Canvas that is only the album cover on a blur is no Canvas: the animated cover shows instead.
         val verdict = CoverOnlyCanvas.check(context, found.spotifyId, found.path, track.thumbnail)
         // Only a Canvas verified as a real moving video is shown; cover-only and unchecked ones never are.
-        if (verdict != false) return@LaunchedEffect
+        if (verdict == true) return@LaunchedEffect
+        if (verdict == null) {
+            val sharp = PhoneCanvasLookup.awaitSharp(context, found.spotifyId) ?: return@LaunchedEffect
+            if (CoverOnlyCanvas.check(context, found.spotifyId, sharp, track.thumbnail) == false) {
+                CanvasBackdrop.store(track.id, sharp)
+            }
+            return@LaunchedEffect
+        }
         // Stream the default loop at once; the sharp copy downloads meanwhile and fades in over it.
         CanvasBackdrop.store(track.id, found.path)
         PhoneCanvasLookup.awaitSharp(context, found.spotifyId)?.takeIf { it != found.path }?.let { sharp ->
@@ -345,4 +353,33 @@ private fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Flo
 internal object CanvasAccount {
     @Volatile var enabled = false
     val available: Boolean get() = enabled && com.auralis.music.data.network.SpotifySession.signedIn.value
+}
+
+
+/** Warm the next queue entry's motion metadata after the current track has had a head start. */
+@Composable
+internal fun PrefetchMotionArtwork(next: Track?) {
+    val appearance = LocalAppearanceSettings.current
+    val context = LocalContext.current.applicationContext
+    val wifi = rememberCoverWifiAvailable(appearance.animatedCoversWifiOnly)
+    val source = CanvasSource.from(appearance.animatedCoverSource)
+    LaunchedEffect(next?.id, wifi, appearance.spotifyCanvas, appearance.animatedCovers, source) {
+        if (next == null || !wifi) return@LaunchedEffect
+        kotlinx.coroutines.delay(2500L)
+        kotlinx.coroutines.supervisorScope {
+            if (appearance.animatedCovers) launch {
+                try { CanvasLookup.find(context, next, source) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { }
+            }
+            if (appearance.spotifyCanvas) launch {
+                try {
+                    val found = PhoneCanvasLookup.find(context, next, null) ?: return@launch
+                    CoverOnlyCanvas.check(context, found.spotifyId, found.path, next.thumbnail)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { }
+            }
+        }
+    }
 }
