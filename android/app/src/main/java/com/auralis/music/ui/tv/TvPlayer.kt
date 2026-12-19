@@ -1,11 +1,21 @@
 package com.auralis.music.ui.tv
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.pointerInput
+import com.auralis.music.ui.player.ExpandedMiniPlayerAura
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
@@ -14,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -31,7 +42,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.auralis.music.domain.model.*
-import com.auralis.music.service.SurfaceLibrary
 import com.auralis.music.ui.lyrics.SyncedLyricsView
 import com.auralis.music.ui.lyrics.rememberLyricsClock
 import com.auralis.music.ui.player.PlayerBackground
@@ -41,32 +51,43 @@ import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.viewmodel.PlayerUiState
 import com.auralis.music.ui.viewmodel.PlayerViewModel
-import kotlinx.coroutines.*
+import kotlinx.coroutines.delay
+
+internal enum class PlayerPanel { DEFAULT, LYRICS, QUEUE }
 
 @Composable
 internal fun TvPlayer(
-    player: PlayerViewModel, state: PlayerUiState, library: SurfaceLibrary, options: TvOptions, startQueue: Boolean, close: () -> Unit
+    player: PlayerViewModel, state: PlayerUiState, options: TvOptions, startPanel: PlayerPanel, close: () -> Unit
 ) {
     val track = state.currentTrack ?: return
     val palette by ArtworkPaletteCache.currentPalette.collectAsState()
     val position = player.playbackPositionMs.collectAsState()
     val focus = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
-    var queue by remember { mutableStateOf(startQueue) }
-    var lyrics by remember { mutableStateOf(options.lyrics) }
+    var queue by remember { mutableStateOf(startPanel == PlayerPanel.QUEUE) }
+    var lyrics by remember { mutableStateOf(startPanel == PlayerPanel.LYRICS || options.lyrics) }
+    val tabs = remember { FocusRequester() }
+    var tabsFocused by remember { mutableStateOf(false) }
+    val panelOpen = lyrics || queue
+    var wakeKey by remember { mutableStateOf<Key?>(null) }
     var hidden by remember { mutableStateOf(false) }
     var activity by remember { mutableIntStateOf(0) }
-    var radio by remember(track.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(activity, queue, state.isPlaying, options.hide) {
+    var volumeFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(activity, volumeFocused, tabsFocused, queue, state.isPlaying, options.hide) {
         hidden = false
-        if (!queue && state.isPlaying && options.hide) {
+        if (!volumeFocused && !tabsFocused && !queue && state.isPlaying && options.hide) {
             delay(6000)
             hidden = true
         }
     }
-    Dialog(onDismissRequest = { if (queue) { queue = false; focus.requestFocus() } else close() },
+    Dialog(onDismissRequest = {
+        when {
+            volumeFocused -> focus.requestFocus()
+            queue -> { queue = false; focus.requestFocus() }
+            else -> close()
+        }
+    },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        LaunchedEffect(Unit) { if (!startQueue) focus.requestFocus() }
+        LaunchedEffect(Unit) { if (!queue || state.queue.isEmpty()) focus.requestFocus() }
         CompositionLocalProvider(
             LocalReducedMotion provides options.reduced,
             com.auralis.music.ui.lyrics.LocalDesktopDots provides !options.reduced,
@@ -79,13 +100,20 @@ internal fun TvPlayer(
         )) {
             val opacity by animateFloatAsState(if (hidden) 0f else 1f, label = "Player controls")
             Box(Modifier.fillMaxSize().background(Night).onPreviewKeyEvent {
+                // Keep the release of the wake-up key away from the newly focused button.
+                if (it.key == wakeKey) {
+                    if (it.type == KeyEventType.KeyUp) wakeKey = null
+                    return@onPreviewKeyEvent true
+                }
                 if (it.type == KeyEventType.KeyDown) {
+                    wakeKey = null
                     activity++
                     if (hidden && it.key != Key.Back) {
+                        wakeKey = it.key
                         hidden = false
                         when (it.key) {
                             Key.DirectionLeft -> player.seekTo((position.value - 10000).coerceAtLeast(0))
-                            Key.DirectionRight -> player.seekTo((position.value + 10000).coerceAtMost(state.durationMs))
+                            Key.DirectionRight -> if (state.durationMs > 0) player.seekTo((position.value + 10000).coerceAtMost(state.durationMs))
                             Key.DirectionCenter, Key.Enter -> player.togglePlayPause()
                         }
                         focus.requestFocus()
@@ -94,25 +122,37 @@ internal fun TvPlayer(
                 }
                 false
             }) {
-                PlayerBackground(if (options.animated && !options.reduced) options.style
+                if (options.spicy && options.animated && !options.reduced) {
+                    ExpandedMiniPlayerAura(track.thumbnail, palette, Modifier.fillMaxSize())
+                } else PlayerBackground(if (options.animated && !options.reduced) options.style
                     else PlayerBackgroundStyle.BLUR, track.thumbnail, palette, Modifier.fillMaxSize(),
                     isPlaying = state.isPlaying)
                 Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Black.copy(.20f), Color.Transparent, Color.Black.copy(.20f))))
                     .padding(horizontal = 32.dp, vertical = 12.dp)) {
+                    @Composable
+                    fun tabsRow(modifier: Modifier = Modifier) {
+                        PanelTabs(if (queue) PlayerPanel.QUEUE else if (lyrics) PlayerPanel.LYRICS else PlayerPanel.DEFAULT,
+                            modifier.alpha(opacity).onFocusChanged { tabsFocused = it.hasFocus }.focusGroup().focusRequester(tabs),
+                            options.reduced, focus) { selected ->
+                            queue = selected == PlayerPanel.QUEUE
+                            if (!queue) lyrics = true
+                        }
+                    }
+                    if (!panelOpen) tabsRow(Modifier.align(Alignment.End))
                     Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                         Column(Modifier.weight(if (lyrics || queue) .43f else 1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.fillMaxHeight(.66f).aspectRatio(1f)
+                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Box(Modifier.fillMaxHeight(.63f).aspectRatio(1f)
                                 .shadow(14.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
                                 .background(Panel), contentAlignment = Alignment.BottomCenter) {
                                 AsyncImage(track.thumbnail, track.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 Box(Modifier.fillMaxSize().alpha(opacity)
                                     .background(Brush.verticalGradient(listOf(Color.Black.copy(.15f), Color.Black.copy(.25f), Color.Black.copy(.60f))))
-                                    .padding(bottom = 14.dp), contentAlignment = Alignment.BottomCenter) {
-                                    Box(Modifier.align(Alignment.CenterEnd).focusProperties { left = focus }.padding(end = 14.dp)) { VolumeRail(true) }
+                                    .padding(bottom = 18.dp), contentAlignment = Alignment.BottomCenter) {
+                                    Box(Modifier.align(Alignment.CenterEnd).onFocusChanged { volumeFocused = it.hasFocus }.focusProperties { left = focus; right = tabs }.padding(end = 14.dp)) { VolumeRail(true) }
                                     Transport(player, state, Modifier.focusRequester(focus))
                                 }
                             }
@@ -121,51 +161,32 @@ internal fun TvPlayer(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track.artist, color = Color.White.copy(.76f), fontSize = 15.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
-                            Row(Modifier.alpha(opacity), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                ActionIcon(if (state.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    "Like", active = state.isFavorite) { player.toggleFavorite() }
-                                ActionIcon(Icons.Default.Mic, "Lyrics", active = lyrics && !queue) {
-                                    lyrics = queue || !lyrics
-                                    queue = false
-                                }
-                                ActionIcon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", active = queue) { queue = !queue }
-                                ActionIcon(Icons.Default.Radio, "Start radio") {
-                                    if (radio == null) scope.launch {
-                                        radio = "Starting radio…"
-                                        val songs = try { withContext(Dispatchers.IO) { library.radio(track) } }
-                                            catch (e: CancellationException) { throw e }
-                                            catch (_: Exception) { emptyList() }
-                                        if (player.uiState.value.currentTrack?.id != track.id) return@launch
-                                        if (songs.size > 1) player.playTrack(track, songs, 0, initialPositionMs = position.value)
-                                        else {
-                                            radio = "Radio unavailable"
-                                            delay(2500)
-                                        }
-                                        radio = null
+                        }
+                        if (panelOpen) {
+                            Column(Modifier.weight(.58f).fillMaxHeight()) {
+                                tabsRow()
+                                Spacer(Modifier.height(12.dp))
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    if (queue) {
+                                        TrackList(state.queue, { songs, i ->
+                                            player.playTrack(songs[i], songs, i, preserveQueueSource = true, keepQueueOrder = true)
+                                            queue = false
+                                            focus.requestFocus()
+                                        }, state.currentIndex)
+                                    } else {
+                                        val clock = rememberLyricsClock(player.playbackClockSource, true, position)
+                                        SyncedLyricsView(lyrics = state.lyrics, positionState = clock,
+                                            onSeekTo = player::seekTo, modifier = Modifier.fillMaxSize(),
+                                            isLoading = state.isLoadingLyrics, offsetMs = state.lyricsOffsetMs + options.offset,
+                                            track = track, lyricsClockSource = player.playbackClockSource,
+                                            isPlaying = state.isPlaying, isBuffering = state.isBuffering,
+                                            audioLeadingSilenceMs = state.audioLeadingSilenceMs, readingFocusFraction = .5f)
                                     }
                                 }
                             }
                         }
-                        if (queue) {
-                            Column(Modifier.weight(.58f)) {
-                                Heading("Queue · ${state.queue.size}")
-                                TrackList(state.queue, { songs, i ->
-                                    player.playTrack(songs[i], songs, i, preserveQueueSource = true, keepQueueOrder = true)
-                                    queue = false
-                                    focus.requestFocus()
-                                }, state.currentIndex)
-                            }
-                        } else if (lyrics) {
-                            val clock = rememberLyricsClock(player.playbackClockSource, true, position)
-                            SyncedLyricsView(lyrics = state.lyrics, positionState = clock,
-                                onSeekTo = player::seekTo, modifier = Modifier.weight(.58f).fillMaxHeight(),
-                                isLoading = state.isLoadingLyrics, offsetMs = state.lyricsOffsetMs + options.offset,
-                                track = track, lyricsClockSource = player.playbackClockSource,
-                                isPlaying = state.isPlaying, isBuffering = state.isBuffering,
-                                audioLeadingSilenceMs = state.audioLeadingSilenceMs, readingFocusFraction = .5f)
-                        }
                     }
-                    (state.errorMessage ?: radio)?.let { Text(it, color = Color.White, maxLines = 1) }
+                    state.errorMessage?.let { Text(it, color = Color.White, maxLines = 1) }
                 }
             }
         }
@@ -173,7 +194,49 @@ internal fun TvPlayer(
 }
 
 @Composable
-internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Unit) {
+private fun PanelTabs(
+    selected: PlayerPanel,
+    modifier: Modifier,
+    reduced: Boolean,
+    playerFocus: FocusRequester,
+    onSelect: (PlayerPanel) -> Unit
+) {
+    val duration = if (reduced) 0 else 180
+    Box(modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp))
+        .background(Color.White.copy(.05f)).padding(4.dp)) {
+        val offset by animateDpAsState(if (selected == PlayerPanel.QUEUE) 94.dp else 0.dp,
+            androidx.compose.animation.core.tween(duration), label = "Panel indicator")
+        if (selected != PlayerPanel.DEFAULT) {
+            Box(Modifier.offset(x = offset).size(94.dp, 40.dp)
+                .background(Color.White.copy(.17f), RoundedCornerShape(10.dp)))
+        }
+        Row(Modifier.selectableGroup()) {
+            listOf(PlayerPanel.LYRICS to "Lyrics", PlayerPanel.QUEUE to "Queue").forEach { (panel, title) ->
+                var focused by remember { mutableStateOf(false) }
+                val active = panel == selected
+                Box(Modifier.size(94.dp, 40.dp).clip(RoundedCornerShape(10.dp))
+                    .background(if (focused) Color.White else Color.Transparent)
+                    .focusProperties {
+                        if (panel == PlayerPanel.LYRICS) left = playerFocus
+                        if (selected != PlayerPanel.QUEUE) down = playerFocus
+                    }
+                    .onFocusChanged { focused = it.isFocused }
+                    .selectable(active, role = Role.Tab) {
+                        if (!active) {
+                            if (selected == PlayerPanel.DEFAULT) playerFocus.requestFocus()
+                            onSelect(panel)
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (focused) Night else Color.White.copy(if (active) 1f else .62f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Unit, mini: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
     Row(Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
@@ -186,12 +249,52 @@ internal fun Progress(position: State<Long>, duration: Long, seek: (Long) -> Uni
             }
             seek((position.value + change).coerceIn(0L, duration))
             true
-        }.focusable().background(if (focused) Panel else Color.Transparent, RoundedCornerShape(8.dp))
-        .padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (focused) "−10s   " + time(position.value) else time(position.value), color = Color.White)
-        LinearProgressIndicator(progress = { (position.value.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f) },
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-        Text(if (focused) time(duration) + "   +10s" else time(duration), color = Color.White)
+        }.focusable().height(if (mini) 22.dp else 34.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        var preview by remember(duration) { mutableStateOf<Float?>(null) }
+        val thickness by animateDpAsState(
+            if (mini) { if (focused || preview != null) 5.dp else 3.dp } else if (focused || preview != null) 18.dp else 12.dp,
+            label = "Seek height"
+        )
+        val font = if (mini) 13.sp else 17.sp
+        val tint = Color.White.copy(.8f)
+        val seekNow by rememberUpdatedState(seek)
+        Text(time(position.value), color = tint, fontSize = font)
+        Box(Modifier.weight(1f).padding(horizontal = 12.dp).fillMaxHeight()
+            .pointerInput(duration) {
+                if (duration <= 0) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    fun fraction(x: Float) = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    preview = fraction(down.position.x)
+                    try {
+                        val completed = drag(down.id) {
+                            preview = fraction(it.position.x)
+                            it.consume()
+                        }
+                        if (completed) preview?.let { seekNow((it * duration).toLong()) }
+                    } finally {
+                        preview = null
+                    }
+                }
+            }, contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().height(thickness).clip(CircleShape)
+                .background(Color.White.copy(if (focused) .28f else .14f))
+                .border(.75.dp, Brush.verticalGradient(listOf(Color.White.copy(.20f),
+                    Color.White.copy(.04f), Color.White.copy(.11f))), CircleShape)) {
+                val fraction = preview ?: (position.value.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White, CircleShape))
+            }
+            preview?.let { progress ->
+                Text(time((progress * duration).toLong()), color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment { bubble, track, _ ->
+                        val x = (track.width * progress - bubble.width / 2).toInt()
+                        androidx.compose.ui.unit.IntOffset(x.coerceIn(0, (track.width - bubble.width).coerceAtLeast(0)), -bubble.height)
+                    }).background(Color(0xCC28252B), RoundedCornerShape(7.dp)).padding(8.dp, 4.dp))
+            }
+        }
+        Text(time(duration), color = tint, fontSize = font)
     }
 }
 

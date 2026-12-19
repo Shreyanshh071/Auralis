@@ -39,24 +39,29 @@ import kotlinx.coroutines.*
 
 internal class TvOptions(context: Context) {
     private val prefs = context.getSharedPreferences("tv_display", Context.MODE_PRIVATE)
+    var compactRecents by mutableStateOf(prefs.getBoolean("compactRecents", false))
     var started by mutableStateOf(prefs.getBoolean("started", false))
     var lyrics by mutableStateOf(prefs.getBoolean("lyrics", true))
     var size by mutableIntStateOf(prefs.getInt("size", 24))
     var offset by mutableIntStateOf(prefs.getInt("offset", 0))
-    var animated by mutableStateOf(prefs.getBoolean("animated", false))
+    var animated by mutableStateOf(prefs.getBoolean("animated", true))
     var reduced by mutableStateOf(prefs.getBoolean("reduced", false))
     var hide by mutableStateOf(prefs.getBoolean("hide", true))
 
-    var align by mutableStateOf(prefs.getString("align", "Centre") ?: "Centre")
+    var align by mutableStateOf(prefs.getString("align", "Left") ?: "Left")
     var blur by mutableStateOf(prefs.getBoolean("blur", true))
+    var spicy by mutableStateOf(prefs.getBoolean("spicy", !prefs.contains("style")))
     private val backgrounds = listOf(PlayerBackgroundStyle.LIQUID, PlayerBackgroundStyle.GLOW_MOTION,
         PlayerBackgroundStyle.LIVE_MESH, PlayerBackgroundStyle.GRADIENT)
     var style by mutableStateOf(backgrounds.firstOrNull { it.name == prefs.getString("style", "") } ?: backgrounds.first())
 
     fun cycleBackground() {
-        val next = if (animated) backgrounds.indexOf(style) + 1 else 0
-        animated = next < backgrounds.size
-        style = backgrounds.getOrElse(next) { backgrounds.first() }
+        when {
+            !animated -> { animated = true; spicy = true }
+            spicy -> { spicy = false; style = backgrounds.first() }
+            style == backgrounds.last() -> animated = false
+            else -> style = backgrounds[backgrounds.indexOf(style) + 1]
+        }
         save()
     }
 
@@ -66,8 +71,8 @@ internal class TvOptions(context: Context) {
     }
 
     fun save() {
-        prefs.edit().putBoolean("started", started).putBoolean("lyrics", lyrics)
-            .putInt("size", size).putInt("offset", offset).putBoolean("animated", animated)
+        prefs.edit().putBoolean("compactRecents", compactRecents).putBoolean("started", started).putBoolean("lyrics", lyrics)
+            .putInt("size", size).putInt("offset", offset).putBoolean("animated", animated).putBoolean("spicy", spicy)
             .putString("align", align).putBoolean("blur", blur).putString("style", style.name)
             .putBoolean("reduced", reduced).putBoolean("hide", hide).apply()
     }
@@ -249,7 +254,7 @@ internal fun TvSettings(auth: AuthViewModel, options: TvOptions, player: PlayerU
                     option("Reset timing") { options.offset = 0 }
                 }
                 Section.DISPLAY -> {
-                    option("Background · " + if (options.animated) options.style.displayName else "Blur") { options.cycleBackground() }
+                    option("Background · " + when { !options.animated -> "Blur"; options.spicy -> "Spicy Lyrics"; else -> options.style.displayName }) { options.cycleBackground() }
                     option("Animated artwork · ${options.animated.status()}") { options.animated = !options.animated }
                     option("Reduce motion · ${options.reduced.status()}") { options.reduced = !options.reduced }
                     option("Auto-hide player controls · ${options.hide.status()}") { options.hide = !options.hide }

@@ -742,8 +742,16 @@ fun ExperimentalLyricsView(
         isAutoScrollEnabled = appearance.autoScrollLyrics
     }
 
-    val activeListIndexState = remember(mergedLyricsList, hasWordTimings, isSynced) {
+    val tvDots = LocalDesktopDots.current
+    val dotsAlignment = when (appearance.lyricsTextPosition.lowercase()) {
+        "right" -> Alignment.CenterEnd
+        "left" -> Alignment.CenterStart
+        else -> Alignment.Center
+    }
+    val activeListIndexState = remember(mergedLyricsList, hasWordTimings, isSynced, tvDots, isIntroActiveState) {
         derivedStateOf {
+            // Seeking into the intro has no active lyric. Drop the previous line as the scroll anchor.
+            if (tvDots && isIntroActiveState.value) return@derivedStateOf 0
             val isLineOnlyFallback = !hasWordTimings && isSynced
             val curPos = currentPositionState.longValue
             val curIdx = if (isLineOnlyFallback || authoritativeTargetIndex < 0) {
@@ -1140,7 +1148,7 @@ fun ExperimentalLyricsView(
                             ) {
                                 if (index == 0 && isIntroActiveState.value) {
                                     if (LocalDesktopDots.current) {
-                                        Box(Modifier.fillMaxWidth().padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = dotsAlignment) {
                                             RestDots(introTimeState.value, 0L, introDurationMs)
                                         }
                                     } else InstrumentalIntroIndicator(
@@ -1248,7 +1256,7 @@ fun ExperimentalLyricsView(
                                 currentPositionState.longValue <= listItem.gapEndMs
                             if (LocalDesktopDots.current) {
                                 if (indicatorVisible) {
-                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = dotsAlignment) {
                                         RestDots(currentPositionState.longValue, listItem.gapStartMs, listItem.gapEndMs)
                                     }
                                 }
