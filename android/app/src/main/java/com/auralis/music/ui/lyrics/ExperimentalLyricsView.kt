@@ -1084,7 +1084,7 @@ fun ExperimentalLyricsView(
                     .then(if (resyncGlass != null && shouldShowResyncButton) Modifier.layerBackdrop(resyncBackdrop) else Modifier)
                     .fillMaxSize()
                     .stationaryLyricsBlur(
-                        enabled = standardLyricsBlur && isSynced && isAutoScrollEnabled && !isUserInteracting && !isSelectionModeActive,
+                        enabled = !LocalDesktopDots.current && standardLyricsBlur && isSynced && isAutoScrollEnabled && !isUserInteracting && !isSelectionModeActive,
                         focusFraction = LYRICS_ANCHOR_RATIO,
                         clearHalfHeightPx = {
                             val info = listState.layoutInfo
@@ -1139,7 +1139,11 @@ fun ExperimentalLyricsView(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (index == 0 && isIntroActiveState.value) {
-                                    InstrumentalIntroIndicator(
+                                    if (LocalDesktopDots.current) {
+                                        Box(Modifier.fillMaxWidth().padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                            RestDots(introTimeState.value, 0L, introDurationMs)
+                                        }
+                                    } else InstrumentalIntroIndicator(
                                         currentTimeMsState = introTimeState,
                                         introDurationMs = introDurationMs,
                                         isMetroLyrics = true,
@@ -1194,7 +1198,7 @@ fun ExperimentalLyricsView(
                                     isAutoScrollEnabled = isAutoScrollEnabled,
                                     displayedCurrentLineIndex = deferredCurrentLineIndex,
                                     syncType = lyrics?.syncType ?: SyncType.PLAIN,
-                                    standardBlur = false, // Progressive blur is fixed to the viewport, not this row.
+                                    standardBlur = LocalDesktopDots.current && standardLyricsBlur && isAutoScrollEnabled && !isUserInteracting,
                                     speakerStyle = speakerStyle,
                                     useAgentSides = hasMultipleVocalists,
                                     onSizeChanged = { },
@@ -1242,7 +1246,13 @@ fun ExperimentalLyricsView(
                             val indicatorVisible = isAutoScrollEnabled &&
                                 currentPositionState.longValue >= (listItem.gapStartMs - 300L) &&
                                 currentPositionState.longValue <= listItem.gapEndMs
-                            LyricsIntervalIndicator(
+                            if (LocalDesktopDots.current) {
+                                if (indicatorVisible) {
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+                                        RestDots(currentPositionState.longValue, listItem.gapStartMs, listItem.gapEndMs)
+                                    }
+                                }
+                            } else LyricsIntervalIndicator(
                                 gapStartMs = listItem.gapStartMs,
                                 gapEndMs = listItem.gapEndMs,
                                 currentPositionMs = currentPositionState.longValue,
@@ -1489,7 +1499,15 @@ internal fun ExperimentalLyricsLine(
             val targetBlur = if (!standardBlur || !isSynced || isSelectionModeActive || isActiveLine) {
                 0f
             } else {
-                computeLyricsProgressiveBlur(
+                if (LocalDesktopDots.current) {
+                    // ViVi Music's per-line falloff, independent of the TV viewport height.
+                    when (abs(index - displayedCurrentLineIndex)) {
+                        0 -> 0f
+                        1, 2 -> 1f
+                        3 -> 1.7f
+                        else -> 2.4f
+                    }
+                } else computeLyricsProgressiveBlur(
                     standardBlur = true,
                     isSynced = isSynced,
                     isPlain = syncType == SyncType.PLAIN,
@@ -1505,7 +1523,9 @@ internal fun ExperimentalLyricsLine(
 
             val animatedBlur by animateFloatAsState(
                 targetValue = targetBlur,
-                animationSpec = if (!standardBlur) snap() else tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                animationSpec = if (!standardBlur) snap() else if (LocalDesktopDots.current)
+                    tween(400, easing = androidx.compose.animation.core.CubicBezierEasing(.41f, 0f, .12f, .99f))
+                else tween(durationMillis = 480, easing = FastOutSlowInEasing),
                 label = "expLineBlur"
             )
 

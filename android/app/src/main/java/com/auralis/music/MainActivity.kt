@@ -32,15 +32,7 @@ import androidx.media3.common.util.UnstableApi
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
 import com.auralis.music.ui.theme.effectiveForDrawing
 import com.auralis.music.ui.theme.shouldReduceEffects
-import com.auralis.music.data.datastore.SettingsDataStore
-import com.auralis.music.data.local.AuralisDatabase
-import com.auralis.music.data.network.InnerTubeClient
-import com.auralis.music.data.network.LyricsClient
-import com.auralis.music.data.network.SearchSuggestionsClient
-import com.auralis.music.data.network.SpotifyPlaylistImporter
-import com.auralis.music.data.network.CompleteYouTubePlaylistImporter as YouTubePlaylistImporter
 import com.discord.socialsdk.DiscordSocialSdkInit
-import com.auralis.music.data.repository.*
 import com.auralis.music.data.service.AuralisAudioPlayer
 import com.auralis.music.domain.auth.GoogleAccountSyncManager
 import com.auralis.music.domain.model.AppearanceSettings
@@ -123,8 +115,6 @@ class MainActivity : ComponentActivity() {
         // Optional notification access is explained and requested from the app tour.
 
         // Initialize Core Singletons / Repositories
-        val db = AuralisDatabase.getInstance(applicationContext)
-        val settingsDataStore = SettingsDataStore(applicationContext)
         val appearanceDataStore = AppearanceSettingsDataStore(applicationContext)
         // Apply the refresh rate before the first frame. Applied from Compose, it switched the
         // panel (90 -> 120 Hz) right after Home first drew, and that switch blanks the screen for
@@ -139,40 +129,9 @@ class MainActivity : ComponentActivity() {
         val audioPlayer = AuralisAudioPlayer.getInstance(applicationContext)
         com.auralis.music.data.service.ListeningTimeTracker.start(applicationContext)
 
-        val trackDao = db.trackDao()
-        val playlistDao = db.playlistDao()
-        val libraryDao = db.libraryDao()
-        val historyDao = db.historyDao()
-        val playCountDao = db.playCountDao()
-        val searchHistoryDao = db.searchHistoryDao()
-        val lyricsDao = db.lyricsDao()
-
-        val innerTubeClient = InnerTubeClient()
-        val suggestionsClient = SearchSuggestionsClient()
-        val lyricsClient = LyricsClient()
-        val youtubeImporter = YouTubePlaylistImporter()
-        val spotifyImporter = SpotifyPlaylistImporter()
-
-        com.auralis.music.data.network.ArtistPhotoProvider.init(applicationContext, innerTubeClient, libraryDao)
-
-        val libraryRepository = LibraryRepositoryImpl(trackDao, playlistDao, libraryDao)
-        val historyRepository = HistoryRepositoryImpl(trackDao, historyDao, playCountDao, db.playbackEventDao())
-        val statsRepository = com.auralis.music.data.repository.StatsRepositoryImpl(trackDao, db.playbackEventDao(), historyDao, playCountDao)
-        val settingsRepository = SettingsRepositoryImpl(settingsDataStore)
-        val searchRepository = com.auralis.music.data.repository.CatalogSearchRepository(SearchRepositoryImpl(innerTubeClient, suggestionsClient, com.auralis.music.data.repository.RoomSearchHistoryStore(searchHistoryDao)))
-        com.auralis.music.data.local.ImportedLyricsStore.init(applicationContext)
-        com.auralis.music.data.local.LyricsProviderChoices.init(java.io.File(filesDir, "lyrics-provider-choices"))
-        val lyricsRepository = LyricsRepositoryImpl(lyricsClient, lyricsDao, db.negativeLyricsDao())
-        com.auralis.music.data.download.DownloadMetadataExport.attachLyrics(lyricsRepository)
-
-        Log.d("AuralisPlayback", "[MainActivity] onCreate - connected to AuralisAudioPlayer (track=${audioPlayer.currentTrack.value?.title}, isPlaying=${audioPlayer.isPlaying.value})")
-
-        val googleAccountSyncManager = GoogleAccountSyncManager(
-            context = applicationContext,
-            libraryRepository = libraryRepository,
-            historyRepository = historyRepository,
-            searchRepository = searchRepository
-        )
+        val viewModelProvider = createAppViewModels(audioPlayer)
+        val googleAccountSyncManager = viewModelProvider.googleAccountSyncManager
+        val statsRepository = viewModelProvider.statsRepository
         // Defer cloud sync slightly past initial frame draw so DB/network doesn't contend with cold startup
         lifecycleScope.launch(Dispatchers.IO) {
             com.auralis.music.data.sync.StatsCloudSync.init(applicationContext, statsRepository)
@@ -212,14 +171,6 @@ class MainActivity : ComponentActivity() {
 
         // Restore local Home data while the native logo is drawing, rather than
         // starting the database/cache work only after Home's first empty frame.
-        val viewModelProvider = com.auralis.music.ui.viewmodel.AppViewModelProvider(
-            activity = this, historyRepository = historyRepository,
-            searchRepository = searchRepository, libraryRepository = libraryRepository,
-            statsRepository = statsRepository, settingsRepository = settingsRepository,
-            lyricsRepository = lyricsRepository, audioPlayer = audioPlayer,
-            innerTubeClient = innerTubeClient, googleAccountSyncManager = googleAccountSyncManager,
-            youtubeImporter = youtubeImporter, spotifyImporter = spotifyImporter
-        )
         val startupHome = viewModelProvider.getHomeViewModel()
 
         setContent {
