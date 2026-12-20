@@ -98,7 +98,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Pause
 import com.auralis.music.ui.glass.LiquidGlassContext
 import com.auralis.music.ui.glass.liquidGlass
-import com.auralis.music.ui.glass.detailHeaderGlass
 import com.auralis.music.ui.glass.rememberDetailHeaderBackdrop
 import com.auralis.music.ui.glass.liquidGlassDialog
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -2265,20 +2264,13 @@ private fun PlaylistDetailView(
     // The page colour is drawn into the recording, and reading the scroll position re-records it
     // as the list moves.
     val barBackdrop = rememberDetailHeaderBackdrop(MaterialTheme.dynamicBackground, playlistListState)
-    val heroAtTop by remember(playlistListState) {
-        androidx.compose.runtime.derivedStateOf {
-            // The zero-height search spacer occupies index 0.
-            playlistListState.firstVisibleItemIndex <= 1 &&
-                playlistListState.firstVisibleItemScrollOffset == 0
-        }
-    }
-    val showingArtwork = heroMode && heroAtTop
     val playlistHeaderBlur = rememberScrollHeaderBlur()
     // Stays on while searching: the search bar keeps the app's glass (or frost) look instead of
     // snapping to a flat fill.
     val barGlass = com.auralis.music.ui.components.rememberPageHeaderGlass(barBackdrop)
     val topBarButton: Modifier = if (barGlass != null) {
-        Modifier.detailHeaderGlass(barGlass, CircleShape, overArtwork = showingArtwork)
+        Modifier.liquidGlass(barGlass, CircleShape, tint = com.auralis.music.ui.glass.glassBarTint(barGlass.isDark),
+            blurRadius = com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR, vibrant = false)
     } else Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
     val topBarIcon = if (barGlass != null) Color.White else MaterialTheme.colorScheme.onSurface
 
@@ -2335,7 +2327,7 @@ private fun PlaylistDetailView(
         ) {
             com.auralis.music.ui.glass.FloatingPageButton(
                 Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), barBackdrop,
-                overArtwork = showingArtwork, detailHeader = true, onClick = onBack
+                overArtwork = glassHero, onClick = onBack
             )
             // The search field grows out of the search button.
             AnimatedVisibility(
@@ -3114,7 +3106,8 @@ private fun PlaylistDetailView(
     // Drawn before the top bar so the back button covers the chip's tucked position.
     if (glassHero) {
         val chipModifier: Modifier = if (barGlass != null) {
-            Modifier.detailHeaderGlass(barGlass, RoundedCornerShape(23.dp))
+            Modifier.liquidGlass(barGlass, RoundedCornerShape(23.dp), tint = com.auralis.music.ui.glass.glassBarTint(barGlass.isDark),
+                blurRadius = com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR, vibrant = false)
         } else Modifier.clip(RoundedCornerShape(23.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
         CollapsedArtworkTitle(
             visible = headerCollapsed && !isSearchActive,
@@ -4435,7 +4428,12 @@ private fun PlaylistSearchField(
         tween(240), label = "searchRim"
     )
     val surface: Modifier = if (glass != null) {
-        Modifier.detailHeaderGlass(glass, shape)
+        Modifier.liquidGlass(
+            glass, shape,
+            tint = com.auralis.music.ui.glass.glassBarTint(glass.isDark),
+            blurRadius = 14.dp,
+            vibrant = false
+        )
     } else Modifier.clip(shape).background(onBg.copy(alpha = 0.08f))
 
     Row(

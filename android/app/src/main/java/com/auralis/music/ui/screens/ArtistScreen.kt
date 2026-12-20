@@ -69,7 +69,9 @@ import com.auralis.music.ui.components.rememberPageHeaderGlass
 import com.auralis.music.ui.components.tactileBounce
 import com.auralis.music.ui.glass.OptionalGlassCard
 import com.auralis.music.ui.glass.OptionalGlassPage
-import com.auralis.music.ui.glass.detailHeaderGlass
+import com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR
+import com.auralis.music.ui.glass.glassBarTint
+import com.auralis.music.ui.glass.liquidGlass
 import com.auralis.music.ui.glass.rememberDetailHeaderBackdrop
 import com.auralis.music.ui.glass.pageGlassActionColor
 import com.auralis.music.ui.glass.pageGlassSelection
@@ -1164,12 +1166,6 @@ internal fun BoxScope.ArtworkFloatingButtons(
 ) {
     val scope = rememberCoroutineScope()
     val glass = rememberPageHeaderGlass(backdrop)
-    val showingArtwork by remember(listState, overArtwork) {
-        androidx.compose.runtime.derivedStateOf {
-            overArtwork && listState.firstVisibleItemIndex == 0 &&
-                listState.firstVisibleItemScrollOffset == 0
-        }
-    }
     val shape = RoundedCornerShape(23.dp)
     val trailingButtonsWidth = if (onMore == null) 56.dp else 112.dp
 
@@ -1177,10 +1173,16 @@ internal fun BoxScope.ArtworkFloatingButtons(
         visible = titlePillVisible,
         title = title,
         chipModifier = if (glass != null) {
-            Modifier.detailHeaderGlass(glass, shape)
+            Modifier.liquidGlass(
+                glass,
+                shape,
+                tint = if (overArtwork) glassBarTint(glass.isDark) else com.auralis.music.ui.glass.glassSurfaceTint(glass.isDark),
+                blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 20.dp,
+                vibrant = !overArtwork
+            )
         } else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, shape),
         textColor = if (glass == null) MaterialTheme.colorScheme.onSurface
-            else com.auralis.music.ui.glass.glassContentColor(glass.isDark),
+            else if (overArtwork) Color.White else com.auralis.music.ui.glass.glassContentColor(glass.isDark),
         onClick = { scope.launch { listState.animateScrollToItem(0) } },
         cover = { ArtworkCard(url = artwork.orEmpty(), modifier = Modifier.fillMaxSize(), cornerRadius = 9.dp, elevation = 0.dp) },
         modifier = Modifier.align(Alignment.TopStart)
@@ -1200,9 +1202,9 @@ internal fun BoxScope.ArtworkFloatingButtons(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        com.auralis.music.ui.glass.FloatingPageButton(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop, overArtwork = showingArtwork, detailHeader = true, onClick = onBack)
+        com.auralis.music.ui.glass.FloatingPageButton(Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop, overArtwork = overArtwork, onClick = onBack)
         Spacer(Modifier.weight(1f))
-        com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.Share, str(R.string.share), backdrop, overArtwork = showingArtwork, detailHeader = true, onClick = onShare)
-        if (onMore != null) com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.MoreVert, str(R.string.options), backdrop, overArtwork = showingArtwork, detailHeader = true, onClick = onMore)
+        com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.Share, str(R.string.share), backdrop, overArtwork = overArtwork, onClick = onShare)
+        if (onMore != null) com.auralis.music.ui.glass.FloatingPageButton(Icons.Default.MoreVert, str(R.string.options), backdrop, overArtwork = overArtwork, onClick = onMore)
     }
 }

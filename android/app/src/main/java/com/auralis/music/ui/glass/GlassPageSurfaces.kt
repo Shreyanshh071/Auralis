@@ -120,21 +120,6 @@ internal fun rememberDetailHeaderBackdrop(background: Color, listState: LazyList
     return rememberLayerBackdrop(onDraw = record)
 }
 
-/** The artwork gets a clear lens; scrolling text needs a deeper blur and readable tint. */
-@Composable
-internal fun Modifier.detailHeaderGlass(
-    glass: LiquidGlassContext,
-    shape: CornerBasedShape,
-    overArtwork: Boolean = false,
-    press: GlassPress? = null
-): Modifier = liquidGlass(
-    glass, shape,
-    tint = if (overArtwork) glassBarTint(glass.isDark) else glassSurfaceTint(glass.isDark),
-    press = press,
-    blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 24.dp,
-    vibrant = false
-)
-
 @Composable
 internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modifier = Modifier,
     /** Keeps the glow on the normal theme too, for pages that would otherwise read as flat. */
@@ -258,16 +243,14 @@ internal fun FloatingPageButton(
     modifier: Modifier = Modifier,
     /** Over a picture: keeps it recognisable through the button instead of a flat colour. */
     overArtwork: Boolean = false,
-    detailHeader: Boolean = false,
     onClick: () -> Unit
 ) {
     val glass = com.auralis.music.ui.components.rememberPageHeaderGlass(backdrop)
     val press = rememberGlassPress()
     val body = if (glass != null) {
         modifier.size(46.dp)
-            .then(if (detailHeader) Modifier.detailHeaderGlass(glass, CircleShape, overArtwork, press)
-                else Modifier.liquidGlass(glass, CircleShape, tint = glassBarTint(glass.isDark), press = press,
-                    blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 14.dp, vibrant = !overArtwork))
+            .liquidGlass(glass, CircleShape, tint = glassBarTint(glass.isDark), press = press,
+                blurRadius = if (overArtwork) ARTWORK_GLASS_BLUR else 14.dp, vibrant = !overArtwork)
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
     } else {
         modifier.size(46.dp)
