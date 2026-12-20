@@ -918,7 +918,7 @@ fun AuralisDesktopApp(
                     GlassDialog(dismiss, visible = targetVisible, onExitComplete = onExitComplete, content = content)
                 }
             ) {
-                com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync, showMessage = showUnavailable) { syncPlaylistId = null }
+                com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync) { syncPlaylistId = null }
             }
         }
         AnimatedNullableSlot(lyricsProviderAnchor.takeIf { lyrics != null }) { anchor, targetVisible, onExitComplete ->

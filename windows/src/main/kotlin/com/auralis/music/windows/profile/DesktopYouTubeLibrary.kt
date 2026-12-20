@@ -89,6 +89,8 @@ internal class DesktopYouTubeLibrary(private val coroutineScope: CoroutineScope,
             override suspend fun account() = selected().second
             override suspend fun read(id: String) = api().read(id)
             override suspend fun identify(track: Track) = api().identify(track)
+            override suspend fun match(track: Track) = api().match(track)
+            override suspend fun editablePlaylistsNamed(title: String) = api().editablePlaylistsNamed(title)
             override suspend fun create(title: String, description: String) = api().create(title, description)
             override suspend fun write(before: com.auralis.music.data.playlistsync.RemoteSyncPlaylist,
                 target: com.auralis.music.data.playlistsync.SyncSnapshot) = api().write(before, target)

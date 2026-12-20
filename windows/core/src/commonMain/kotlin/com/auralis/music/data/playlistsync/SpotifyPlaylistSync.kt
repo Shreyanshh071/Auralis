@@ -1,7 +1,6 @@
 package com.auralis.music.data.playlistsync
 
 import com.auralis.music.data.network.*
-import com.auralis.music.data.network.provider.LyricsSearchQuery
 import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +33,7 @@ class SpotifyPlaylistSync(
     private class Contents(val revision: String, val name: String, val description: String,
         val owner: String, val editable: Boolean, val entries: List<Entry>)
 
+    @Volatile private var playlistCovers = emptyMap<String, String>()
     @Volatile private var lastRead: List<Pair<String, Track>> = emptyList()
     private val searchPace = kotlinx.coroutines.sync.Mutex()
     private var lastSearchAt = 0L
@@ -116,22 +116,25 @@ class SpotifyPlaylistSync(
             check(SpicyRecordingMatcher.spotifyId(entry.uri) != null && entry.uri.startsWith("spotify:track:")) {
                 "Spotify returned an unavailable playlist item. Sync is paused to preserve it." }
         }
-        val details = details(key, playlist.entries)
+        val (details, coverUrl) = details(key, playlist.entries)
         check(contents(key).revision == playlist.revision) { "Spotify changed while loading. Review again." }
         val ids = playlist.entries.map { it.uri.removePrefix("spotify:track:") }
         lastRead = ids.zip(details)
         return RemoteSyncPlaylist(key, me, SyncSnapshot(playlist.name, playlist.description, ids), details,
-            playlist.revision, playlist.editable)
+            playlist.revision, playlist.editable, coverUrl ?: playlistCovers[key])
     }
 
     /** Song details for each entry, matched by occurrence ID (the Pathfinder uid) and checked against the URI. */
-    private suspend fun details(key: String, entries: List<Entry>): List<Track> {
+    private suspend fun details(key: String, entries: List<Entry>): Pair<List<Track>, String?> {
+        var coverUrl: String? = null
         val byUid = mutableMapOf<String, Track>()
         val inOrder = mutableListOf<Pair<String, Track?>>()
         var offset = 0
         while (offset < entries.size) {
-            val content = query("fetchPlaylist", SpotifyWebApi.playlistVariables(key, offset, 100))
-                .optJSONObject("data")?.optJSONObject("playlistV2")?.optJSONObject("content")
+            val playlist = query("fetchPlaylist", SpotifyWebApi.playlistVariables(key, offset, 100))
+                .optJSONObject("data")?.optJSONObject("playlistV2")
+            if (offset == 0 && playlist != null) coverUrl = SpotifyLibrary.playlistCover(playlist)
+            val content = playlist?.optJSONObject("content")
                 ?: error("Spotify did not return this playlist's songs. Nothing was changed.")
             val items = content.optJSONArray("items") ?: JSONArray()
             if (items.length() == 0) break
@@ -143,13 +146,14 @@ class SpotifyPlaylistSync(
             }
             offset += items.length()
         }
-        return entries.mapIndexed { index, entry ->
+        val tracks = entries.mapIndexed { index, entry ->
             val uid = runCatching { String(Base64.getDecoder().decode(entry.itemId)) }.getOrDefault("")
             val track = byUid[uid] ?: inOrder.getOrNull(index)?.second?.takeIf { it.id == "sp_${entry.uri.removePrefix("spotify:track:")}" }
             checkNotNull(track) { "Spotify returned an unavailable playlist item. Sync is paused to preserve it." }
             // Keep the stored entry's ID; relinked releases report a different nested URI.
             track.copy(id = "sp_${entry.uri.removePrefix("spotify:track:")}")
         }
+        return tracks to coverUrl
     }
 
     /**
@@ -159,16 +163,21 @@ class SpotifyPlaylistSync(
     override suspend fun editablePlaylistsNamed(title: String): List<String> {
         val wanted = title.trim()
         val named = mutableListOf<String>()
+        val covers = mutableMapOf<String, String>()
         var offset = 0
         while (true) {
             val library = query("libraryV3", SpotifyWebApi.libraryVariables(offset, 50))
                 .optJSONObject("data")?.optJSONObject("me")?.optJSONObject("libraryV3")
                 ?: error("Spotify did not return your library. Sync retries automatically.")
             val items = library.optJSONArray("items") ?: JSONArray()
-            SpotifyLibrary.parseGqlPlaylists(items).filter { it.title.trim().equals(wanted, ignoreCase = true) }.forEach { named += it.id }
+            SpotifyLibrary.parseGqlPlaylists(items).filter { it.title.trim().equals(wanted, ignoreCase = true) }.forEach {
+                named += it.id
+                it.thumbnail?.let { url -> covers[it.id] = url }
+            }
             offset += items.length()
             if (!SpotifyLibrary.hasMorePages(items.length(), offset, library.optInt("totalCount", -1))) break
         }
+        playlistCovers = covers
         return named.distinct().filter { id -> runCatching { contents(id).editable }.getOrDefault(false) }
     }
 
@@ -194,37 +203,32 @@ class SpotifyPlaylistSync(
         SpicyRecordingMatcher.spotifyId(track.id)?.let { return SyncMatch.Matched(it) }
         RecordingMatches.matchedVideoIds.entries.filter { it.value == track.id }
             .mapNotNull { SpicyRecordingMatcher.spotifyId(it.key) }.distinct().singleOrNull()?.let { return SyncMatch.Matched(it) }
-        val wanted = LyricsSearchQuery(track.title, track.artist, durationMs = track.duration * 1000, album = track.album)
-        fun accepted(candidates: List<Pair<String, Track>>): String? {
-            val matches = candidates.filter { (id, song) -> SpicyRecordingMatcher.matches(wanted,
-                SpicyRecording(id, song.title, song.artist, song.duration * 1000, song.album)) }
-            if (matches.map { it.first }.distinct().size == 1) return matches.first().first
-            // Same title, artist, version and length on several releases: the same album wins,
-            // otherwise Spotify's own top-ranked release.
-            return matches.firstOrNull { it.second.album != null && it.second.album.equals(track.album, ignoreCase = true) }?.first
-                ?: matches.firstOrNull()?.first
+        PlaylistSyncRecordingMatch.choose(track, lastRead)?.let { return SyncMatch.Matched(it) }
+        for (query in PlaylistSyncRecordingMatch.queries(track)) {
+            PlaylistSyncRecordingMatch.choose(track, searchTracks(query, track.title))?.let { return SyncMatch.Matched(it) }
         }
-        // The linked playlist usually already holds the song (an import being connected).
-        accepted(lastRead)?.let { return SyncMatch.Matched(it) }
+        return SyncMatch.NotFound
+    }
+
+    private suspend fun searchTracks(term: String, title: String): List<Pair<String, Track>> {
         val response = searchPace.withLock {
             val wait = lastSearchAt + searchGapMs - System.currentTimeMillis()
             if (wait > 0) kotlinx.coroutines.delay(wait)
             try {
                 // Errors (HTTP, rate limit, GraphQL) throw from the query and are retried, never "not found".
-                query("searchDesktop", JSONObject().put("searchTerm", "${track.title} ${track.artist}")
+                query("searchDesktop", JSONObject().put("searchTerm", term)
                     .put("offset", 0).put("limit", 10).put("numberOfTopResults", 5).put("includeAudiobooks", false)
                     .put("includeArtistHasConcertsField", false).put("includePreReleases", false)
                     .put("includeLocalConcertsField", false).put("includeAuthors", false))
             } finally { lastSearchAt = System.currentTimeMillis() }
         }
         val items = response.optJSONObject("data")?.optJSONObject("searchV2")?.optJSONObject("tracksV2")?.optJSONArray("items")
-            ?: error("Spotify search returned no song results for ‘${track.title}’. Sync retries automatically.")
-        val candidates = (0 until items.length()).mapNotNull { i ->
+            ?: error("Spotify search returned no song results for ‘$title’. Sync retries automatically.")
+        return (0 until items.length()).mapNotNull { i ->
             val data = items.getJSONObject(i).optJSONObject("item")?.optJSONObject("data")
             val song = decodeTrack(data) ?: return@mapNotNull null
             song.id.removePrefix("sp_") to song
         }
-        return accepted(candidates)?.let { SyncMatch.Matched(it) } ?: SyncMatch.NotFound
     }
 
     override suspend fun write(before: RemoteSyncPlaylist, target: SyncSnapshot) {

@@ -148,29 +148,70 @@ class PlaylistSyncTest {
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun anImportedPlaylistCanSwitchToAPrivateCopyOnTheOtherServiceAndBack() = runBlocking<Unit> {
+    @Test fun anImportedPlaylistSwitchesToExistingSpotifyAndBackWithoutCreatingCopies() = runBlocking<Unit> {
         val dir = Files.createTempDirectory("sync-cross-service").toFile()
         try {
             val library = DesktopLibraryRepository(java.io.File(dir, "library.json"))
             val local = library.restorePlaylist("imported:youtube_music:original", "Mix")
             library.replacePlaylistTracks(local.id, listOf(track("a")))
             val youtube = Remote(snap("a"), SyncService.YOUTUBE)
-            val spotify = Remote(snap(), SyncService.SPOTIFY)
-            val store = PlaylistSyncStore(Memory())
-            val engine = PlaylistSyncEngine(library, store, mapOf(SyncService.YOUTUBE to youtube, SyncService.SPOTIFY to spotify))
+            val spotify = SpotifyAccount(mutableMapOf("decoy" to snap("other")))
+            val memory = Memory()
+            val store = PlaylistSyncStore(memory)
+            val services = mapOf(SyncService.YOUTUBE to youtube, SyncService.SPOTIFY to spotify)
+            val engine = PlaylistSyncEngine(library, store, services)
             engine.connect(local.id, SyncService.YOUTUBE)
-            assertEquals(SyncService.YOUTUBE to "original", store.links.value.single().let { it.service to it.remoteId })
-            // Spotify instead: YouTube's link goes, a private Spotify copy is created and keeps syncing.
+            assertFailsWith<PlaylistNotInAccountException> { engine.connect(local.id, SyncService.SPOTIFY) }
+            assertEquals("original", store.links.value.single().remoteId)
+            spotify.mine["existing"] = snap("a")
+            spotify.mine["duplicate"] = snap("a", "c")
+            val selection = assertFailsWith<PlaylistNotInAccountException> { engine.connect(local.id, SyncService.SPOTIFY) }
+            assertEquals(mapOf("existing" to 1, "duplicate" to 2, "decoy" to 1),
+                selection.candidates.associate { it.id to it.snapshot.ids.size })
+            assertEquals("original", store.links.value.single().remoteId)
+            assertEquals(0, spotify.writes)
+            spotify.mine.remove("duplicate")
+            spotify.mine.remove("decoy")
             engine.connect(local.id, SyncService.SPOTIFY)
-            assertEquals(SyncService.SPOTIFY to "created", store.links.value.single().let { it.service to it.remoteId })
-            assertEquals(1, spotify.creations); assertEquals(listOf("a"), spotify.current.ids)
+            assertEquals("existing", store.links.value.single().remoteId)
             library.addTrackToPlaylist(local.id, track("b")); engine.sync(local.id)
-            assertEquals(listOf("a", "b"), spotify.current.ids, "a deliberate copy on the other service must not pause as 'differs from source'")
+            assertEquals(snap("a", "b"), spotify.mine["existing"])
             assertEquals(listOf("a"), youtube.current.ids)
+            engine.disable(local.id)
+            spotify.mine["decoy"] = snap("other")
+            spotify.mine["existing"] = snap("a", "b", "c")
+            val resumed = PlaylistSyncEngine(library, PlaylistSyncStore(memory), services)
+            resumed.connect(local.id, SyncService.SPOTIFY)
+            assertEquals(listOf("a", "b", "c"), library.getPlaylist(local.id).first()!!.tracks.map { it.id })
+            assertEquals(snap("other"), spotify.mine["decoy"])
             // Back to YouTube: the imported playlist itself, never a new one.
+            resumed.connect(local.id, SyncService.YOUTUBE)
+            assertEquals(0, youtube.creations)
+            assertEquals(listOf("a", "b", "c"), youtube.current.ids)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun choosingOneOfTwoSpotifyPlaylistsMergesOnlyThatPlaylist() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("spotify-select").toFile()
+        try {
+            val library = DesktopLibraryRepository(java.io.File(dir, "library.json"))
+            val local = library.restorePlaylist("imported:youtube_music:original", "Mix")
+            library.replacePlaylistTracks(local.id, listOf(track("a"), track("b")))
+            val spotify = SpotifyAccount(mutableMapOf("one" to snap("a"), "two" to snap("a", "c")))
+            val engine = PlaylistSyncEngine(library, PlaylistSyncStore(Memory()),
+                mapOf(SyncService.YOUTUBE to Remote(snap("a", "b"), SyncService.YOUTUBE), SyncService.SPOTIFY to spotify))
             engine.connect(local.id, SyncService.YOUTUBE)
-            assertEquals(SyncService.YOUTUBE to "original", store.links.value.single().let { it.service to it.remoteId })
-            assertEquals(0, youtube.creations); assertEquals(listOf("a", "b"), youtube.current.ids)
+            val selection = engine.spotifyChoices(local)
+            assertEquals(listOf(1, 2), selection.map { it.snapshot.ids.size })
+            assertEquals("original", engine.store.links.value.single().remoteId)
+            val chosen = selection.single { it.snapshot.ids.size == 2 }
+            val preview = engine.preview(library.getPlaylist(local.id).first()!!, SyncService.SPOTIFY, chosen.id, switching = true)
+            assertEquals(0, spotify.writes)
+            engine.apply(preview.copy(ownCopy = true), SyncChoice.MERGE)
+            assertEquals("two", engine.store.links.value.single().remoteId)
+            assertEquals(snap("a"), spotify.mine["one"])
+            assertEquals(setOf("a", "b", "c"), spotify.mine.getValue("two").ids.toSet())
+            assertEquals(1, spotify.writes)
         } finally { dir.deleteRecursively() }
     }
 
@@ -315,6 +356,46 @@ class PlaylistSyncTest {
             assertEquals(listOf("a", "b"), remote.current.ids)
             assertFalse(store.links.value.single().interrupted)
             assertEquals(listOf("a", "b"), library.getPlaylist(local.id).first()!!.tracks.map { it.id })
+        } finally { dir.deleteRecursively() }
+    }
+    @Test fun youtubeRelinkDoesNotAppendTheVideoAgainForAnExistingAlbumRecording() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("youtube-relink").toFile()
+        try {
+            val library = DesktopLibraryRepository(java.io.File(dir, "library.json"))
+            val local = library.createPlaylist("Mix").copy(tracks = listOf(track("audio").copy(id = "video")))
+            val remote = Remote(snap("audio", "audio"), SyncService.YOUTUBE)
+            val engine = PlaylistSyncEngine(library, PlaylistSyncStore(Memory()), mapOf(remote.service to remote))
+            val preview = engine.preview(local, remote.service, "remote")
+            assertEquals(remote.current, preview.merged)
+            assertEquals("audio", preview.mapping["video"])
+            val other = local.copy(tracks = listOf(local.tracks.single().copy(artist = "Other")))
+            assertEquals(snap("video"), engine.preview(other, remote.service, "remote").localSnapshot)
+        } finally { dir.deleteRecursively() }
+    }
+    @Test fun youtubeRemappedAppendResumesOnlyForExactUploadOrderAndRecording() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("youtube-remap").toFile()
+        try {
+            val library = DesktopLibraryRepository(java.io.File(dir, "library.json"))
+            val local = library.createPlaylist("Mix")
+            library.replacePlaylistTracks(local.id, listOf(track("b"), track("audio").copy(id = "video"), track("a")))
+            val remote = Remote(snap("a", "b", "audio", "audio"), SyncService.YOUTUBE)
+            val store = PlaylistSyncStore(Memory())
+            val engine = PlaylistSyncEngine(library, store, mapOf(remote.service to remote))
+            store.put(PlaylistSyncLink(local.id, remote.service, "remote", remote.user,
+                snap("a", "b", "audio"), mapOf("video" to "video"), interrupted = true,
+                pendingTarget = snap("b", "video", "a", "audio"), pendingLocal = snap("b", "video", "a")))
+            engine.sync(local.id)
+            assertTrue(store.links.value.single().interrupted)
+            remote.current = snap("b", "a", "audio", "other")
+            engine.sync(local.id)
+            assertEquals(0, remote.writes)
+            remote.current = snap("b", "a", "audio", "audio")
+            engine.sync(local.id)
+            assertFalse(store.links.value.single().interrupted)
+            assertEquals(snap("b", "audio", "a", "audio"), remote.current)
+            assertEquals(listOf("b", "video", "a", "audio"), library.getPlaylist(local.id).first()!!.tracks.map { it.id })
+            engine.sync(local.id)
+            assertEquals(1, remote.writes)
         } finally { dir.deleteRecursively() }
     }
     @Test fun anInterruptedUploadDoesNotOverwriteUnexpectedRemoteChanges() = runBlocking<Unit> {

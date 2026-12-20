@@ -48,7 +48,7 @@ internal enum class ImportService(val title: String, val brand: Color) {
 }
 
 @Composable
-private fun ServiceLogo(service: ImportService, modifier: Modifier) {
+internal fun ServiceLogo(service: ImportService, modifier: Modifier) {
     if (service == ImportService.Spotify) SpotifyLogoIcon(modifier)
     else Box(modifier.background(Color(0xFFFF0033), CircleShape), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize(.72f)) {

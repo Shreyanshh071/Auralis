@@ -172,6 +172,39 @@ class PlaylistSyncTransportTest {
         assertTrue("no longer exists" in assertFailsWith<PlaylistGoneException> { api.read(id) }.message!!)
     }
 
+    @Test fun youtubeMatchesEquivalentReleasesAndKeepsUnavailableSongsLocal() = runBlocking<Unit> {
+        val source = song("sp_abcdefghijklmnopqrstuv", "You Don't Love Me (feat. Juice Wrld)", 180, "Original")
+        val duplicate = song("ytVideoId01", "You Don't Love Me", 181, "Collection")
+        val original = song("ytVideoId02", "You Don't Love Me", 180, "Original")
+            .copy(artist = "Artist, Juice Wrld")
+        val queries = mutableListOf<String>()
+        val api = YouTubePlaylistSync({ "account" }, { _, _ -> error("No write expected") }, search = { query ->
+            queries += query
+            if ("feat." in query) emptyList() else listOf(duplicate, original)
+        })
+        assertEquals(SyncMatch.Matched(original.id), api.match(source))
+        assertEquals(2, queries.size)
+        assertEquals(SyncMatch.NotFound, api.match(source.copy(title = "Unavailable song")))
+        assertEquals(SyncMatch.Matched(original.id), api.match(original))
+    }
+
+    @Test fun youtubeSearchFailuresStayRetryable() = runBlocking<Unit> {
+        val api = YouTubePlaylistSync({ "account" }, { _, _ -> error("No write expected") }, search = {
+            throw java.io.IOException("Search HTTP 429")
+        })
+        assertFailsWith<java.io.IOException> {
+            api.match(song("sp_abcdefghijklmnopqrstuv", "Song", 180))
+        }
+    }
+
+    @Test fun spotifyUsesMatchingAlbumAndRejectsDifferentFeaturedRecording() = runBlocking<Unit> {
+        val spotify = FakeSpotify()
+        spotify.search = JSONArray().put(result(20, "You Don't Love Me (feat. Other Artist)", "Artist", 180))
+            .put(result(21, "You Don't Love Me (feat. Juice Wrld)", "Artist", 181))
+        val source = song("ytVideoId01", "You Don't Love Me (feat. Juice Wrld)", 180, "Album")
+        assertEquals(SyncMatch.Matched(bare(track(21))), spotify.api.match(source))
+    }
+
     @Test fun spotifyNeverMatchesACoverToTheOriginalAndCallsItNotFound() = runBlocking<Unit> {
         val spotify = FakeSpotify()
         // The original at its real length, and even at the cover's length: artist and title still differ.

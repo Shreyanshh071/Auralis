@@ -17,7 +17,8 @@ class PlaylistSyncStalePreviewException(message: String) : IllegalStateException
 /** The linked playlist was deleted on the service (or the account lost it): sync turns itself off. */
 class PlaylistGoneException(message: String) : IllegalStateException(message)
 /** The imported playlist isn't the signed-in account's and it has no copy with the same name and songs. */
-class PlaylistNotInAccountException(message: String) : IllegalStateException(message)
+class PlaylistNotInAccountException(message: String,
+    val candidates: List<RemoteSyncPlaylist> = emptyList()) : IllegalStateException(message)
 /** Songs that just turned out to be missing on a linked playlist's service and stay in Auralis only. */
 data class AuralisOnlyNotice(val playlistTitle: String, val service: SyncService, val songs: List<String>)
 data class SyncSnapshot(val title: String, val description: String, val ids: List<String>)
@@ -30,7 +31,7 @@ sealed interface SyncMatch {
     data object Ambiguous : SyncMatch
 }
 data class RemoteSyncPlaylist(val id: String, val account: String, val snapshot: SyncSnapshot,
-    val tracks: List<Track>, val revision: String, val editable: Boolean)
+    val tracks: List<Track>, val revision: String, val editable: Boolean, val coverUrl: String? = null)
 interface PlaylistSyncRemote {
     val service: SyncService
     suspend fun account(): String
@@ -141,8 +142,17 @@ class PlaylistSyncStore(private val store: KeyValueStore) {
                 o.optString("failure").takeIf(String::isNotBlank), o.optBoolean("ownCopy"),
                 o.optJSONArray("unmatched")?.let { u -> (0 until u.length()).map(u::getString).toSet() }.orEmpty()) }
     }.getOrDefault(emptyList())
+    // Keep only the destination identity across toggles. Never reuse a disabled
+    // link's baseline to infer deletions, or share it across signed-in accounts.
+    private fun destinationKey(local: String, service: SyncService, account: String) =
+        "playlist_destination_v1.$service.${account.length}.$account.$local"
+    fun destination(local: String, service: SyncService, account: String) =
+        store.getString(destinationKey(local, service, account), "")?.takeIf { it.isNotBlank() }
+
     @Synchronized fun put(link: PlaylistSyncLink) {
         val next = links.value.filterNot { it.localId == link.localId } + link
+        if (!link.interrupted && link.syncedAt > 0)
+            store.putStrings(mapOf(destinationKey(link.localId, link.service, link.account) to link.remoteId))
         persist(next); links.value = next
     }
     @Synchronized fun unlink(local: String) {
@@ -165,7 +175,7 @@ class PlaylistSyncStore(private val store: KeyValueStore) {
             if (parts.size != 3 || parts[0] != "imported") return null
             val service = when (parts[1].lowercase()) { "spotify" -> SyncService.SPOTIFY
                 "youtube", "youtube_music", "ytmusic" -> SyncService.YOUTUBE; else -> return null }
-            return service to parts[2].removePrefix("VL")
+            return service to if (service == SyncService.YOUTUBE) parts[2].removePrefix("VL") else parts[2]
         }
     }
 }
@@ -238,16 +248,50 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
             catch (_: Exception) { null }
         // The reachability read is the preview's read too; reading the whole playlist twice
         // added about a second per connect.
-        if (first?.editable == true) return preview(local, service, remoteId, first)
-        val own = api.editablePlaylistsNamed(local.title).firstNotNullOfOrNull { id ->
-            try {
-                preview(local, service, id).takeIf { it.localSnapshot.ids.toSet() == it.remote?.snapshot?.ids?.toSet() }
-            } catch (e: CancellationException) { throw e }
-            catch (e: java.io.IOException) { throw e }
-            catch (_: Exception) { null }
-        } ?: throw PlaylistNotInAccountException("\u201C${local.title}\u201D isn't in the ${service.label} account you're signed in to. " +
-            "Sign in with the account that owns it, or use a playlist in your account with the same name and songs.")
-        return own.copy(ownCopy = true)
+        if (first?.editable == true) return preview(local, service, remoteId, first, switching = true)
+        return findExisting(local, service)
+    }
+
+    /** Read-only picker. Include a renamed original or a previously selected destination. */
+    suspend fun spotifyChoices(local: Playlist): List<RemoteSyncPlaylist> = withContext(Dispatchers.IO) {
+        val api = remote(SyncService.SPOTIFY)
+        val account = api.account()
+        val saved = store.destination(local.id, SyncService.SPOTIFY, account)
+        val original = PlaylistSyncStore.imported(local.id)?.takeIf { it.first == SyncService.SPOTIFY }?.second
+        val ids = (listOfNotNull(saved, original) + api.editablePlaylistsNamed(local.title)).distinct()
+        ids.mapNotNull { id ->
+            try { api.read(id).takeIf { it.editable && it.account == account } }
+            catch (_: PlaylistGoneException) { null }
+        }
+    }
+
+    private suspend fun findExisting(local: Playlist, service: SyncService): PlaylistSyncPreview {
+        val api = remote(service)
+        val account = api.account()
+        val saved = store.destination(local.id, service, account)
+        if (saved != null) {
+            val previous = try { api.read(saved) } catch (_: PlaylistGoneException) { null }
+            if (previous?.editable == true && previous.account == account)
+                return preview(local, service, saved, previous, switching = true).copy(ownCopy = true)
+        }
+        val candidates = api.editablePlaylistsNamed(local.title).distinct().map { api.read(it) }
+            .filter { it.editable && it.account == account && it.snapshot.title.trim().equals(local.title.trim(), true) }
+        val crossService = PlaylistSyncStore.imported(local.id)?.first != service
+        // Different sizes may just mean one side has newer songs. Ask before merging,
+        // without running a search per song for every same-named playlist.
+        if (crossService && (candidates.size != 1 || candidates.single().snapshot.ids.size != local.tracks.size))
+            throw PlaylistNotInAccountException("Choose the existing ${service.label} playlist to sync.", candidates)
+        val matches = candidates.mapNotNull { candidate ->
+            val online = candidate.snapshot
+            if (online.ids.isEmpty() || online.ids.size > local.tracks.size) return@mapNotNull null
+            val p = preview(local, service, candidate.id, candidate, switching = true)
+            p.takeIf { it.account == account &&
+                it.localSnapshot.ids.groupingBy { song -> song }.eachCount() ==
+                    online.ids.groupingBy { song -> song }.eachCount() }
+        }
+        return matches.singleOrNull()?.copy(ownCopy = true) ?: throw PlaylistNotInAccountException(
+            if (matches.isEmpty()) "“${local.title}” isn't in the ${service.label} account with the same songs."
+            else "Several ${service.label} playlists match.", candidates)
     }
 
     /** The toggle always reconnects to this playlist's original service/list.
@@ -270,16 +314,19 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
         com.auralis.music.util.Log.i("PlaylistSync", "${source.first} sync connected in ${System.currentTimeMillis() - started}ms " +
             "(check ${checked - started}ms, update ${System.currentTimeMillis() - checked}ms, ${local.tracks.size} songs)")
     }
-    /**
-     * Turns sync on with [service] for a playlist that has a source: its own service reconnects to
-     * the imported playlist, the other one keeps a private copy there (created once, then reused).
-     * A playlist syncs with one service at a time, so another link is turned off first; both copies stay.
-     */
+    /** Toggles only link existing playlists. Resolve the destination before replacing a working link. */
     suspend fun connect(localId: String, service: SyncService) {
         val current = store.links.value.firstOrNull { it.localId == localId }
-        if (current != null && current.service != service) disable(localId)
+        if (current?.service == service) return sync(localId)
         val imported = PlaylistSyncStore.imported(localId)
-        if (imported?.first == service) enable(localId) else connectCreated(localId, service, deliberateCopy = imported != null)
+        if (current == null && imported?.first == service) return enable(localId)
+        val local = library.getPlaylist(localId).first() ?: error("The playlist no longer exists.")
+        val p = if (imported?.first == service) connectPreview(local, service, imported.second)
+            else findExisting(local, service)
+        check(store.links.value.firstOrNull { it.localId == localId } == current) {
+            "The sync link changed. Try again."
+        }
+        apply(p, SyncChoice.MERGE)
     }
     /** Creation explicitly chooses a destination. Retries reuse a journaled remote
      * ID if creation succeeded before a later request failed. */
@@ -317,18 +364,38 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
     private fun remote(service: SyncService) = remotes[service] ?: error("${service.label} sync is unavailable.")
     private fun sameContent(a: Playlist?, b: Playlist): Boolean = a != null && a.title == b.title &&
         a.description.orEmpty() == b.description.orEmpty() && a.tracks.map { it.id } == b.tracks.map { it.id }
+    private fun sameYouTubeRecording(local: Track, track: Track): Boolean {
+        if (local.title.isBlank() || local.artist.isBlank() || !local.title.equals(track.title, true) ||
+            !local.artist.equals(track.artist, true)) return false
+        if (local.duration > 0 && track.duration > 0)
+            return kotlin.math.abs(local.duration - track.duration) <= 2
+        return !local.album.isNullOrBlank() && local.album.equals(track.album, true)
+    }
+
     suspend fun preview(local: Playlist, service: SyncService, remoteId: String?,
         /** A read of [remoteId] made moments ago by this same check, reused instead of reading again. */
-        alreadyRead: RemoteSyncPlaylist? = null): PlaylistSyncPreview = withContext(Dispatchers.IO) {
+        alreadyRead: RemoteSyncPlaylist? = null, switching: Boolean = false): PlaylistSyncPreview = withContext(Dispatchers.IO) {
         val api = remote(service)
         val account = api.account()
         val existing = store.links.value.firstOrNull { it.localId == local.id }
+            ?.takeUnless { switching && it.service != service }
         if (existing != null) check(existing.account == account && existing.service == service) {
             "Reconnect the account linked to this playlist, or turn sync off before linking another account." }
         val target = remoteId?.takeIf { it.isNotBlank() }?.let { alreadyRead?.takeIf { read -> read.account == account } ?: api.read(it) }
         check(target == null || target.editable) { "This account cannot edit that playlist. Choose a playlist you own or can edit." }
         val mapping = existing?.mapping.orEmpty().toMutableMap()
         target?.tracks?.zip(target.snapshot.ids)?.forEach { (track, id) -> mapping[track.id] = id }
+        // On relink a video can already be present as the Music album track.
+        // Reuse only an unambiguous recording, leaving occurrence counts to the merge.
+        if (existing == null && service == SyncService.YOUTUBE && target != null) {
+            val candidates = target.tracks.zip(target.snapshot.ids).distinctBy { it.second }
+                .groupBy { it.first.title.lowercase() }
+            for (track in local.tracks) {
+                if (track.id in mapping) continue
+                val match = candidates[track.title.lowercase()]?.singleOrNull { sameYouTubeRecording(track, it.first) }
+                if (match != null) mapping[track.id] = match.second
+            }
+        }
         // Songs already known to be missing online aren't searched again; one no longer in the
         // playlist drops out, so re-adding it later (say, once it's released) checks it afresh.
         val knownMissing = existing?.unmatchedIds.orEmpty()
@@ -354,7 +421,8 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
     }
     private fun upToDate(unmatched: Set<String>, service: SyncService): String = if (unmatched.isEmpty()) "Up to date"
         else "Up to date · ${unmatched.size} song${if (unmatched.size == 1) "" else "s"} kept in Auralis only (not on ${service.label})"
-    suspend fun apply(preview: PlaylistSyncPreview, choice: SyncChoice) = lock.withLock {
+    suspend fun apply(preview: PlaylistSyncPreview, choice: SyncChoice, expectedLink: PlaylistSyncLink? = null) = lock.withLock {
+        if (expectedLink != null && expectedLink !in store.links.value) return@withLock
         withContext(Dispatchers.IO) {
             val epoch = epochs.getOrDefault(preview.local.id, 0L)
             fun stillEnabled() { check(epochs.getOrDefault(preview.local.id, 0L) == epoch) { "Sync was turned off." } }
@@ -386,7 +454,7 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
             val link = PlaylistSyncLink(local.id, preview.service, remoteBefore.id, preview.account,
                 preview.remote?.snapshot ?: remoteBefore.snapshot, preview.mapping, interrupted = true,
                 pendingTarget = target, pendingLocal = preview.localSnapshot,
-                ownCopy = preview.ownCopy || store.links.value.any { it.localId == local.id && it.ownCopy },
+                ownCopy = preview.ownCopy || store.links.value.any { it.localId == local.id && it.service == preview.service && it.ownCopy },
                 unmatchedIds = preview.unmatchedIds)
             // An interrupted write never becomes an automatic overwrite on retry.
             val previousLink = store.links.value.firstOrNull { it.localId == local.id }
@@ -399,9 +467,10 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
             check(api.account() == preview.account) { "The account changed during sync. Review before retrying." }
             val latest = library.getPlaylist(local.id).first()
             check(sameContent(latest, local)) { "Auralis changed during sync. Review both copies before retrying." }
-            val localByRemote = latest!!.tracks.mapNotNull { t -> preview.mapping[t.id]?.let { it to t } }.toMap()
+            val localByRemote = latest!!.tracks.groupBy { preview.mapping[it.id] }
+                .mapValues { (_, tracks) -> ArrayDeque(tracks) }
             val remoteTracks = verified.tracks.zip(verified.snapshot.ids).associate { (t, id) -> id to t }
-            val tracks = target.ids.map { localByRemote[it] ?: remoteTracks[it] ?: error("Missing track metadata; review sync.") }
+            val tracks = target.ids.map { localByRemote[it]?.removeFirstOrNull() ?: remoteTracks[it] ?: error("Missing track metadata; review sync.") }
             library.updatePlaylist(local.id, target.title, target.description.ifBlank { null }, latest.coverUrl)
             library.replacePlaylistTracks(local.id, PlaylistSyncMerge.keepAuralisOnly(latest.tracks, tracks, preview.unmatchedIds))
             val mapping = preview.mapping + tracks.zip(target.ids).associate { (t, id) -> t.id to id }
@@ -425,6 +494,43 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
             }
         }
     }
+    // YouTube Music can replace a video ID with its album recording on append.
+    // Only resume if replaying our own moves explains the entire observed order.
+    private fun recoverYouTubeAppend(link: PlaylistSyncLink, p: PlaylistSyncPreview): PlaylistSyncPreview? {
+        val target = link.pendingTarget ?: return null
+        val remote = p.remote ?: return null
+        if (link.service != SyncService.YOUTUBE || link.pendingLocal != p.localSnapshot ||
+            remote.snapshot.copy(ids = link.base.ids) != link.base) return null
+        val base = link.base.ids
+        fun extra(ids: List<String>): String? {
+            if (ids.size != base.size + 1) return null
+            val remaining = base.groupingBy { it }.eachCount().toMutableMap()
+            return ids.filter { id ->
+                val count = remaining[id] ?: 0
+                remaining[id] = count - 1
+                count <= 0
+            }.singleOrNull()
+        }
+        val requested = extra(target.ids) ?: return null
+        val returned = extra(remote.snapshot.ids) ?: return null
+        if (requested == returned || requested in base) return null
+        val local = p.local.tracks.singleOrNull { p.mapping[it.id] == requested } ?: return null
+        val track = remote.tracks.getOrNull(remote.snapshot.ids.lastIndexOf(returned)) ?: return null
+        if (!sameYouTubeRecording(local, track)) return null
+
+        val order = (base + returned).toMutableList()
+        for ((index, id) in target.ids.withIndex()) {
+            if (id == requested) break
+            if (order[index] == id) continue
+            val from = (index until order.size).firstOrNull { order[it] == id } ?: return null
+            order.add(index, order.removeAt(from))
+        }
+        if (order != remote.snapshot.ids) return null
+        fun SyncSnapshot.remap() = copy(ids = ids.map { if (it == requested) returned else it })
+        return p.copy(mapping = p.mapping + (local.id to returned),
+            localSnapshot = p.localSnapshot.remap(), merged = target.remap())
+    }
+
     suspend fun sync(id: String) {
         // A local edit arriving during an upload must wait, not lose its request.
         lock.withLock { }
@@ -459,6 +565,10 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
         val merged = if (link.interrupted) {
             val online = p.remote!!.snapshot
             if (link.pendingTarget != null && online != link.base && online != link.pendingTarget) {
+                recoverYouTubeAppend(link, p)?.let {
+                    apply(it, SyncChoice.MERGE, link)
+                    return
+                }
                 message(id, "Sync paused: the remote playlist changed during an interrupted upload. Both copies are kept."); return
             }
             if (link.pendingTarget != null && link.pendingLocal != null) {
@@ -488,7 +598,7 @@ class PlaylistSyncEngine(private val library: LibraryRepository, val store: Play
                 auralisOnlyAdded.tryEmit(AuralisOnlyNotice(local.title, link.service, p.newlyAuralisOnly))
             message(id, upToDate(p.unmatchedIds, link.service)); return
         }
-        try { apply(p.copy(merged = merged), SyncChoice.MERGE) }
+        try { apply(p.copy(merged = merged), SyncChoice.MERGE, link) }
         catch (e: PlaylistGoneException) { if (epochs.getOrDefault(id, 0L) == epoch) stopGone(id, e) }
     }
     fun disable(id: String) { epochs.compute(id) { _, previous -> (previous ?: 0L) + 1 }; store.unlink(id); stopped.update { it - id }; message(id, "Sync off. Both playlists are kept.") }
