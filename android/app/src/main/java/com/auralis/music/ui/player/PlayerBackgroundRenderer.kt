@@ -915,7 +915,7 @@ private fun SingleGradientLayer(
  * any black/empty frames during song transitions.
  */
 @Composable
-private fun SeamlessArtworkBlurLayer(
+internal fun SeamlessArtworkBlurLayer(
     artworkUrl: String?,
     isMiniPlayer: Boolean,
     blurRadius: Dp,

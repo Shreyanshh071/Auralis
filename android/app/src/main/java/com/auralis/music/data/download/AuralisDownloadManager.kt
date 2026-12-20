@@ -86,6 +86,9 @@ object AuralisDownloadManager {
     private val _activeDownloads = MutableStateFlow<Map<String, Float>>(emptyMap())
     val activeDownloads: StateFlow<Map<String, Float>> = _activeDownloads.asStateFlow()
 
+    private val _activeTrackDetails = MutableStateFlow<Map<String, Track>>(emptyMap())
+    val activeTrackDetails = _activeTrackDetails.asStateFlow()
+
     private val jobsLock = Any()
     private val activeDownloadJobs = mutableMapOf<String, Deferred<TrackDownloadResult>>()
     private val playlistJobs = mutableMapOf<String, Deferred<PlaylistDownloadState>>()
@@ -237,12 +240,14 @@ object AuralisDownloadManager {
             }
         }
         activeDownloadJobs[track.id] = job
+        _activeTrackDetails.update { it + (track.id to track) }
         _activeDownloads.update { it + (track.id to 0f) }
         job.invokeOnCompletion {
             synchronized(jobsLock) {
                 if (activeDownloadJobs[track.id] === job) {
                     activeDownloadJobs.remove(track.id)
                     _activeDownloads.update { it - track.id }
+                    _activeTrackDetails.update { it - track.id }
                 }
             }
         }
@@ -250,7 +255,7 @@ object AuralisDownloadManager {
         job
     }
 
-    fun downloadTrack(track: Track, context: Context? = null) {
+    fun downloadTrack(track: Track, context: Context? = null, askMetadata: Boolean = true) {
         if (appContext == null && context != null) {
             init(context)
         }
@@ -282,7 +287,7 @@ object AuralisDownloadManager {
             }
         }
         val ctx = appContext
-        if (ctx != null) DownloadMetadataPrompt.ask(ctx, start) else start(DownloadMetadataChoice.BASIC)
+        if (ctx != null && askMetadata) DownloadMetadataPrompt.ask(ctx, start) else start(DownloadMetadataChoice.BASIC)
     }
 
     private fun markIndividualDownload(trackId: String) {

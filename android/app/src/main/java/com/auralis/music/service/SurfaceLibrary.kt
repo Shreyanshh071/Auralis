@@ -21,6 +21,8 @@ import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(UnstableApi::class)
@@ -119,7 +121,17 @@ internal class SurfaceLibrary(context: Context) {
         ).addTrackToPlaylist(id, track)
     }
 
-    suspend fun playlists() = db.playlistDao().getAllPlaylistsFlow().first()
+    fun observePlaylists() = db.playlistDao().getAllPlaylistsFlow()
+    suspend fun playlists() = observePlaylists().first()
+
+    fun observeTracks(section: String) = when {
+        section == RECENT -> db.historyDao().getHistoryWithTracksFlow()
+            .map { rows -> rows.distinctBy { it.track.id }.map { it.track.toDomain() } }
+        section.startsWith(PLAYLIST_PREFIX) -> db.playlistDao()
+            .getOrderedTracksForPlaylistFlow(section.removePrefix(PLAYLIST_PREFIX))
+            .map { rows -> rows.map { it.toDomain() } }
+        else -> flow { emit(tracks(section)) }
+    }
     suspend fun find(query: String): List<Track> = if (query.isBlank()) emptyList() else search.searchSongs(query.trim())
     suspend fun carSearch(query: String): List<Track> {
         if (query.isBlank()) return tracks(RECENT).ifEmpty { tracks(DOWNLOADS) }
