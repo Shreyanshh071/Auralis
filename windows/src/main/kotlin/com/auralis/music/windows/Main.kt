@@ -1097,6 +1097,7 @@ fun main(args: Array<String>) {
                     Log.i(TAG, "Rendering with ${runCatching { window.renderApi }.getOrNull()}")
                     com.auralis.music.windows.dev.installRenderTiming(window, dataDir)
                     com.auralis.music.windows.AdaptiveRenderQuality.attachWindow(window)
+                    com.auralis.music.windows.TransitionGpuCacheHost.attachWindow(window)
                     com.auralis.music.windows.dev.PerformanceProfiler.attachWindow(window, window.windowHandle)
                 }
                 window.addComponentListener(object : java.awt.event.ComponentAdapter() {

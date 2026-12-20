@@ -110,6 +110,7 @@ import com.auralis.music.ui.player.MorphingPlayPauseGlyph
 import com.auralis.music.ui.components.MorphingOptionsGlyph
 import com.auralis.music.ui.components.glidingTabIndicator
 import com.auralis.music.ui.player.ClassicSkipGlyph
+import com.auralis.music.windows.transitionGpuCache
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.windows.search.DesktopArtwork
@@ -130,6 +131,7 @@ internal fun PlayerScreen(
     stageChoice: StagePlaybackChoice,
     playerVisible: Boolean,
     drawControls: Boolean,
+    transitionActive: Boolean = false,
     entranceProgress: () -> Float = { 1f },
     queueSongMenu: @Composable (Track, (() -> Unit)?, () -> Unit) -> Unit,
     onOpenArtist: (com.auralis.music.domain.model.Artist) -> Unit = {},
@@ -198,10 +200,13 @@ internal fun PlayerScreen(
         val stageOpacity = stageTransition.animateFloat(transitionSpec = { fade }, label = "Canvas opacity") {
             if (it) 1f else 0f
         }
+        val freezePlayer = transitionActive && drawControls && stageTransition.currentState == stageTransition.targetState
+        val bgCacheKey = listOf(track?.id, artworkUrl, appearance.playerBackgroundStyle, stageVisible, canvasReady, motionAura.texture.value, preferenceRevision)
         if (stageVisible && playerVisible) {
             CanvasIntro(playback)
         }
-        Box(Modifier.fillMaxSize().then(if (track != null || resyncSource.users.intValue > 0)
+        Box(Modifier.fillMaxSize().transitionGpuCache(active = freezePlayer, invalidationKey = bgCacheKey)
+            .then(if (track != null || resyncSource.users.intValue > 0)
             Modifier.layerBackdrop(glassBackdrop) else Modifier)) {
             if (!stageTransition.currentState || !stageTransition.targetState) {
                 val backgroundArtwork = if (appearance.playerBackgroundStyle.equals("Dynamic", ignoreCase = true))
@@ -227,7 +232,10 @@ internal fun PlayerScreen(
         }
 
         if (drawControls) {
-            QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+            val queueCacheKey = listOf(queue.index, queue.tracks.getOrNull(queue.index - 1)?.id,
+                queue.tracks.getOrNull(queue.index + 1)?.id, bgCacheKey)
+            QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                .transitionGpuCache(active = freezePlayer, invalidationKey = queueCacheKey, bleed = 12.dp),
                 backdrop = glassBackdrop)
         }
         val contentBottomInset = if (queue.showPreviews) 96.dp else 32.dp
@@ -246,13 +254,19 @@ internal fun PlayerScreen(
             // the title block; playback controls and volume appear on the cover while hovered.
             val coverSize = minOf(leftWidth - 24.dp, maxHeight - playbackBottomInset - 180.dp, 640.dp)
                 .coerceAtLeast(160.dp)
+            val contentCacheKey = listOf(
+                bgCacheKey, panel, queue.showPreviews, queue.hasPreviousPreview, lyricsState.lyrics != null, lyricsState.isLoading,
+                appearance.lyricsAnimation, appearance.lyricsTextSize, appearance.standardLyricsBlur,
+                wide, canvasStage, prefs.bool("tabbedPlayer", true)
+            )
             Row(Modifier.fillMaxSize().graphicsLayer {
                 // Let only the contents overshoot. The window edges and drag handle stay fixed.
                 val lift = playerContentLift(entranceProgress())
                 translationY = -lift * 220.dp.toPx()
                 scaleX = 1f + lift * .48f
                 scaleY = scaleX
-            }, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+            }.transitionGpuCache(active = freezePlayer, invalidationKey = contentCacheKey, bleed = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -337,6 +351,8 @@ internal fun PlayerScreen(
         }
 
         if (drawControls) {
+        val chromeCacheKey = listOf(bgCacheKey, canvasStage, canvasPrefs.spotifyCanvas, playerVisible)
+        Box(Modifier.fillMaxSize().transitionGpuCache(active = freezePlayer, invalidationKey = chromeCacheKey)) {
         // Gesture handling lives outside the moving layer so the pointer stays in window coordinates.
         Box(
             Modifier.align(Alignment.TopCenter).size(PlayerHandleWidth, PlayerHandleHeight)
@@ -381,6 +397,7 @@ internal fun PlayerScreen(
             IconButton(onClick = onImmersive) {
                 Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White)
             }
+        }
         }
         }
     }

@@ -607,6 +607,7 @@ fun AuralisDesktopApp(
         try {
             if (fullPlayerVisible) {
                 onPlayerFullscreen(true)
+                if (!reducedMotion) androidx.compose.runtime.withFrameNanos { }
                 // animateTo takes its first timestamp on the next display frame.
             }
             if (fullPlayerVisible && playerPull.displaced) playerPull.restore(scope, reducedMotion)
@@ -1038,7 +1039,10 @@ fun AuralisDesktopApp(
                 scaleY = scaleX
                 clip = depth > 0f
                 shape = RoundedCornerShape(22.dp * depth)
-            }.drawWithContent {
+            }.transitionGpuCache(
+                active = (movingPlayer || pullingPlayer) && (libraryExposed || (movingPlayer && !fullPlayerVisible)),
+                invalidationKey = listOf(destination, browse.top, modalOverlayActive, leftCollapsed, sidePanel, showSignIn)
+            ).drawWithContent {
                 if (libraryExposed || (movingPlayer && !fullPlayerVisible)) drawContent()
             }) {
                 Box(com.auralis.music.windows.dev.perfSkip("titlebar")) {
@@ -1526,6 +1530,7 @@ fun AuralisDesktopApp(
                         onImmersive = onOpenImmersive,
                         stageChoice = stageChoice,
                         playerVisible = playerCoversHome,
+                        transitionActive = movingPlayer || pullingPlayer,
                         entranceProgress = { playerProgress.value },
                         drawControls = drawPlayer,
                         queueSongMenu = { track, remove, dismiss ->
