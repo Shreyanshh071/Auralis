@@ -35,27 +35,17 @@ class PlaylistDownloadExecutor(private val context: Context) {
             job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, null, false)
             onProgress(job)
 
-            // Only progress and result commits are serialized. Resolution, transfer and tagging
-            // can overlap, using the manager's existing two global transfer slots.
-            val progressLock = Mutex()
-            val activeTracks = ConcurrentHashMap.newKeySet<String>()
+            var activeTrackId: String? = null
             try {
-                forEachDownload(tracks.withIndex().toList()) { (index, track) ->
-                    val shouldDownload = progressLock.withLock {
-                        job = requireNotNull(repository.get(jobId))
-                        if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
-                        val previous = results[track.id]
-                        if (previous != null && previous.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES &&
-                            AuralisDownloadManager.isDownloaded(track.id) && downloadFiles.verify(previous.contentUri)) {
-                            false
-                        } else {
-                            activeTracks.add(track.id)
-                            job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, track.id, false)
-                            onProgress(job)
-                            true
-                        }
-                    }
-                    if (!shouldDownload) return@forEachDownload
+                forEachDownload(tracks) { index, track ->
+                    job = requireNotNull(repository.get(jobId))
+                    if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
+                    val previous = results[track.id]
+                    if (previous != null && AuralisDownloadManager.isDownloaded(track.id) &&
+                        downloadFiles.verify(previous.contentUri)) return@forEachDownload
+                    activeTrackId = track.id
+                    job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, track.id, false)
+                    onProgress(job)
                     var finalResult: TrackDownloadResult = TrackDownloadResult(track.id, DownloadOutcome.FAILURE, "download", "Initial failure")
                     var attempt = 0
                     val maxAttempts = 3
@@ -72,6 +62,7 @@ class PlaylistDownloadExecutor(private val context: Context) {
                             // Only this playlist's own cancel stops it; a song transfer cancelled
                             // elsewhere (its single download removed, say) is a failed attempt.
                             currentCoroutineContext().ensureActive()
+                            if (attempt < maxAttempts) continue
                             TrackDownloadResult(track.id, DownloadOutcome.FAILURE, "download", "Download was interrupted")
                         }
                         if (base.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES) {
@@ -100,31 +91,19 @@ class PlaylistDownloadExecutor(private val context: Context) {
                             break
                         }
                     }
-                    progressLock.withLock {
-                        results[track.id] = finalResult
-                        activeTracks.remove(track.id)
-                        job = requireNotNull(repository.get(jobId))
-                        if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
-                        job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, activeTracks.firstOrNull(), false)
-                        onProgress(job)
-                    }
+                    results[track.id] = finalResult
+                    activeTrackId = null
+                    job = requireNotNull(repository.get(jobId))
+                    if (job.cancelRequested || job.status == PlaylistDownloadCoordinator.PAUSED) throw CancellationException("Playlist download stopped")
+                    job = repository.update(job, tracks.mapNotNull { results[it.id] }, PlaylistDownloadStatus.DOWNLOADING, null, false)
+                    onProgress(job)
                 }
-                val verified = tracks.map { track ->
-                    val result = results[track.id]
-                    if (result != null && result.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES &&
-                        AuralisDownloadManager.isDownloaded(track.id) && downloadFiles.verify(result.contentUri)) result
-                    else result ?: TrackDownloadResult(track.id, DownloadOutcome.FAILURE, "verification", "Offline playlist file missing")
-                }
-                val successful = verified.count {
-                    it.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES &&
-                        AuralisDownloadManager.isDownloaded(it.trackId) && downloadFiles.verify(it.contentUri)
-                }
-                val status = when {
-                    tracks.isEmpty() -> PlaylistDownloadStatus.EMPTY
-                    successful == tracks.size -> PlaylistDownloadStatus.COMPLETE
-                    successful > 0 -> PlaylistDownloadStatus.PARTIAL_FAILURE
-                    else -> PlaylistDownloadStatus.FAILED
-                }
+                val reconciliation = reconcilePlaylistDownloadState(
+                    tracks.map { it.id }, results.values.toList(), job.offlineEnabled,
+                    AuralisDownloadManager::isDownloaded, downloadFiles::verify
+                )
+                val verified = reconciliation.results
+                val status = reconciliation.status
                 val shouldEnableOffline = (job.offlineEnabled || status == PlaylistDownloadStatus.COMPLETE) && status == PlaylistDownloadStatus.COMPLETE
                 job = repository.update(job, verified, status, null, shouldEnableOffline)
                 if (status == PlaylistDownloadStatus.COMPLETE || status == PlaylistDownloadStatus.PARTIAL_FAILURE) {
@@ -144,9 +123,9 @@ class PlaylistDownloadExecutor(private val context: Context) {
                 }
                 throw e
             } finally {
-                // Manager transfers live in its own scope, so cancelling the workers alone
+                // Manager transfers live in its own scope, so cancelling the worker alone
                 // does not stop their requests.
-                activeTracks.forEach { AuralisDownloadManager.cancelActiveDownload(it) }
+                activeTrackId?.let { AuralisDownloadManager.cancelActiveDownload(it) }
             }
         }
     }

@@ -180,7 +180,10 @@ object PlaylistDownloadCoordinator {
             val paused = if (latest.status == PAUSED) latest else repository.markPaused(latest, repository.results(latest))
             context.getSystemService(android.app.NotificationManager::class.java).notify(
                 PlaylistDownloadNotifications.id(jobId),
-                PlaylistDownloadNotifications.paused(context, paused, repository.tracks(paused).size)
+                repository.tracks(paused).let { tracks ->
+                    val offlineIds = AuralisDownloadManager.downloadedTrackIds.value
+                    PlaylistDownloadNotifications.paused(context, paused, tracks.size, tracks.count { it.id in offlineIds })
+                }
             )
         }
     }

@@ -25,7 +25,7 @@ import com.auralis.music.data.local.entity.*
         NegativeLyricsEntity::class,
         PlaybackEventEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 @TypeConverters(AuralisConverters::class)
@@ -81,6 +81,38 @@ abstract class AuralisDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val playlists = linkedMapOf<String, MutableList<com.auralis.music.domain.model.Track>>()
+                db.query("""
+                    SELECT p.playlistId, t.id, t.title, t.artist, t.album, t.duration
+                    FROM playlist_tracks p JOIN tracks t ON t.id = p.trackId
+                    ORDER BY p.playlistId, p.position
+                """.trimIndent()).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        playlists.getOrPut(cursor.getString(0)) { mutableListOf() }.add(
+                            com.auralis.music.domain.model.Track(
+                                id = cursor.getString(1), title = cursor.getString(2),
+                                artist = cursor.getString(3), album = cursor.getString(4),
+                                duration = cursor.getLong(5)
+                            )
+                        )
+                    }
+                }
+                for ((playlistId, tracks) in playlists) {
+                    val unique = com.auralis.music.data.repository.uniquePlaylistRecordings(tracks)
+                    if (tracks.size == unique.size) continue
+                    db.execSQL("DELETE FROM playlist_tracks WHERE playlistId = ?", arrayOf(playlistId))
+                    unique.forEachIndexed { position, track ->
+                        db.execSQL(
+                            "INSERT INTO playlist_tracks (playlistId, trackId, position) VALUES (?, ?, ?)",
+                            arrayOf(playlistId, track.id, position)
+                        )
+                    }
+                }
+            }
+        }
+
         @Volatile
         private var instance: AuralisDatabase? = null
 
@@ -91,7 +123,7 @@ abstract class AuralisDatabase : RoomDatabase() {
                     AuralisDatabase::class.java,
                     DATABASE_NAME
                 )
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .fallbackToDestructiveMigration()
                 .addCallback(object : RoomDatabase.Callback() {
                     // A fresh or wiped database has none of the account's listens; let them restore.

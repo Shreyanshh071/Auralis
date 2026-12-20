@@ -179,7 +179,7 @@ class LibraryRepositoryImpl(
 
     override suspend fun addTrackToPlaylist(playlistId: String, track: Track): Boolean {
         val orderedTracks = playlistDao.getOrderedTracksForPlaylist(playlistId)
-        if (orderedTracks.any { it.id == track.id }) {
+        if (orderedTracks.any { samePlaylistRecording(it.toDomain(), track) }) {
             return false
         }
         trackDao.upsertTrackPreservingFavorite(track.toEntity())
@@ -206,7 +206,7 @@ class LibraryRepositoryImpl(
 
     override suspend fun reorderPlaylist(playlistId: String, tracks: List<Track>) {
         trackDao.upsertTracksPreservingFavorite(tracks.map { it.toEntity() })
-        val refs = tracks.mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)
@@ -232,7 +232,7 @@ class LibraryRepositoryImpl(
                     incoming.album ?: before.album, incoming.thumbnail)
             }
         }
-        val refs = tracks.mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)

@@ -26,6 +26,8 @@ internal fun downloadedFolderMembership(
         .map { it.trackId }
         .filter { it in expected && it in downloadedIds }
         .toSet()
-    val accounted = (if (active) expected.intersect(downloadedIds) else saved) - individualIds
-    return DownloadedFolderMembership(saved, accounted, active || saved.isNotEmpty())
+    // The player can use the source audio before the tagged copy finishes.
+    val available = if (active) expected.intersect(downloadedIds) else saved
+    val accounted = available - individualIds
+    return DownloadedFolderMembership(available, accounted, active || saved.isNotEmpty())
 }

@@ -30,10 +30,10 @@ class PlaylistDownloadWorker(context: Context, params: WorkerParameters) : Corou
         val repository = PlaylistDownloadRepository(applicationContext)
         val tracks = repository.tracks(job)
         val current = tracks.firstOrNull { it.id == job.currentTrackId }?.title
-        val currentTrackIndex = tracks.indexOfFirst { it.id == job.currentTrackId }.let { if (it >= 0) it + 1 else null }
+        val offlineIds = AuralisDownloadManager.downloadedTrackIds.value
         return ForegroundInfo(
             PlaylistDownloadNotifications.id(job.jobId),
-            PlaylistDownloadNotifications.running(applicationContext, job, current, tracks.size, currentTrackIndex),
+            PlaylistDownloadNotifications.running(applicationContext, job, current, tracks.size, tracks.count { it.id in offlineIds }),
             if (android.os.Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         )
     }

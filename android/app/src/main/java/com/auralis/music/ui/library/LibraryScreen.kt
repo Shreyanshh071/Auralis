@@ -253,6 +253,15 @@ val CREAM_ICON_COLOR: Color @Composable get() = MaterialTheme.colorScheme.primar
 val CARD_DARK_BG: Color @Composable get() = MaterialTheme.dynamicSurface
 val LIME_TEXT: Color @Composable get() = MaterialTheme.dynamicPrimary
 
+internal fun sortedPlaylistTracks(tracks: List<Track>, sortOption: PlaylistSortOption): List<Track> =
+    when (sortOption) {
+        PlaylistSortOption.CUSTOM -> tracks
+        PlaylistSortOption.NEWEST -> tracks.reversed()
+        PlaylistSortOption.OLDEST -> tracks
+        PlaylistSortOption.ALPHABETICAL -> tracks.sortedBy { it.title.lowercase() }
+        PlaylistSortOption.BY_ARTIST -> tracks.sortedBy { it.artist.lowercase() }
+    }
+
 enum class PlaylistSortOption(val label: String) {
     CUSTOM("Custom order"),
     NEWEST("Newest first"),
@@ -2200,13 +2209,7 @@ private fun PlaylistDetailView(
         if (isCustomSort && localItems.isNotEmpty()) {
             localItems
         } else {
-            val sortedTracks = when (sortOption) {
-                PlaylistSortOption.CUSTOM -> validPlaylistTracks
-                PlaylistSortOption.NEWEST -> validPlaylistTracks.reversed()
-                PlaylistSortOption.OLDEST -> validPlaylistTracks
-                PlaylistSortOption.ALPHABETICAL -> validPlaylistTracks.sortedBy { it.title.lowercase() }
-                PlaylistSortOption.BY_ARTIST -> validPlaylistTracks.sortedBy { it.artist.lowercase() }
-            }
+            val sortedTracks = sortedPlaylistTracks(validPlaylistTracks, sortOption)
             val searchFiltered = if (searchQuery.isBlank()) {
                 sortedTracks
             } else {
@@ -3129,6 +3132,7 @@ private fun PlaylistDetailView(
         PlaylistOptionsBottomSheet(
             playlist = playlist,
             initialDialog = initialMenuDialog,
+            downloadTracks = sortedPlaylistTracks(playlist.tracks, sortOption),
             onDismiss = {
                 showOptionsMenu = false
                 initialMenuDialog = null
@@ -3162,6 +3166,7 @@ internal enum class PlaylistDialogType {
 internal fun PlaylistOptionsBottomSheet(
     playlist: Playlist,
     initialDialog: PlaylistDialogType? = null,
+    downloadTracks: List<Track> = playlist.tracks,
     onDismiss: () -> Unit,
     onEditPlaylist: ((String, String, String?, String?) -> Unit)? = null,
     onAddToQueue: ((List<Track>) -> Unit)? = null,
@@ -3222,12 +3227,16 @@ internal fun PlaylistOptionsBottomSheet(
             context = context,
             playlistId = playlist.id,
             playlistName = playlist.title,
-            tracks = playlist.tracks
+            tracks = downloadTracks
         )
     }
     // A playlist downloading or paused offers Pause / Resume in place of Download, in both menus.
     val downloadJobs by com.auralis.music.data.download.PlaylistDownloadCoordinator.jobs.collectAsState()
     val downloadJob = downloadJobs[playlist.id]
+    val offlineIds by com.auralis.music.data.download.AuralisDownloadManager.downloadedTrackIds.collectAsState()
+    val queuedTracks = remember(downloadJob?.trackSnapshotJson) {
+        downloadJob?.let { com.auralis.music.data.download.PlaylistDownloadCoordinator.tracks(it) }.orEmpty()
+    }
     val downloadRunning = downloadJob?.status == "DOWNLOADING" && !downloadJob.cancelRequested
     val downloadPaused = downloadJob?.status == com.auralis.music.data.download.PlaylistDownloadCoordinator.PAUSED
     val anyDownloadRunning = downloadJobs.values.any { it.status == "DOWNLOADING" && !it.cancelRequested }
@@ -3548,7 +3557,7 @@ internal fun PlaylistOptionsBottomSheet(
                                 icon = if (downloadRunning) Icons.Default.Pause else Icons.Default.Download,
                                 title = str(if (downloadRunning) R.string.pause_download else R.string.resume_download),
                                 subtitle = str(if (downloadRunning) R.string.downloading_x_of_x_songs else R.string.paused_x_of_x_songs,
-                                    downloadJob?.completedCount ?: 0, playlist.tracks.size),
+                                    queuedTracks.count { it.id in offlineIds }, queuedTracks.size),
                                 iconTint = Color.White.copy(alpha = 0.9f),
                                 titleColor = Color.White,
                                 onClick = {
@@ -3563,12 +3572,7 @@ internal fun PlaylistOptionsBottomSheet(
                                 titleColor = if (isAllDownloaded) Color(0xFF4CAF50) else Color.White,
                                 onClick = {
                                     onDismiss()
-                                    com.auralis.music.data.download.PlaylistDownloadCoordinator.enqueue(
-                                        context = context,
-                                        playlistId = playlist.id,
-                                        playlistName = playlist.title,
-                                        tracks = playlist.tracks
-                                    )
+                                    downloadPlaylist()
                                 }
                             )
                         }

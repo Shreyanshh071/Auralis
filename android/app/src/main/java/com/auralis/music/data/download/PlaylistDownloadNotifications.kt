@@ -29,16 +29,13 @@ object PlaylistDownloadNotifications {
         job: PlaylistDownloadJobEntity,
         currentTitle: String?,
         total: Int,
-        currentIndex: Int? = null
+        availableCount: Int
     ): Notification {
         createChannel(context)
-        val currentProgress = (currentIndex ?: (job.completedCount + job.failedCount)).coerceIn(0, total)
+        val currentProgress = availableCount.coerceIn(0, total)
         val text = buildString {
-            if (currentProgress > 0) {
-                append("$currentProgress of $total songs")
-            } else {
-                append("0 of $total songs")
-            }
+            append("$currentProgress of $total offline")
+            if (job.failedCount > 0) append(" · ${job.failedCount} failed")
             if (!currentTitle.isNullOrBlank()) append(" · $currentTitle")
         }
         return NotificationCompat.Builder(context, CHANNEL_ID)
@@ -56,13 +53,13 @@ object PlaylistDownloadNotifications {
     }
 
     /** A paused download can be swiped away; it waits in Downloads to be resumed. */
-    fun paused(context: Context, job: PlaylistDownloadJobEntity, total: Int): Notification {
+    fun paused(context: Context, job: PlaylistDownloadJobEntity, total: Int, availableCount: Int): Notification {
         createChannel(context)
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_auralis)
             .setContentTitle("Paused · ${job.playlistName}")
-            .setContentText("${job.completedCount} of $total songs downloaded")
-            .setProgress(total.coerceAtLeast(1), job.completedCount.coerceIn(0, total.coerceAtLeast(1)), false)
+            .setContentText("${availableCount} of $total songs downloaded")
+            .setProgress(total.coerceAtLeast(1), availableCount.coerceIn(0, total.coerceAtLeast(1)), false)
             .setOngoing(false)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
