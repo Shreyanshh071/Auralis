@@ -34,7 +34,7 @@ class AppViewModelProvider(
     val youtubeImporter: YouTubePlaylistImporter,
     val spotifyImporter: SpotifyPlaylistImporter
 ) {
-    fun getHomeViewModel(): HomeViewModel {
+    fun getHomeViewModel(requiresArtistPicker: Boolean = true): HomeViewModel {
         return ViewModelProvider(
             activity,
             object : ViewModelProvider.Factory {
@@ -45,6 +45,7 @@ class AppViewModelProvider(
                         searchRepository,
                         innerTubeClient,
                         activity.applicationContext,
+                        requiresArtistPicker = requiresArtistPicker,
                         libraryRepository = libraryRepository,
                         audioPlayer = audioPlayer
                     ) as T

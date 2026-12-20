@@ -1,6 +1,9 @@
 package com.auralis.music.ui.lyrics
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -134,3 +137,86 @@ internal fun lyricsDotsAlignment(position: String): Alignment.Horizontal =
         "right", "end" -> Alignment.End
         else -> Alignment.CenterHorizontally
     }
+
+/** CSS dotGroup entry and pre-hidden exit from Spicy's Mixed.css. */
+object LyricsDotsTransition {
+    private val enter = CubicBezierEasing(.25f, .1f, .25f, 1f)
+    private val exitTimes = floatArrayOf(0f, .094f, .18f, .433f, .514f, .559f, .60f, .639f, .676f, .723f, .767f, .85f, .927f, 1f)
+    private val exitValues = floatArrayOf(0f, -.006f, -.029f, -.157f, -.185f, -.189f, -.182f, -.163f, -.133f, -.074f, .006f, .238f, .566f, 1f)
+    fun scale(elapsedMs: Long, remainingMs: Long): Float {
+        if (elapsedMs < 0 || remainingMs <= 100) return 0f
+        // Upstream pre-hides 500 ms before the next vocal, then runs a 400 ms exit.
+        if (remainingMs >= 500) return enter.transform((elapsedMs / 300f).coerceIn(0f, 1f))
+        val t = (500f - remainingMs) / 400f
+        val i = (1 until exitTimes.size).first { t <= exitTimes[it] }
+        val p = (t - exitTimes[i - 1]) / (exitTimes[i] - exitTimes[i - 1])
+        return 1f - (exitValues[i - 1] + (exitValues[i] - exitValues[i - 1]) * p)
+    }
+    fun alpha(elapsedMs: Long, remainingMs: Long): Float =
+        if (remainingMs <= 0) 0f else (elapsedMs / 140f).coerceIn(0f, 1f)
+}
+
+/** Three glowing interlude dots with spline curves and independent spring motion. */
+@Composable
+fun LyricsDots(
+    progress: Float,
+    elapsedMs: Long,
+    remainingMs: Long,
+    modifier: Modifier = Modifier,
+    dotSize: Dp = 18.dp,
+    color: Color = Color.White,
+    compact: Boolean = false
+) {
+    val motion = remember { DotMotion() }
+    // Keep the existing row's breathing room while making the visible dots subtly smaller.
+    val diameter = dotSize * .92f
+    val gap = diameter * .75f
+    Canvas(modifier.size(width = dotSize * 3 + gap * 2 + 8.dp, height = dotSize * if (compact) 1.5f else 2.5f)) {
+        // The three source dot intervals finish 550 ms early, ahead of pre-hide.
+        val duration = elapsedMs + remainingMs
+        val dotProgress = if (duration > 550L) (elapsedMs.toFloat() / (duration - 550L)).coerceIn(0f, 1f) else progress
+        motion.update(dotProgress, elapsedMs)
+        val d = diameter.toPx()
+        val g = gap.toPx()
+        val startX = (size.width - (d * 3 + g * 2)) / 2f + d / 2f
+        val groupAlpha = LyricsDotsTransition.alpha(elapsedMs, remainingMs)
+        scale(LyricsDotsTransition.scale(elapsedMs, remainingMs)) {
+            for (i in 0 until 3) {
+                // Compact rows remove space below the dots while retaining their lift room above.
+                val centre = Offset(startX + i * (d + g), (if (compact) d else size.height / 2f) + motion.lifts[i].value * d * 2.5f)
+                val opacity = motion.opacities[i].value.coerceIn(0f, 1f)
+                val alpha = color.alpha * groupAlpha * opacity
+                val radius = d / 2f * motion.scales[i].value.coerceAtLeast(0f)
+                if (radius > 0f && alpha > 0f) {
+                    val haloRadius = radius * 2.2f
+                    val haloAlpha = alpha * (.20f + .28f * opacity)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to color.copy(alpha = haloAlpha),
+                            .45f to color.copy(alpha = haloAlpha * .65f),
+                            1f to color.copy(alpha = 0f),
+                            center = centre,
+                            radius = haloRadius
+                        ),
+                        radius = haloRadius,
+                        center = centre
+                    )
+                    drawCircle(color.copy(alpha = alpha), radius = radius, center = centre)
+                }
+            }
+        }
+    }
+}
+
+/** TV opts into the desktop interlude animation without changing the phone player. */
+internal val LocalDesktopDots = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+internal fun RestDots(position: Long, start: Long, end: Long) {
+    LyricsDots(
+        progress = ((position - start).toFloat() / (end - start).coerceAtLeast(1)).coerceIn(0f, 1f),
+        elapsedMs = position - start,
+        remainingMs = end - position,
+        dotSize = 16.dp
+    )
+}
