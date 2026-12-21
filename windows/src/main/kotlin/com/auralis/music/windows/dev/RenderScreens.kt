@@ -403,8 +403,10 @@ fun main(args: Array<String>) {
         },
         "player-gradient" to { com.auralis.music.windows.player.PlayerBackdrop("Gradient", null, coverPalette) },
         "familiar" to { Box(androidx.compose.ui.Modifier.padding(24.dp)) {
-            com.auralis.music.windows.home.FamiliarArtistsRow(listOf("Sidney Gish" to 14, "Kanye West" to 9, "Radiohead" to 7, "Arijit Singh" to 5, "KK" to 3, "Karan Aujla" to 2)
-                .mapIndexed { i, (name, plays) -> com.auralis.music.windows.home.FamiliarArtist(name, plays, "UCpreview$i", previewSongs.getOrNull(i)?.thumbnail) },
+            com.auralis.music.windows.home.FamiliarArtistsRow(listOf("Sidney Gish" to 261, "Kanye West" to 88, "Radiohead" to 72, "Arijit Singh" to 65, "KK" to 3, "Karan Aujla" to 2, "The Police" to 1)
+                .mapIndexed { i, (name, plays) -> com.auralis.music.windows.home.FamiliarArtist(
+                    name, plays, "UCpreview$i", previewSongs.getOrNull(i)?.thumbnail, listenedMs = plays * 170_000L
+                ) },
                 {}, com.auralis.music.windows.home.FamiliarArtistActions({ if (it.plays > 8) true else false }, { false }, {}, {}, { false }, {}, {}, { false }, {}, {}),
                 showControls = true)
         } },
@@ -475,8 +477,8 @@ fun main(args: Array<String>) {
     for ((name, content) in screens) {
         if (only.isNotEmpty() && name !in only) continue
         val result = runCatching {
-            val scene = ImageComposeScene(width = when (name) { "titlebar" -> 1280; "titlebar-narrow" -> 900; "home-service", "album" -> 1700; "library-desktop" -> 1160; "library-compact" -> 700; "home-wide" -> 1440; "home-narrow" -> 660; else -> 1040 },
-                height = when (name) { "titlebar", "titlebar-narrow" -> com.auralis.music.windows.TITLE_BAR_HEIGHT.value.toInt(); "seekbar" -> 80; "up-next" -> 100; "menu-playlist", "menu-song" -> 860; "dock" -> 140; "sidebar-expanded", "sidebar-collapsed" -> 520; "familiar" -> 980; "home-service", "home-wide", "album" -> 1000; else -> 760 }, density = Density(1f)) {
+            val scene = ImageComposeScene(width = when (name) { "familiar" -> 1187; "titlebar" -> 1280; "titlebar-narrow" -> 900; "home-service", "album" -> 1700; "library-desktop" -> 1160; "library-compact" -> 700; "home-wide" -> 1440; "home-narrow" -> 660; else -> 1040 },
+                height = when (name) { "titlebar", "titlebar-narrow" -> com.auralis.music.windows.TITLE_BAR_HEIGHT.value.toInt(); "seekbar" -> 80; "up-next" -> 100; "menu-playlist", "menu-song" -> 860; "dock" -> 140; "sidebar-expanded", "sidebar-collapsed" -> 520; "familiar" -> 330; "home-service", "home-wide", "album" -> 1000; else -> 760 }, density = Density(1f)) {
                 com.auralis.music.ui.theme.AuralisDesktopTheme(platformActions = actions) {
                     CompositionLocalProvider(
                         com.auralis.music.data.datastore.LocalSettingsStores provides stores,
