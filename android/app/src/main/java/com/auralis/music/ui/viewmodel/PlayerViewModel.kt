@@ -420,7 +420,7 @@ class PlayerViewModel(
                         durationMs = player.durationMs.value.takeIf { d -> d > 0 } ?: (initialTrack.duration * 1000L)
                     )
                 }
-                loadLyrics(initialTrack)
+                loadLyrics(initialTrack, restoringQueue = true)
             }
 
             viewModelScope.launch {
@@ -1417,7 +1417,8 @@ class PlayerViewModel(
     private fun loadLyrics(
         track: Track,
         requestId: Long = currentPlaybackRequestId.get(),
-        forceSourceRefresh: Boolean = false
+        forceSourceRefresh: Boolean = false,
+        restoringQueue: Boolean = false
     ) {
         lyricsJob?.cancel()
         val generation = lyricsLookupGeneration.incrementAndGet()
@@ -1520,6 +1521,14 @@ class PlayerViewModel(
             // Spicy runs beside the normal race. Its answer usually lands 2-3s after a faster
             // provider's, so the race's pick is held back (up to SPICY_WAIT_MS from here) while
             // Spicy is still looking, instead of showing one source and swapping to Spicy.
+            // A paused, restored queue can wait for the first interaction before
+            // racing remote providers. Playback or opening lyrics wakes it immediately.
+            if (restoringQueue) {
+                kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                    _uiState.first { it.isPlaying || it.isBuffering || it.showLyricsView || it.showInlineLyrics }
+                }
+                if (!isActive()) return@launch
+            }
             val spicyStartedAt = android.os.SystemClock.elapsedRealtime()
             val spicyJob = async { upgradeSpicy() }
             fun spicyPending() = spicyJob.isActive &&

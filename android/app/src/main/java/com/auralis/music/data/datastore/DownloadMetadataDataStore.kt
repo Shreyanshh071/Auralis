@@ -23,13 +23,15 @@ val Context.downloadMetadataDataStore: DataStore<Preferences> by preferencesData
 
 data class DownloadMetadataSettings(
     val choice: DownloadMetadataChoice = DownloadMetadataChoice(),
-    val askEveryDownload: Boolean = true
+    val askEveryDownload: Boolean = true,
+    val preferFlac: Boolean = false
 )
 
 class DownloadMetadataDataStore(context: Context) {
     private val dataStore = context.applicationContext.downloadMetadataDataStore
 
     companion object {
+        val PREFER_FLAC = booleanPreferencesKey("prefer_flac")
         val COVER_ART = booleanPreferencesKey("cover_art")
         val LYRICS = booleanPreferencesKey("lyrics")
         val ASK_EVERY_DOWNLOAD = booleanPreferencesKey("ask_every_download")
@@ -49,9 +51,14 @@ class DownloadMetadataDataStore(context: Context) {
                     coverArt = preferences[COVER_ART] ?: true,
                     lyrics = preferences[LYRICS] ?: true
                 ),
-                askEveryDownload = preferences[ASK_EVERY_DOWNLOAD] ?: true
+                askEveryDownload = preferences[ASK_EVERY_DOWNLOAD] ?: true,
+                preferFlac = preferences[PREFER_FLAC] ?: false
             )
         }
+
+    suspend fun setPreferFlac(enabled: Boolean) {
+        dataStore.edit { it[PREFER_FLAC] = enabled }
+    }
 
     suspend fun setChoice(choice: DownloadMetadataChoice) {
         dataStore.edit {

@@ -121,6 +121,16 @@ internal fun sidebarDragTarget(width: Dp, expandedMinimum: Dp, compact: Dp): Dp 
     if (width <= compact + (expandedMinimum - compact) * .4f) compact else maxOf(width, expandedMinimum)
 
 @Composable
+internal fun nowPlayingSidebarWidth(target: Dp, windowSize: Any, reducedMotion: Boolean, session: Long?): SidebarWidth {
+    // restoreQueue leaves the session at zero. Starting playback increments it.
+    // Only reset the width on entry. Starting playback during a drag must keep the drag alive.
+    val restored = remember(target > 0.dp) { session == 0L && target > 0.dp }
+    return androidx.compose.runtime.key(restored) {
+        animatedSidebarWidth(target, windowSize, reducedMotion)
+    }
+}
+
+@Composable
 internal fun animatedSidebarWidth(target: Dp, windowSize: Any, immediate: Boolean, spanPrefix: String? = null): SidebarWidth {
     val width = remember(windowSize, immediate, if (immediate) target else null) { SidebarWidth(target) }
     val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate

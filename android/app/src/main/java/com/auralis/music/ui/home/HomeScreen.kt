@@ -221,7 +221,9 @@ fun HomeScreen(
     val headerBlur = if (frostHeader) null else rememberScrollHeaderBlur()
     val headerBackdrop = rememberLayerBackdrop(onDraw = headerBackdropDraw)
     val headerGlass = if (frostHeader) null else rememberPageHeaderGlass(headerBackdrop)
-    val recordHeaderBackdrop = isLiquidGlassSupported() && (frostHeader || headerGlass != null)
+    // The floating header samples the shared tab layer in AuralisApp.
+    val recordHeaderBackdrop = isLiquidGlassSupported() &&
+        (frostHeader || (floatingHeaderState == null && headerGlass != null))
     val headerStyle = androidx.compose.runtime.rememberUpdatedState(frostHeader to headerGlass?.light)
     androidx.compose.runtime.DisposableEffect(floatingHeaderState, headerGlass) {
         floatingHeaderState?.glass = headerGlass
@@ -1179,6 +1181,7 @@ private fun SpeedDialTile(
             if (!item.image.isNullOrBlank()) {
                 ArtworkCard(
                     url = item.image,
+                    sizeToConstraints = true,
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 14.dp,
                     contentDescription = item.name
@@ -1239,6 +1242,7 @@ private fun SpeedDialTile(
             ArtworkCard(
                 url = item.track?.thumbnail ?: item.image,
                 fallbackTrack = item.track,
+                sizeToConstraints = true,
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 14.dp,
                 contentDescription = item.name

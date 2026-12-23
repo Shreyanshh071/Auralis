@@ -1030,7 +1030,12 @@ com.auralis.music.ui.theme.ArtworkThemed(selectedPl.coverUrl ?: selectedPl.track
                 refresh = onRefresh,
                 indicatorTopInset = if (headerGlass != null) com.auralis.music.ui.components.LiquidGlassHeaderHeight else 0.dp,
                 modifier = Modifier.fillMaxSize()
-                    .then(if (headerGlass != null) Modifier.layerBackdrop(headerBackdrop) else Modifier.background(libraryBackground))
+                    .then(
+                        if (headerGlass != null) Modifier.layerBackdrop(headerBackdrop).graphicsLayer {
+                            // All filter pills sample this same list while it scrolls under them.
+                            if (filterVisible) compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        } else Modifier.background(libraryBackground)
+                    )
                     .scrollHeaderSource(headerBlur)
             ) {
                 AnimatedContent(
@@ -1285,11 +1290,11 @@ internal fun PlaylistCoverArt(
     cornerRadius: Dp,
     crossfade: Boolean = true
 ) {
-    val detailValidTracks = remember(playlist.tracks) {
-        playlist.tracks.filter { !it.thumbnail.isNullOrBlank() || it.id.isNotBlank() }
+    val firstCoverTrack = remember(playlist.tracks) {
+        playlist.tracks.firstOrNull { it.thumbnail.isNotBlank() || it.id.isNotBlank() }
     }
     val detailDistinctTracks = remember(playlist.tracks) {
-        getDistinctArtworkTracks(playlist.tracks)
+        getDistinctArtworkTracks(playlist.tracks, limit = 4)
     }
 
     val isAlbum = remember(playlist.id, playlist.title, playlist.description, playlist.tracks, savedAlbums) {
@@ -1302,7 +1307,7 @@ internal fun PlaylistCoverArt(
         }
         ArtworkCard(
             url = albumCoverUrl,
-            fallbackTrack = detailValidTracks.firstOrNull() ?: playlist.tracks.firstOrNull(),
+            fallbackTrack = firstCoverTrack ?: playlist.tracks.firstOrNull(),
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
             crossfade = crossfade,
@@ -1311,7 +1316,7 @@ internal fun PlaylistCoverArt(
     } else if (!playlist.coverUrl.isNullOrBlank() && !usesTrackCollage(playlist, detailDistinctTracks.size)) {
         ArtworkCard(
             url = playlist.coverUrl,
-            fallbackTrack = detailValidTracks.firstOrNull(),
+            fallbackTrack = firstCoverTrack,
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
             crossfade = crossfade,
@@ -1357,10 +1362,10 @@ internal fun PlaylistCoverArt(
                 )
             }
         }
-    } else if (detailValidTracks.isNotEmpty()) {
+    } else if (firstCoverTrack != null) {
         ArtworkCard(
-            url = detailValidTracks.first().thumbnail,
-            fallbackTrack = detailValidTracks.first(),
+            url = firstCoverTrack.thumbnail,
+            fallbackTrack = firstCoverTrack,
             modifier = Modifier.fillMaxSize(),
             cornerRadius = cornerRadius,
             crossfade = crossfade,
@@ -1393,7 +1398,7 @@ internal fun PlaylistCoverArt(
  * this returns a list of size 1 so that a single full-size album artwork
  * is displayed rather than a 4-quadrant collage of identical images.
  */
-internal fun getDistinctArtworkTracks(tracks: List<Track>): List<Track> {
+internal fun getDistinctArtworkTracks(tracks: List<Track>, limit: Int = Int.MAX_VALUE): List<Track> {
     val seenArtworkKeys = mutableSetOf<String>()
     val result = mutableListOf<Track>()
     for (track in tracks) {
@@ -1416,6 +1421,7 @@ internal fun getDistinctArtworkTracks(tracks: List<Track>): List<Track> {
             thumbKey?.let { seenArtworkKeys.add(it) }
             seenArtworkKeys.add(idKey)
             result.add(track)
+            if (result.size >= limit) break
         }
     }
     return result

@@ -88,6 +88,8 @@ class AuralisApplication : Application(), ImageLoaderFactory {
             com.auralis.music.ui.player.SpotifyCanvasClient.maxCanvasBytes =
                 com.auralis.music.data.datastore.StorageDataStore.cachedMotionCacheMb(app) * 512L * 1024L
             return ImageLoader.Builder(app)
+                // Leave CPU time for layout and drawing when a shelf of covers arrives together.
+                .bitmapFactoryMaxParallelism(2)
                 .okHttpClient {
                     okhttp3.OkHttpClient.Builder()
                         // Wikimedia answers 403 to the default client name, which left artist photos blank.

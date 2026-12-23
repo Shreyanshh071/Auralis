@@ -244,6 +244,29 @@ internal fun CanvasBackdropVideo(trackId: String, url: String, isPlaying: Boolea
     }
 }
 
+// A large blur discards high frequencies. Sample it at a smaller size and scale
+// the kernel with the image so the visible radius stays in screen pixels.
+@Composable
+private fun Modifier.canvasBlur(radius: Float): Modifier {
+    if (android.os.Build.VERSION.SDK_INT < 31 || radius <= .5f) return this
+    val layer = rememberGraphicsLayer()
+    return drawWithContent {
+        val factor = (radius / 12f).coerceIn(1f, 4f)
+        val sampleWidth = (size.width / factor).toInt().coerceAtLeast(1)
+        val sampleHeight = (size.height / factor).toInt().coerceAtLeast(1)
+        if (size.isEmpty()) return@drawWithContent
+        val sx = sampleWidth / size.width
+        val sy = sampleHeight / size.height
+        layer.renderEffect = androidx.compose.ui.graphics.BlurEffect(
+            radius * sx, radius * sy, androidx.compose.ui.graphics.TileMode.Clamp
+        )
+        layer.record(size = androidx.compose.ui.unit.IntSize(sampleWidth, sampleHeight)) {
+            scale(sx, sy, pivot = Offset.Zero) { this@drawWithContent.drawContent() }
+        }
+        scale(1f / sx, 1f / sy, pivot = Offset.Zero) { drawLayer(layer) }
+    }
+}
+
 /** One looping, silent video layer; remote URLs stream (through the disk cache), files play locally. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -300,13 +323,12 @@ internal fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Fl
         val videoHeight = if (stage) maxOf(maxHeight, maxWidth / videoRatio) else maxWidth / videoRatio
         val coversScreen = videoHeight >= maxHeight
         val enterAlpha = { if (failed) 0f else ((entrance ?: swapOpacity) / .55f).coerceIn(0f, 1f) }
+        val density = androidx.compose.ui.platform.LocalDensity.current
         if (!coversScreen) {
             Spacer(Modifier.fillMaxSize().graphicsLayer {
                 alpha = enterAlpha()
-                renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31)
-                    androidx.compose.ui.graphics.BlurEffect(48.dp.toPx(), 48.dp.toPx(), androidx.compose.ui.graphics.TileMode.Clamp) else null
                 clip = true
-            }.drawBehind {
+            }.canvasBlur(with(density) { 48.dp.toPx() }).drawBehind {
                 val src = mirror.size
                 if (src.width <= 0 || src.height <= 0) return@drawBehind
                 // Cover the whole screen from the middle of the loop.
@@ -317,6 +339,9 @@ internal fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Fl
                 drawRect(Color.Black.copy(alpha = .28f))
             })
         }
+        val radius = with(density) {
+            blur * 28.dp.toPx() + (if (entrance != null) (1f - entrance) * 22.dp.toPx() else 0f)
+        }
         AndroidView(
             modifier = Modifier.align(if (coversScreen) Alignment.Center else Alignment.TopCenter)
                 .then(if (stage) Modifier.requiredWidth(maxOf(maxWidth, videoHeight * videoRatio)) else Modifier.fillMaxWidth())
@@ -326,15 +351,12 @@ internal fun CanvasLoop(url: String, playing: Boolean, blur: Float, entrance: Fl
                     // Fades in fast, while settling from a slight zoom and coming into focus.
                     alpha = (enter / .55f).coerceIn(0f, 1f)
                     val settle = if (entrance != null) .08f * (1f - enter) else 0f
-                    // Behind Lyrics and Queue the loop pauses, softened so the text reads.
-                    val radius = blur * 28.dp.toPx() + (if (entrance != null) (1f - enter) * 22.dp.toPx() else 0f)
-                    renderEffect = if (radius > 0.5f && android.os.Build.VERSION.SDK_INT >= 31)
-                        androidx.compose.ui.graphics.BlurEffect(radius, radius, androidx.compose.ui.graphics.TileMode.Clamp) else null
                     val scale = 1f + blur * .06f + settle
                     scaleX = scale; scaleY = scale
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, if (coversScreen) .5f else 0f)
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                 }
+                .canvasBlur(radius)
                 .drawWithContent {
                     drawContent()
                     // The bottom edge melts into the blurred fill instead of ending on a hard line.

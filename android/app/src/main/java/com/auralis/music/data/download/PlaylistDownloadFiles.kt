@@ -81,15 +81,21 @@ class PlaylistDownloadFiles(private val context: Context) {
         val dir = taggedFolder(folderName)
         check(dir.isDirectory || dir.mkdirs() || dir.isDirectory) { "Cannot create offline download folder" }
         val target = File(dir, PlaylistDownloadPaths.sanitize(fileName, "Track.m4a"))
-        val partial = File.createTempFile("tagged-", ".partial", dir)
+        // The caller owns this temporary tagged file. Publish it directly on the same volume.
         try {
-            source.copyTo(partial, overwrite = true)
-            check(partial.length() == bytes) { "Offline download copy is incomplete" }
-            Os.rename(partial.path, target.path)
-            return target.toURI().toString() to bytes
-        } finally {
-            partial.delete()
+            Os.rename(source.path, target.path)
+        } catch (error: android.system.ErrnoException) {
+            if (error.errno != android.system.OsConstants.EXDEV) throw error
+            val partial = File.createTempFile("tagged-", ".partial", dir)
+            try {
+                source.copyTo(partial, overwrite = true)
+                check(partial.length() == bytes) { "Offline download copy is incomplete" }
+                Os.rename(partial.path, target.path)
+            } finally {
+                partial.delete()
+            }
         }
+        return target.toURI().toString() to bytes
     }
 
     private fun findPublished(relativePath: String, displayName: String): Uri? {

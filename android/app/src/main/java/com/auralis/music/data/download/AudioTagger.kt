@@ -62,7 +62,8 @@ enum class AudioContainer(val extension: String, val mimeType: String) {
 
     /** WebM has no tags players read, so its Opus packets move to Ogg untouched. */
     WEBM_OPUS("ogg", "audio/ogg"),
-    MP3("mp3", "audio/mpeg")
+    MP3("mp3", "audio/mpeg"),
+    FLAC("flac", "audio/flac")
 }
 
 /** Timed LRC when the source has line times; word timing flattens to lines, which is all other players read. */
@@ -85,6 +86,7 @@ object AudioTagger {
         val first = head[0].toInt() and 0xFF
         val second = head[1].toInt() and 0xFF
         return when {
+            String(head, 0, 4, Charsets.US_ASCII) == "fLaC" -> AudioContainer.FLAC
             String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> AudioContainer.MP4
             first == 0x1A && second == 0x45 && head[2].toInt() and 0xFF == 0xDF && head[3].toInt() and 0xFF == 0xA3 ->
                 AudioContainer.WEBM_OPUS
@@ -101,6 +103,7 @@ object AudioTagger {
             AudioContainer.MP4 -> Mp4Tagger.write(source, tags, target)
             AudioContainer.WEBM_OPUS -> OggOpusRemuxer.write(source, tags, target)
             AudioContainer.MP3 -> Id3Tagger.write(source, tags, target)
+            AudioContainer.FLAC -> FlacTagger.write(source, tags, target)
         }
     }
 
@@ -115,6 +118,101 @@ object AudioTagger {
 
 private fun bigEndian(size: Int): ByteBuffer = ByteBuffer.allocate(size).order(ByteOrder.BIG_ENDIAN)
 private fun int32(value: Int): ByteArray = bigEndian(4).putInt(value).array()
+
+/** Rewrites FLAC metadata while copying its compressed audio frames without re-encoding. */
+private object FlacTagger {
+    private const val STREAMINFO = 0
+    private const val VORBIS_COMMENT = 4
+    private const val PICTURE = 6
+    private const val MAX_METADATA_SIZE = 0xFFFFFF
+
+    fun write(source: File, tags: AudioTags, target: File) {
+        RandomAccessFile(source, "r").use { input ->
+            val marker = ByteArray(4).also(input::readFully)
+            check(marker.toString(Charsets.US_ASCII) == "fLaC") { "Invalid FLAC marker" }
+            BufferedOutputStream(FileOutputStream(target), COPY_BUFFER).use { output ->
+                output.write(marker)
+                var first = true
+                var last = false
+                while (!last) {
+                    val header = input.readUnsignedByte()
+                    val type = header and 0x7F
+                    last = header and 0x80 != 0
+                    val size = (input.readUnsignedByte() shl 16) or
+                        (input.readUnsignedByte() shl 8) or input.readUnsignedByte()
+                    val start = input.filePointer
+                    check(type != 127 && start + size <= input.length()) { "Damaged FLAC metadata" }
+                    check(if (first) type == STREAMINFO && size == 34 else type != STREAMINFO) {
+                        "Invalid FLAC STREAMINFO"
+                    }
+                    first = false
+                    // Replace previous comments and pictures with the user's chosen metadata.
+                    if (type != VORBIS_COMMENT && type != PICTURE) {
+                        writeHeader(output, type, size, last = false)
+                        copyRange(input, start, size.toLong(), output)
+                    }
+                    input.seek(start + size)
+                }
+
+                val audioStart = input.filePointer
+                check(audioStart < input.length()) { "FLAC has no audio frames" }
+                val comments = comments(tags)
+                writeHeader(output, VORBIS_COMMENT, comments.size, last = tags.cover == null)
+                output.write(comments)
+                tags.cover?.let { image ->
+                    val picture = flacPicture(image)
+                    writeHeader(output, PICTURE, picture.size, last = true)
+                    output.write(picture)
+                }
+                copyRange(input, audioStart, input.length() - audioStart, output)
+            }
+        }
+    }
+
+    private fun writeHeader(output: OutputStream, type: Int, size: Int, last: Boolean) {
+        check(size in 0..MAX_METADATA_SIZE) { "FLAC metadata block is too large" }
+        output.write(type or if (last) 0x80 else 0)
+        output.write(size ushr 16)
+        output.write(size ushr 8)
+        output.write(size)
+    }
+
+    private fun comments(tags: AudioTags): ByteArray {
+        val vendor = "Auralis".toByteArray(Charsets.UTF_8)
+        val fields = listOfNotNull(
+            tags.title?.let { "TITLE=$it" },
+            tags.artist?.let { "ARTIST=$it" },
+            tags.album?.let { "ALBUM=$it" },
+            tags.lyrics?.let { "LYRICS=$it" }
+        ).map { it.toByteArray(Charsets.UTF_8) }
+        return ByteBuffer.allocate(8 + vendor.size + fields.sumOf { 4 + it.size })
+            .order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(vendor.size)
+                put(vendor)
+                putInt(fields.size)
+                fields.forEach { field ->
+                    putInt(field.size)
+                    put(field)
+                }
+            }.array()
+    }
+}
+
+private fun flacPicture(image: ByteArray): ByteArray {
+    val mime = AudioTagger.imageMime(image).toByteArray(Charsets.US_ASCII)
+    return bigEndian(32 + mime.size + image.size).apply {
+        putInt(3) // Front cover
+        putInt(mime.size)
+        put(mime)
+        putInt(0) // description
+        putInt(0) // width, height, depth and palette are optional
+        putInt(0)
+        putInt(0)
+        putInt(0)
+        putInt(image.size)
+        put(image)
+    }.array()
+}
 
 /** iTunes-style tags in moov/udta/meta/ilst, for fragmented YouTube files and plain JioSaavn ones alike. */
 private object Mp4Tagger {
@@ -521,21 +619,6 @@ private class OggOpusWriter(private val out: OutputStream) {
         }.array()
     }
 
-    private fun flacPicture(image: ByteArray): ByteArray {
-        val mime = AudioTagger.imageMime(image).toByteArray(Charsets.US_ASCII)
-        return bigEndian(32 + mime.size + image.size).apply {
-            putInt(FRONT_COVER)
-            putInt(mime.size)
-            put(mime)
-            putInt(0) // description
-            putInt(0) // width, height, depth and palette are optional
-            putInt(0)
-            putInt(0)
-            putInt(0)
-            putInt(image.size)
-            put(image)
-        }.array()
-    }
 
     private companion object {
         const val FLAG_CONTINUED = 0x01
@@ -543,7 +626,6 @@ private class OggOpusWriter(private val out: OutputStream) {
         const val FLAG_LAST = 0x04
         const val MAX_PAGE_SEGMENTS = 255
         const val SAMPLES_PER_PAGE = 48_000
-        const val FRONT_COVER = 3
     }
 }
 

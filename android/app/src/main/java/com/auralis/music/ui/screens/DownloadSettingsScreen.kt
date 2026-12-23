@@ -2,6 +2,7 @@ package com.auralis.music.ui.screens
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.QuestionMark
@@ -32,6 +33,17 @@ fun DownloadSettingsScreen(onDismiss: () -> Unit) {
     val update: (DownloadMetadataChoice) -> Unit = { choice -> scope.launch { dataStore.setChoice(choice) } }
 
     SettingsPage(progressiveBlur = true, title = str(R.string.downloads), onBack = onDismiss) {
+        item(key = "group_quality") {
+            SettingsGroup(str(R.string.audio_quality)) {
+                SettingsSwitchRow(
+                    Icons.Default.HighQuality,
+                    str(R.string.download_prefer_flac),
+                    str(R.string.download_prefer_flac_hint),
+                    settings.preferFlac,
+                    { enabled -> scope.launch { dataStore.setPreferFlac(enabled) } }
+                )
+            }
+        }
         item(key = "group_metadata") {
             SettingsGroup(str(R.string.metadata)) {
                 SettingsSwitchRow(Icons.Default.Image, str(R.string.metadata_cover_artwork), str(R.string.metadata_cover_artwork_hint), settings.choice.coverArt, { update(settings.choice.copy(coverArt = it)) })

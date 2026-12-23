@@ -132,7 +132,9 @@ fun BrowsePages(
                             val visible by androidx.compose.runtime.remember(listState) {
                                 androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex == 0 }
                             }
-                            if (visible && !reducedMotion) {
+                            if (visible && !reducedMotion &&
+                                !com.auralis.music.windows.LocalPageTransition.current.value &&
+                                com.auralis.music.ui.components.LocalInactiveDesktopPage.current?.value != true) {
                                 com.auralis.music.windows.player.rememberArtistMotion(page.page.artist.name)
                             } else null
                         },

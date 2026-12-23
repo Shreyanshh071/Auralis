@@ -95,7 +95,13 @@ object AudioStreamResolver {
         return if (cleanT.isNotBlank() && cleanA.isNotBlank()) "fp:${cleanA}_${cleanT}" else ""
     }
 
+    private var initialized = false
+
+    // Both the player and the application can start first. Only the first successful
+    // setup should populate the caches and schedule background warmup.
+    @Synchronized
     fun init(context: android.content.Context) {
+        if (initialized) return
         try {
             clearCache()
             matchPreferences = context.getSharedPreferences("auralis_recording_matches_v3", android.content.Context.MODE_PRIVATE)
@@ -129,6 +135,7 @@ object AudioStreamResolver {
                     InnerTubePlayerResolver.warmUpPoTokens()
                 } catch (_: Exception) {}
             }
+            initialized = true
         } catch (_: Exception) {}
     }
 

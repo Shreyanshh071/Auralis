@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -1074,13 +1075,19 @@ fun AuralisApp(
             (miniPlayerSurface == com.auralis.music.ui.player.MiniPlayerBackgrounds.Surface.FROSTED),
         com.auralis.music.ui.glass.LocalDockCollapse provides dockCollapse
     ) {
-        val syncPlaylists by viewModelProvider.libraryRepository.getPlaylists().collectAsState(emptyList())
           playlistCreationRequest?.let { request ->
               com.auralis.music.ui.library.PlaylistCreationDialog(viewModelProvider.libraryRepository, playlistSync, request,
                   onCreated = { playlistCreationRequest = null }, onDismiss = { playlistCreationRequest = null })
           }
-        syncPlaylists.firstOrNull { it.id == syncPlaylistId }?.let { playlist ->
-            com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync) { syncPlaylistId = null }
+        syncPlaylistId?.let { id ->
+            key(id) {
+                val selected by remember(viewModelProvider, id) {
+                    viewModelProvider.libraryRepository.getPlaylist(id)
+                }.collectAsState(initial = null)
+                selected?.let { playlist ->
+                    com.auralis.music.ui.library.PlaylistSyncDialog(playlist, playlistSync) { syncPlaylistId = null }
+                }
+            }
         }
         val playerSharedScope = this
         val hazeState = remember { dev.chrisbanes.haze.HazeState() }
@@ -1107,7 +1114,13 @@ fun AuralisApp(
             if (capturePills) hazeSource(pillHazeState, zIndex = zIndex) else this
 
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                // The opaque Classic sheet only exposes the rounded corners at rest.
+                // Resume full drawing on the first pixel of a drag.
+                if (classicPlayerSlide && playerSheetProgress.value >= 1f && isNowPlayingOpen) {
+                    clipRect(bottom = 28.dp.toPx()) { this@drawWithContent.drawContent() }
+                } else drawContent()
+            },
             containerColor = MaterialTheme.dynamicBackground,
             contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1333,6 +1346,11 @@ fun AuralisApp(
                                         }
                                         .drawWithContent { if (pageOnScreen.value) drawContent() }
                                         .graphicsLayer {
+                                            // Rasterize the visible page once for the header, dock and
+                                            // mini player. Each lens samples the same live frame.
+                                            if (recordGlassBackdrop) {
+                                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                                            }
                                             // Read the clock in the layer phase, not composition:
                                             // shelves and lists stay out of every animation frame.
                                             val progress = transitionProgress.value
@@ -2160,7 +2178,9 @@ fun AuralisApp(
             modifier = Modifier.fillMaxSize().hazeSource(state = hazeState, zIndex = 1f).pillSource(1f).then(if (recordGlassBackdrop) Modifier.layerBackdrop(historyGlassBackdrop, glassStyleFrame) else Modifier)
         ) {
             CompositionLocalProvider(LocalBottomChrome provides overlayBottomChrome) {
-                val listeningHistory by viewModelProvider.historyRepository.getHistory().collectAsState(initial = emptyList())
+                val listeningHistory by remember(viewModelProvider) {
+                    viewModelProvider.historyRepository.getHistory()
+                }.collectAsState(initial = emptyList())
                 com.auralis.music.ui.history.HistorySheet(
                     history = listeningHistory,
                     currentTrack = playerUiState.currentTrack ?: audioPlayerTrack,
@@ -2426,7 +2446,14 @@ fun AuralisApp(
                                 modifier = Modifier.fillMaxSize()
                                     .background(MaterialTheme.dynamicBackground)
                                     .then(playerBackgroundGlass?.let { Modifier.layerBackdrop(it) } ?: Modifier)
-                                    .hazeSource(state = playerBackdropHazeState, zIndex = 0f),
+                                    .hazeSource(state = playerBackdropHazeState, zIndex = 0f)
+                                    .graphicsLayer {
+                                        // The controls sample the same background that is on screen.
+                                        // Cache the paused loop and its blur together until either changes.
+                                        if (com.auralis.music.ui.player.CanvasBackdrop.panelOpen) {
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                                        }
+                                    },
                                 isMiniPlayer = false,
                                 isPlaying = playerUiState.isPlaying,
                                 canvasTrack = currentTrack.takeIf { playerCanvasArmed },

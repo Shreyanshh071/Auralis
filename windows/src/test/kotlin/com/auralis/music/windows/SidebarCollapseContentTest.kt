@@ -18,6 +18,34 @@ import java.io.File
 import kotlin.test.*
 
 class SidebarCollapseContentTest {
+    @Test fun lateQueueRestoreOpensAtFullWidthWhileNewPlaybackAnimates() {
+        for (initialSession in listOf(0L, 1L)) {
+            var session by mutableStateOf(initialSession)
+            var visible by mutableStateOf(false)
+            lateinit var width: SidebarWidth
+            val scene = ImageComposeScene(500, 200, coroutineContext = Dispatchers.Unconfined) {
+                width = nowPlayingSidebarWidth(if (visible) 340.dp else 0.dp, 500, false, if (visible) session else 0L)
+                Box(Modifier.panelWidth(width).fillMaxHeight())
+            }
+            try {
+                scene.render(0L).close()
+                visible = true
+                scene.render(16_666_667L).close()
+                assertEquals(if (session == 0L) 340.dp else 0.dp, width.value)
+                if (session == 0L) {
+                    width.startDrag(280.dp)
+                    width.dragBy((-20).dp, 280.dp, 400.dp)
+                    session = 1L
+                    scene.render(33_333_334L).close()
+                    assertTrue(width.dragging)
+                    assertEquals(320.dp, width.value)
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun dragCanReachTheRailAndReopenIt() {
         for ((compact, minimum, expanded) in listOf(Triple(64, 180, 232), Triple(40, 280, 340))) {
             val width = SidebarWidth(expanded.dp)

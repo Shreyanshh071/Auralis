@@ -107,9 +107,14 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun getAllPlaylistsFlow(): Flow<List<PlaylistEntity>>
 
-    @Transaction
-    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
-    fun getAllPlaylistsWithTracksFlow(): Flow<List<PlaylistWithTracksTuple>>
+    // Keep empty playlists and repeated tracks at distinct positions in one snapshot.
+    @Query("""
+        SELECT p.*, t.* FROM playlists AS p
+        LEFT JOIN playlist_tracks AS link ON link.playlistId = p.id
+        LEFT JOIN tracks AS t ON t.id = link.trackId
+        ORDER BY p.createdAt DESC, p.rowid, link.position
+    """)
+    fun getAllPlaylistsWithTracksFlow(): Flow<Map<PlaylistEntity, List<TrackEntity>>>
 
     @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
     fun getPlaylistEntityFlow(playlistId: String): Flow<PlaylistEntity?>

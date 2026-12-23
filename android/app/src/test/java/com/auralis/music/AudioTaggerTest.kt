@@ -98,6 +98,37 @@ class AudioTaggerTest {
         assertEquals(AudioContainer.MP3, AudioTagger.detect(file("ID3".toByteArray() + ByteArray(12))))
     }
 
+    @Test fun flacTagsPreserveStreamInfoAndAudioFrames() {
+        val info = ByteArray(34) { it.toByte() }
+        val stale = "OLD-COMMENT".toByteArray()
+        val cover = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+        val original = file("fLaC".toByteArray() + byteArrayOf(0, 0, 0, 34) + info +
+            byteArrayOf(0x84.toByte(), 0, 0, stale.size.toByte()) + stale + audio)
+        assertEquals(AudioContainer.FLAC, AudioTagger.detect(original))
+
+        val result = tagged(original, AudioContainer.FLAC, tags.copy(cover = cover))
+        assertArrayEquals(info, result.copyOfRange(8, 42))
+        assertEquals(4, result[42].toInt())
+        val commentSize = (result[43].toInt() and 255) * 65536 +
+            (result[44].toInt() and 255) * 256 + (result[45].toInt() and 255)
+        val comments = ByteBuffer.wrap(result, 46, commentSize).order(ByteOrder.LITTLE_ENDIAN)
+        val vendorLength = comments.int
+        val vendor = ByteArray(vendorLength).also(comments::get)
+        assertEquals("Auralis", vendor.toString(Charsets.UTF_8))
+        val fields = (0 until comments.int).map {
+            ByteArray(comments.int).also(comments::get).toString(Charsets.UTF_8)
+        }
+        assertEquals(listOf("TITLE=Like Him", "ARTIST=Tyler", "ALBUM=Chromakopia", "LYRICS=[00:01.00]hello"), fields)
+        assertEquals(0x86, result[46 + commentSize].toInt() and 255)
+        assertEquals(-1, result.indexOf("OLD-COMMENT"))
+        assertArrayEquals(audio, result.takeLast(audio.size).toByteArray())
+
+        val basic = tagged(original, AudioContainer.FLAC, tags.copy(cover = null, lyrics = null))
+        assertEquals(0x84, basic[42].toInt() and 255)
+        assertEquals(-1, basic.indexOf("LYRICS="))
+        assertArrayEquals(audio, basic.takeLast(audio.size).toByteArray())
+    }
+
     @Test fun `raw AAC has nowhere to keep tags`() {
         assertNull(AudioTagger.detect(file(byteArrayOf(0xFF.toByte(), 0xF1.toByte()) + ByteArray(12))))
     }

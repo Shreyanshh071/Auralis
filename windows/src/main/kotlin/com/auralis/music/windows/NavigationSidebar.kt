@@ -51,7 +51,8 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
     Column(modifier.fillMaxSize().background(colours.surface)
         .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_LEFT, strength = 0.85f, cornerRadius = 12.dp)
         .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.Start) {
             if (!collapsed) {
                 AuralisThemedWordmark(
                     text = desktopText("Auralis"),
@@ -122,41 +123,47 @@ private fun NavigationSidebarItem(
         label = "navItemIndicatorAlpha"
     )
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
             .clip(shape)
             .background(bgColor)
             .hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.CenterStart
     ) {
         Box(
             Modifier
+                .padding(start = if (collapsed) 4.dp else 10.dp)
                 .width(3.dp)
                 .height(accentHeight)
                 .graphicsLayer { alpha = accentAlpha }
                 .clip(RoundedCornerShape(50))
                 .background(colours.primary)
         )
-        Icon(
-            imageVector = page.icon,
-            contentDescription = page.label,
-            modifier = Modifier.size(20.dp),
-            tint = contentColor
-        )
-        if (!collapsed) {
-            Text(
-                text = page.label,
-                color = contentColor,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = if (collapsed) 0.dp else 23.dp,
+                end = if (collapsed) 0.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = page.icon,
+                contentDescription = page.label,
+                modifier = Modifier.size(20.dp),
+                tint = contentColor
             )
+            if (!collapsed) {
+                Text(
+                    text = page.label,
+                    color = contentColor,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

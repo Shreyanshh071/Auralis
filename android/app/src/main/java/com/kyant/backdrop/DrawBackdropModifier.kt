@@ -283,7 +283,9 @@ private class DrawBackdropNode(
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
         clip = true
         shape = shapeProvider.shape
-        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+        // The sampled layer already owns the RenderEffect. Let the outline clip
+        // the surface without allocating another full-resolution target per pill.
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
     }
 
     private var layoutCoordinates: LayoutCoordinates? by mutableStateOf(null, neverEqualPolicy())
@@ -430,7 +432,8 @@ private class DrawBackdropNode(
 
     override fun onAttach() {
         val graphicsContext = requireGraphicsContext()
-        graphicsLayer = graphicsContext.createGraphicsLayer()
+        // Bound scene playback to the sampled region, including blur padding.
+        graphicsLayer = graphicsContext.createGraphicsLayer().apply { clip = true }
 
         observeEffects()
     }
