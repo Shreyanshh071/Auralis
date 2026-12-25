@@ -328,4 +328,15 @@ class DesktopSystemTrayTest {
             }
         }
     }
+
+    @Test fun nativeTrayTitleShowsOnlySongNameWithinLimit() {
+        assertEquals("Nothing playing", formatNativeTrayTitle(null))
+        assertEquals("Nothing playing", formatNativeTrayTitle("   "))
+        assertEquals("Othaiyadi Pathayila", formatNativeTrayTitle("Othaiyadi Pathayila"))
+        assertEquals("Short  Title".replace("  ", " "), formatNativeTrayTitle("  Short   Title  "))
+        val longTitle = "A Very Long Song Title That Would Stretch The Menu Bar"
+        val formatted = formatNativeTrayTitle(longTitle)
+        assertTrue(formatted.length <= MAX_NATIVE_TRAY_TITLE_LENGTH, formatted)
+        assertTrue(formatted.endsWith("…"), formatted)
+    }
 }

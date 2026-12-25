@@ -114,7 +114,7 @@ internal class DesktopSystemTray(
             }
             state = latest
             val hasTrack = state.track != null
-            title.label = state.track?.let { "${it.title} · ${it.artist}" } ?: "Nothing playing"
+            title.label = formatNativeTrayTitle(state.track?.title)
             play.label = if (state.playing) "Pause" else "Play"
             play.isEnabled = hasTrack
             previous.isEnabled = hasTrack
@@ -208,3 +208,13 @@ internal class SongNotificationTracker(initialTrackId: String?) {
 }
 
 internal fun shouldCloseToTray(enabled: Boolean, trayAvailable: Boolean) = enabled && trayAvailable
+
+internal const val MAX_NATIVE_TRAY_TITLE_LENGTH = 28
+
+/** Song name only, capped so long titles never stretch the macOS menu bar popup. */
+internal fun formatNativeTrayTitle(title: String?, maxLength: Int = MAX_NATIVE_TRAY_TITLE_LENGTH): String {
+    val clean = title?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+    if (clean.isEmpty()) return "Nothing playing"
+    if (clean.length <= maxLength) return clean
+    return clean.take((maxLength - 1).coerceAtLeast(1)).trimEnd() + "…"
+}
