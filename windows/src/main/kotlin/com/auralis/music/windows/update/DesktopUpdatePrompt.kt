@@ -19,7 +19,9 @@ internal fun updateStatusText(state: DesktopUpdater.State, platform: ReleasePlat
     is DesktopUpdater.State.UpToDate -> desktopText("You are running the latest release (%1\$s).", "${platform.label} ${state.installed}")
     is DesktopUpdater.State.Available -> desktopText("Published release: %1\$s · Installed: %2\$s",
         "${platform.label} ${state.release.displayVersion}", "${platform.label} ${com.auralis.music.windows.settings.DesktopReleaseCheck.version}")
-    is DesktopUpdater.State.Downloading -> desktopText("Downloading Auralis %1\$s… %2\$s",
+    is DesktopUpdater.State.Downloading -> if (platform == ReleasePlatform.MACOS && state.total <= 0L)
+        desktopText("Fetching Auralis %1\$s via Homebrew…", state.release.displayVersion)
+    else desktopText("Downloading Auralis %1\$s… %2\$s",
         state.release.displayVersion, "${if (state.total > 0) state.bytes * 100 / state.total else 0}%")
     is DesktopUpdater.State.Ready -> desktopText("Auralis %1\$s is ready. Restart Auralis to update.", state.release.displayVersion)
     // Carries versions, file names and installer codes: not catalog copy.
@@ -67,8 +69,11 @@ internal fun DesktopUpdatePrompt() {
                     ready != null -> updateStatusText(ready)
                     downloading != null -> updateStatusText(downloading)
                     available != null && failed != null -> failed.message
-                    available != null -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
-                        "Download the new version from its release page." else "Download the installer from its release page.")
+                    available != null -> desktopText(when {
+                        DesktopUpdater.platform != ReleasePlatform.MACOS -> "Download the installer from its release page."
+                        DesktopUpdater.homebrewMissing -> "Automatic macOS updates use Homebrew to avoid Gatekeeper warnings. Install Homebrew, then check again."
+                        else -> "Open the Homebrew tap to update Auralis."
+                    })
                     else -> failedReport?.message.orEmpty()
                 }
                 if (detail.isNotEmpty()) Text(detail)
@@ -90,11 +95,23 @@ internal fun DesktopUpdatePrompt() {
                 ready != null -> Button({ scope.launch { error = DesktopUpdater.restartToUpdate() } }, enabled = !restarting) {
                     Text(desktopText(if (restarting) "Restarting…" else "Restart to update"))
                 }
-                available != null -> Button({
-                    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(available.pageUrl)) }
-                        .onSuccess { dismiss() }
-                        .onFailure { error = it.localizedMessage }
-                }) { Text(desktopText("View release")) }
+                available != null -> {
+                    val url = when {
+                        DesktopUpdater.homebrewMissing -> MacCaskUpdate.HOMEBREW_URL
+                        DesktopUpdater.platform == ReleasePlatform.MACOS -> MacCaskUpdate.TAP_PAGE_URL
+                        else -> available.pageUrl
+                    }
+                    val label = when {
+                        DesktopUpdater.homebrewMissing -> "Get Homebrew"
+                        DesktopUpdater.platform == ReleasePlatform.MACOS -> "Open Homebrew tap"
+                        else -> "View release"
+                    }
+                    Button({
+                        runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+                            .onSuccess { dismiss() }
+                            .onFailure { error = it.localizedMessage }
+                    }) { Text(desktopText(label)) }
+                }
                 downloading != null -> TextButton(dismiss) { Text(desktopText("Later")) }
                 else -> TextButton(dismiss) { Text(desktopText("OK")) }
             }

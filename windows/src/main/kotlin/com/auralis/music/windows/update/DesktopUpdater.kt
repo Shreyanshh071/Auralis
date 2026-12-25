@@ -42,7 +42,7 @@ internal object DesktopUpdater {
         /** Newer, but this copy can't install it itself: a link to the release. */
         data class Available(val release: DesktopRelease) : State
         data class Downloading(val release: DesktopRelease, val bytes: Long, val total: Long) : State
-        data class Ready(val release: DesktopRelease, val file: File, val sha256: String) : State
+        data class Ready(val release: DesktopRelease, val file: File?, val sha256: String) : State
         data class Failed(val message: String) : State
     }
 
@@ -74,6 +74,8 @@ internal object DesktopUpdater {
     val canInstall: Boolean get() = installer != null
     /** A Mac copy run from its disk image (or translocated) could update itself once moved to Applications. */
     val suggestMoveToApplications: Boolean by lazy { platform == ReleasePlatform.MACOS && installer == null && MacUpdateInstall.runsFromReadOnlyCopy() }
+    /** macOS updates run exclusively via Homebrew cask; true when Homebrew isn't installed on this Mac. */
+    val homebrewMissing: Boolean get() = platform == ReleasePlatform.MACOS && !suggestMoveToApplications && MacCaskUpdate.findBrew() == null
     /** An install the helper may still be running; the next start reads them. */
     private val pendingInstallFiles = setOf(WindowsUpdateInstall.RECORD, WindowsUpdateInstall.RESULT)
 
@@ -152,7 +154,9 @@ internal object DesktopUpdater {
     private suspend fun runCheck(): State {
         val feed = UpdateFeed.fromSystem()
         if (feed.overridden) Log.i(TAG, "Reading the overridden update feed ${feed.url}")
-        val downloader = UpdateDownloader(com.auralis.music.data.network.NetworkClientProvider.okHttpClient, feed.policy, updatesDirectory)
+        val client = com.auralis.music.data.network.NetworkClientProvider.okHttpClient
+        val downloader = UpdateDownloader(client, feed.policy, updatesDirectory)
+        if (platform == ReleasePlatform.MACOS) return runMacCaskCheck(client, feed, downloader)
         val latest = DesktopReleases.latest(downloader.fetchFeed(feed.url), platform, false)
         mutableLatestRelease.value = latest
         val release = DesktopReleases.newerThan(latest, installed)
@@ -177,6 +181,39 @@ internal object DesktopUpdater {
         return State.Ready(release, file, sha256)
     }
 
+    private suspend fun runMacCaskCheck(
+        client: okhttp3.OkHttpClient,
+        feed: UpdateFeed,
+        downloader: UpdateDownloader,
+    ): State {
+        val cask = MacCaskUpdate.fetchCask(client, feed)
+        val latest = runCatching {
+            val releases = downloader.fetchFeed(feed.url)
+            MacCaskUpdate.enrichFromReleases(releases, cask)
+        }.getOrElse {
+            Log.w(TAG, "Couldn't load macOS release notes (continuing with cask metadata): ${it.message}")
+            MacCaskUpdate.toDesktopRelease(cask)
+        }
+        mutableLatestRelease.value = latest
+        val release = DesktopReleases.newerThan(latest, installed)
+        if (release == null) {
+            Log.i(TAG, "No newer macOS Homebrew cask release than $installed (cask: ${cask.displayVersion})")
+            downloader.cleanup(keep = pendingInstallFiles)
+            return State.UpToDate(installed)
+        }
+        val caskInstaller = installer as? MacCaskInstaller
+        if (caskInstaller == null) {
+            Log.i(TAG, "macOS Homebrew cask ${release.displayVersion} is available (auto-install unavailable)")
+            return State.Available(release)
+        }
+        mutableState.value = State.Downloading(release, 0, 0)
+        val keep = pendingInstallFiles + MacCaskUpdate.brewLogFile(updatesDirectory, release.displayVersion).name
+        downloader.cleanup(keep = keep)
+        MacCaskUpdate.syncTapAndFetch(caskInstaller.brew, release.displayVersion).getOrThrow()
+        Log.i(TAG, "Prepared Homebrew cask ${MacCaskUpdate.CASK_TOKEN} ${release.displayVersion}")
+        return State.Ready(release, file = null, sha256 = cask.sha256)
+    }
+
     fun hidePrompt() {
         mutablePromptHidden.value = true
         mutableReport.value = null
@@ -195,15 +232,20 @@ internal object DesktopUpdater {
         if (mutableRestarting.value) return@withContext null
         mutableRestarting.value = true
         try {
-            if (!UpdateDownloader.matches(ready.file, ready.release.installer.size, ready.sha256)) {
-                ready.file.delete()
-                val message = "${ready.file.name} changed after it was verified, so Auralis won't install it."
-                Log.w(TAG, message)
-                mutableState.value = State.Failed(message)
-                return@withContext message
+            val file = ready.file
+            if (installer !is MacCaskInstaller) {
+                if (file == null || !UpdateDownloader.matches(file, ready.release.installer.size, ready.sha256)) {
+                    file?.delete()
+                    val name = file?.name ?: ready.release.installer.name
+                    val message = "$name changed after it was verified, so Auralis won't install it."
+                    Log.w(TAG, message)
+                    mutableState.value = State.Failed(message)
+                    return@withContext message
+                }
             }
-            installer.start(ready.file, ready.release.displayVersion, installed)
-            Log.i(TAG, "Restarting to install ${ready.file.name} over $installed")
+            installer.start(file, ready.release.displayVersion, installed)
+            val label = file?.name ?: "${MacCaskUpdate.CASK_TOKEN} ${ready.release.displayVersion}"
+            Log.i(TAG, "Restarting to install $label over $installed")
             withContext(Dispatchers.Main) { close() }
             null
         } catch (e: CancellationException) {

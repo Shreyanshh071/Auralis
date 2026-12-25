@@ -75,6 +75,7 @@ import com.auralis.music.ui.i18n.desktopText
 import com.auralis.music.windows.search.DesktopArtwork
 import com.auralis.music.windows.update.DesktopRelease
 import com.auralis.music.windows.update.DesktopUpdater
+import com.auralis.music.windows.update.MacCaskUpdate
 import com.auralis.music.windows.update.ReleasePlatform
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -361,7 +362,17 @@ internal fun UpdatesPane() {
                 DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> FilledAction(desktopText("Checking…"), enabled = false) {}
                 is DesktopUpdater.State.UpToDate, is DesktopUpdater.State.Failed -> FilledAction(desktopText("Check again"), onClick = check)
                 is DesktopUpdater.State.Available -> {
-                    FilledAction(desktopText("Open release page")) { openUrl(s.release.pageUrl) }
+                    val url = when {
+                        DesktopUpdater.homebrewMissing -> MacCaskUpdate.HOMEBREW_URL
+                        DesktopUpdater.platform == ReleasePlatform.MACOS -> MacCaskUpdate.TAP_PAGE_URL
+                        else -> s.release.pageUrl
+                    }
+                    val label = when {
+                        DesktopUpdater.homebrewMissing -> "Get Homebrew"
+                        DesktopUpdater.platform == ReleasePlatform.MACOS -> "Open Homebrew tap"
+                        else -> "Open release page"
+                    }
+                    FilledAction(desktopText(label)) { openUrl(url) }
                     OutlinedAction(desktopText("Later")) { DesktopUpdater.hidePrompt() }
                 }
                 is DesktopUpdater.State.Downloading -> Unit
@@ -396,11 +407,18 @@ internal fun UpdatesPane() {
                                 DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> desktopText("Please wait while we check for the latest features.")
                                 is DesktopUpdater.State.UpToDate -> desktopText("You're on the latest version, v%1\$s.", s.installed)
                                 is DesktopUpdater.State.Failed -> s.message
-                                is DesktopUpdater.State.Available -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
-                                    "This copy can't update itself. Download the new version from the release page."
-                                    else "This copy can't update itself. Download the installer from the release page.")
-                                is DesktopUpdater.State.Downloading -> desktopText("Auralis downloads it in the background. Keep listening.")
-                                is DesktopUpdater.State.Ready -> desktopText("Downloaded. Restart Auralis to finish updating.")
+                                is DesktopUpdater.State.Available -> desktopText(when {
+                                    DesktopUpdater.platform != ReleasePlatform.MACOS -> "This copy can't update itself. Download the installer from the release page."
+                                    DesktopUpdater.suggestMoveToApplications -> "Move Auralis to Applications to update automatically via Homebrew."
+                                    DesktopUpdater.homebrewMissing -> "Automatic updates on macOS use Homebrew to avoid Gatekeeper warnings. Install Homebrew, then check again."
+                                    else -> "This copy can't update itself automatically. Update it from the Homebrew tap."
+                                })
+                                is DesktopUpdater.State.Downloading -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
+                                    "Homebrew downloads and verifies it in the background. Keep listening."
+                                else "Auralis downloads it in the background. Keep listening.")
+                                is DesktopUpdater.State.Ready -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
+                                    "Ready via Homebrew. Restart Auralis to finish updating."
+                                else "Downloaded. Restart Auralis to finish updating.")
                             },
                             color = muted, fontSize = 13.5.sp, lineHeight = 19.sp
                         )
@@ -423,14 +441,17 @@ internal fun UpdatesPane() {
             }
             val download = update as? DesktopUpdater.State.Downloading
             if (checking || download != null) {
-                val fraction = download?.let { if (it.total > 0) (it.bytes.toFloat() / it.total).coerceIn(0f, 1f) else 0f }
+                val fraction = download?.takeIf { it.total > 0 }?.let { (it.bytes.toFloat() / it.total).coerceIn(0f, 1f) }
                 Spacer(Modifier.height(20.dp))
                 WavyUpdateProgress(progress = fraction, color = primary)
                 if (download != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (download.bytes == 0L) desktopText("Starting download…")
-                        else desktopText("Downloading update · %1\$s%%", ((fraction ?: 0f) * 100).toInt().toString()),
+                        when {
+                            DesktopUpdater.platform == ReleasePlatform.MACOS && download.total <= 0L -> desktopText("Fetching update via Homebrew…")
+                            download.bytes == 0L -> desktopText("Starting download…")
+                            else -> desktopText("Downloading update · %1\$s%%", ((fraction ?: 0f) * 100).toInt().toString())
+                        },
                         color = muted, fontSize = 12.5.sp
                     )
                 }
