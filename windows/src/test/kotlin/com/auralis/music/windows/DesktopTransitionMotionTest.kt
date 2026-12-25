@@ -37,6 +37,36 @@ import kotlin.test.assertTrue
 
 class DesktopTransitionMotionTest {
     @Test
+    fun cardExpansionKeepsPaceAtTwentyFiveFramesPerSecondInBothDirections() {
+        var detail by mutableStateOf(false)
+        val expansion = CardExpansion()
+        var moving = false
+        val scene = ImageComposeScene(480, 260, coroutineContext = Dispatchers.Unconfined) {
+            PageHost(detail, { _, to -> if (to) PageMotion.Forward else PageMotion.Back },
+                false, Modifier.fillMaxSize(), keepAlive = { true }, cardExpansion = expansion,
+                onTransitioning = { moving = it }) {
+                Box(Modifier.fillMaxSize())
+            }
+        }
+        try {
+            var time = 0L
+            fun frame() {
+                time += 40_000_000L
+                scene.render(time).close()
+            }
+            frame()
+            expansion.open(Rect(30f, 100f, 150f, 160f))
+            for (target in listOf(true, false)) {
+                detail = target
+                repeat(3) { frame() }
+                assertTrue(moving)
+                repeat(8) { frame() }
+                assertFalse(moving, "A 300 ms transition should finish within 11 frames including setup")
+            }
+        } finally { scene.close() }
+    }
+
+    @Test
     fun overlappingMenusReleaseOnlyTheirOwnPauseOnCancellation() = runBlocking {
         val gate = TransientVisualsGate()
         val first = launch(start = CoroutineStart.UNDISPATCHED) {

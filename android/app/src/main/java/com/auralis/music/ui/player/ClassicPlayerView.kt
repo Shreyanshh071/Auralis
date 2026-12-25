@@ -2667,16 +2667,6 @@ internal fun ClassicQueueContent(
         }
     }
 
-    LaunchedEffect(queueListState) {
-        snapshotFlow { queueListState.firstVisibleItemIndex to queueListState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                if (index == 0 && offset == 0 && !queueControlsVisible) {
-                    queueControlsVisible = true
-                    notifyControlsVisibility(true)
-                }
-            }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2800,7 +2790,12 @@ internal fun ClassicQueueContent(
                     // top 22%), and stay hidden beneath it. Without this the panel's feathered
                     // edges showed crisp rows over the seek bar and under the volume slider.
                     // Placed before hazeSource so the panel still blurs the unmasked rows.
-                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .graphicsLayer {
+                        // Only the visible feather mask needs an isolated destination.
+                        compositingStrategy = if (queueControlsReveal > 0.001f && queueControlsHeightPx > 0) {
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        } else androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
                     .drawWithContent {
                         drawContent()
                         val panelHeight = queueControlsHeightPx.toFloat()
@@ -3123,6 +3118,7 @@ internal fun ClassicQueueContent(
                                 Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                                     ArtworkCard(
                                         url = item.thumbnail,
+                                        sizeToConstraints = true,
                                         modifier = Modifier.fillMaxSize(),
                                         cornerRadius = queueArtworkCorner,
                                         contentDescription = item.title
@@ -3308,7 +3304,7 @@ internal fun ClassicQueueContent(
                                 ) {
                                     blurEnabled = true
                                     canDrawArea = { true }
-                                    inputScale = dev.chrisbanes.haze.HazeInputScale.Auto
+                                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(0.25f)
                                     mask = Brush.verticalGradient(
                                         0.00f to Color.Transparent,
                                         0.22f to Color.Black,

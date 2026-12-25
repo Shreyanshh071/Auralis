@@ -107,7 +107,7 @@ internal fun <T : Any> PageHost(
                 val remaining = kotlin.math.abs(end - transition.progress.value)
                 val duration = when {
                     transition.card?.anchor?.playlist != null -> 310
-                    transition.card != null -> 350
+                    transition.card != null -> 300
                     transition.motion == PageMotion.Switch -> 290
                     else -> 320
                 }
@@ -116,7 +116,8 @@ internal fun <T : Any> PageHost(
                 runDesktopTransition(highRefresh, limitFrameGaps = true,
                     maxFrameNanos = when {
                         transition.card?.anchor?.playlist != null -> 22_000_000L
-                        transition.card != null -> 19_000_000L
+                        // Follow 20–50 fps displays in real time, still bounding isolated stalls.
+                        transition.card != null -> 50_000_000L
                         else -> 33_333_334L
                     }) {
                     transition.progress.animateTo(end, spec)
@@ -303,7 +304,11 @@ private class PageChange(val from: Any, val to: Any, val motion: PageMotion, val
             val destination = if (incoming) to else from
             return if (destination == card.to) {
                 if (incoming) (t * 5f).coerceAtMost(1f) else ((1f - t) * 5f).coerceAtMost(1f)
-            } else if (incoming) t else 1f - t
+            } else {
+                // Stop replaying Home's full display list once the expanding card dominates.
+                val reveal = if (incoming) 1f - t else t
+                1f - smoothFade(reveal, 0f, .68f)
+            }
         }
         val phase = if (incoming) (progress.value - Handoff) / (1f - Handoff)
             else 1f - progress.value / Handoff

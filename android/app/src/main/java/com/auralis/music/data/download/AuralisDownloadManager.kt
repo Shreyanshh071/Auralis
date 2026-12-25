@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import com.auralis.music.data.network.AudioStreamResolver
@@ -28,6 +29,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import com.auralis.music.data.datastore.DownloadMetadataDataStore
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,7 +68,7 @@ object AuralisDownloadManager {
 
     private val httpClient = OkHttpClient.Builder().proxyAuthenticator(com.auralis.music.data.network.ContentProxy.authenticator)
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
@@ -95,6 +98,8 @@ object AuralisDownloadManager {
     private val blockedIds = mutableSetOf<String>()
     private var clearingDownloads = false
     private val transferSlots = Semaphore(2)
+    // Download-only cooldown; playback and the saved lossless preference are untouched.
+    @Volatile private var slowLosslessUntilMs = 0L
     private val initialized = CompletableDeferred<Unit>()
     @Volatile private var store: DownloadStore? = null
     private val _playlistDownloads = MutableStateFlow<Map<String, PlaylistDownloadState>>(emptyMap())
@@ -348,7 +353,9 @@ object AuralisDownloadManager {
             var ageRestricted = false
             var signedInStreamTried = false
 
-            val cachedLossless = AudioStreamResolver.completeLosslessStream(ctx, track.id, mappedId ?: track.id)
+            val preferFlac = DownloadMetadataDataStore(ctx).settingsFlow.first().preferFlac
+            val cachedLossless = if (!preferFlac) null else
+                AudioStreamResolver.completeLosslessStream(ctx, track.id, mappedId ?: track.id)
                 ?.takeIf { it.format.equals("FLAC", ignoreCase = true) }
             val cachedKey = cachedLossless?.let {
                 AudioStreamResolver.completeLosslessKey(ctx, it.url, track.id, mappedId ?: track.id)
@@ -356,14 +363,14 @@ object AuralisDownloadManager {
             stage = "transfer"
             var losslessDownloaded = cachedLossless != null && cachedKey != null &&
                 SongCache.copyCompleteTrack(ctx, cachedLossless.url, cachedKey, temporary) && hasFlacSignature(temporary)
-            if (!losslessDownloaded) {
+            if (preferFlac && !losslessDownloaded && SystemClock.elapsedRealtime() >= slowLosslessUntilMs) {
                 val lossless = withTimeoutOrNull(20_000L) {
                     AudioStreamResolver.resolveLosslessSource(
                         ctx, track.id, mappedId, track.title, track.artist, track.duration
                     )
                 }
                 if (lossless?.format.equals("FLAC", ignoreCase = true) && lossless != null) {
-                    losslessDownloaded = downloadStreamBytes(lossless.url, temporary, track.id, lossless.headers) &&
+                    losslessDownloaded = downloadStreamBytes(lossless.url, temporary, track.id, lossless.headers, lossless = true) &&
                         hasFlacSignature(temporary)
                 }
             }
@@ -559,7 +566,8 @@ object AuralisDownloadManager {
         streamUrl: String,
         tempFile: File,
         trackId: String,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String> = emptyMap(),
+        lossless: Boolean = false
     ): Boolean {
         val userAgents = listOf(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -567,8 +575,11 @@ object AuralisDownloadManager {
             "Auralis/2.1.0 (Android; ExoPlayer)"
         )
 
+        val deadline = SystemClock.elapsedRealtime() + DownloadTransferPolicy.sourceBudgetMs(lossless)
         for (ua in userAgents) {
             currentCoroutineContext().ensureActive()
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0) return false
             try {
                 if (tempFile.exists()) tempFile.delete()
 
@@ -581,12 +592,21 @@ object AuralisDownloadManager {
                     .apply { headers.forEach { (name, value) -> header(name, value) } }
                     .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                val call = httpClient.newCall(request)
+                call.timeout().timeout(remaining, TimeUnit.MILLISECONDS)
+                call.execute().use { response ->
+                    if (lossless && ua == userAgents.first() && downloadFlacRanges(
+                            httpClient, request, response, tempFile, deadline - SystemClock.elapsedRealtime()
+                        ) { fraction ->
+                            _activeDownloads.update { it + (trackId to (0.15f + 0.80f * fraction)) }
+                        }) return true
                     if ((response.isSuccessful || response.code == 206) && response.body != null) {
                         val body = response.body!!
                         val expectedBytes = body.contentLength()
                         val contentLength = expectedBytes.coerceAtLeast(1L)
                         var bytesReadTotal = 0L
+                        val transferStarted = SystemClock.elapsedRealtime()
+                        _activeDownloads.update { it + (trackId to 0.15f) }
 
                         body.byteStream().use { input ->
                             FileOutputStream(tempFile).use { output ->
@@ -598,6 +618,14 @@ object AuralisDownloadManager {
                                     currentCoroutineContext().ensureActive()
                                     output.write(buffer, 0, bytesRead)
                                     bytesReadTotal += bytesRead
+                                    if (DownloadTransferPolicy.isTooSlow(lossless,
+                                            SystemClock.elapsedRealtime() - transferStarted, bytesReadTotal)) {
+                                        if (lossless) {
+                                            slowLosslessUntilMs = SystemClock.elapsedRealtime() + 5 * 60_000L
+                                        }
+                                        Log.w(TAG, "Audio source is too slow for $trackId; trying the next source")
+                                        return false
+                                    }
 
                                     val now = System.currentTimeMillis()
                                     if (now - lastProgressUpdate > 200) {
@@ -633,6 +661,9 @@ object AuralisDownloadManager {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SlowFlacTransfer) {
+                slowLosslessUntilMs = SystemClock.elapsedRealtime() + 5 * 60_000L
+                return false
             } catch (e: Exception) {
                 Log.w(TAG, "Download attempt failed with UA '$ua': ${e.message}")
             }

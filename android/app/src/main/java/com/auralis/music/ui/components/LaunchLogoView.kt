@@ -17,7 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
@@ -34,8 +34,8 @@ import com.auralis.music.ui.i18n.str
 // The splash vector's visible mark occupies about 60% of its padded viewport.
 private const val LaunchMarkFraction = .60f
 
-internal val LocalLaunchHeaderTarget = staticCompositionLocalOf<((Rect, Int) -> Unit)?> { null }
-internal val LocalLaunchHeaderPresented = staticCompositionLocalOf<(() -> Unit)?> { null }
+internal val LocalLaunchHeaderTarget = compositionLocalOf<((Rect, Int) -> Unit)?> { null }
+internal val LocalLaunchHeaderPresented = compositionLocalOf<(() -> Unit)?> { null }
 
 @Composable
 private fun Modifier.launchHeaderTarget(tint: Color): Modifier {
@@ -63,7 +63,7 @@ internal fun LaunchHeaderLogo(tint: Color, modifier: Modifier, acceptsHandoff: B
     }
 }
 
-/** RenderThread draws the mark first; the finished mark covers the first expensive app frame. */
+/** Start the vector on RenderThread before composing the page under the opaque logo. */
 internal class LaunchLogoView(
     context: Context,
     private val onDrawingComplete: (() -> Unit)? = null,
@@ -73,6 +73,7 @@ internal class LaunchLogoView(
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }.getOrDefault(1f)
     },
+    private val onDrawingStarted: (() -> Unit)? = null,
     private val onHeaderHandoff: () -> Unit = {},
     private val onRemoved: () -> Unit
 ) : FrameLayout(context) {
@@ -110,6 +111,7 @@ internal class LaunchLogoView(
     private val removeOverlay = Runnable { (parent as? ViewGroup)?.removeView(this) }
     private val finishDrawing = Runnable { completeDrawing() }
     private val fadeOverlay = Runnable { fadeIfReady() }
+    private val preparePage = Runnable { if (!detached && !finished) onDrawingStarted?.invoke() }
     private val startDrawing = Runnable {
         if (!started && !detached && isAttachedToWindow && isShown) {
             started = true
@@ -120,6 +122,8 @@ internal class LaunchLogoView(
                 postDelayed(finishDrawing, 160L)
             } else {
                 mark.start()
+                // Give the animated vector a frame to submit its RenderThread animation.
+                if (isHardwareAccelerated && onDrawingStarted != null) postOnAnimation(preparePage)
                 // A missing platform callback must show the final mark, never cut off its drawing.
                 postDelayed(finishDrawing, (850L * scale.coerceAtLeast(1f)).toLong() + 1_000L)
             }
@@ -235,6 +239,7 @@ internal class LaunchLogoView(
         cancelStartFrame?.invoke()
         cancelHandoffFrame?.invoke()
         removeCallbacks(startDrawing)
+        removeCallbacks(preparePage)
         removeCallbacks(finishDrawing)
         removeCallbacks(fadeOverlay)
         removeCallbacks(removeOverlay)

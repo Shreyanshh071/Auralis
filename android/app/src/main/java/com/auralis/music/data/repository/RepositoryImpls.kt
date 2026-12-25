@@ -4,7 +4,9 @@ import com.auralis.music.data.datastore.SettingsDataStore
 import com.auralis.music.data.local.dao.*
 import com.auralis.music.data.local.entity.HistoryEntity
 import com.auralis.music.data.local.entity.PlayCountEntity
+import com.auralis.music.data.local.entity.PlaylistEntity
 import com.auralis.music.data.local.entity.PlaylistTrackCrossRef
+import com.auralis.music.data.local.entity.TrackEntity
 import com.auralis.music.data.local.mapper.*
 import com.auralis.music.data.network.ArtworkIdentity
 import com.auralis.music.domain.model.*
@@ -14,6 +16,7 @@ import com.auralis.music.domain.repository.LibraryRepository
 import com.auralis.music.domain.repository.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -92,42 +95,34 @@ class LibraryRepositoryImpl(
         trackDao.setFavorite(track.id, isFavorite, if (isFavorite) System.currentTimeMillis() else null)
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    override fun getPlaylists(): Flow<List<Playlist>> {
-        return playlistDao.getAllPlaylistsWithTracksFlow().map { list ->
-            list.map { tuple ->
-                val orderedTracks = playlistDao.getOrderedTracksForPlaylist(tuple.playlist.id)
-                Playlist(
-                    id = tuple.playlist.id,
-                    title = tuple.playlist.title,
-                    description = tuple.playlist.description,
-                    coverUrl = tuple.playlist.coverUrl,
-                    tracks = orderedTracks.map { it.toDomain() }.filter { it.title.isNotBlank() && (tuple.playlist.id.startsWith("imported:") || !it.title.startsWith("Track ")) },
-                    createdAt = tuple.playlist.createdAt,
-                    isCustom = tuple.playlist.isCustom
-                )
-            }
-        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
-    }
+    override fun getPlaylists(): Flow<List<Playlist>> =
+        playlistDao.getAllPlaylistsWithTracksFlow()
+            .map { playlists -> playlists.map { (playlist, tracks) -> playlist.withTracks(tracks) } }
+            .flowOn(Dispatchers.Default)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun getPlaylist(playlistId: String): Flow<Playlist?> {
         return playlistDao.getPlaylistEntityFlow(playlistId).flatMapLatest { entity ->
             if (entity == null) flowOf(null)
-            else {
-                playlistDao.getOrderedTracksForPlaylistFlow(playlistId).map { trackEntities ->
-                    Playlist(
-                        id = entity.id,
-                        title = entity.title,
-                        description = entity.description,
-                        coverUrl = entity.coverUrl,
-                        tracks = trackEntities.map { it.toDomain() }.filter { it.title.isNotBlank() && (entity.id.startsWith("imported:") || !it.title.startsWith("Track ")) },
-                        createdAt = entity.createdAt,
-                        isCustom = entity.isCustom
-                    )
-                }
-            }
-        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+            else playlistDao.getOrderedTracksForPlaylistFlow(playlistId).map { entity.withTracks(it) }
+        }.flowOn(Dispatchers.Default)
+    }
+
+    private fun PlaylistEntity.withTracks(rows: List<TrackEntity>): Playlist {
+        val imported = id.startsWith("imported:")
+        val tracks = rows.mapNotNull { row ->
+            if (row.title.isBlank() || (!imported && row.title.startsWith("Track "))) null
+            else row.toDomain()
+        }
+        return Playlist(
+            id = id,
+            title = title,
+            description = description,
+            coverUrl = coverUrl,
+            tracks = tracks,
+            createdAt = createdAt,
+            isCustom = isCustom
+        )
     }
 
     override suspend fun createPlaylist(title: String, description: String?, coverUrl: String?): Playlist {
@@ -295,6 +290,7 @@ class HistoryRepositoryImpl(
 
     override fun getHistory(): Flow<List<HistoryEntry>> {
         return historyDao.getHistoryWithTracksFlow()
+            .distinctUntilChanged()
             .map { list ->
                 val seenFps = mutableListOf<com.auralis.music.domain.recommendations.SongFingerprint>()
                 val seenKeys = mutableSetOf<String>()

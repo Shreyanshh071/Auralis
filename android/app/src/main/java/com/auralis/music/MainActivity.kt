@@ -55,7 +55,8 @@ class MainActivity : ComponentActivity() {
 
 
     private val launchTouchGate = com.auralis.music.ui.components.LaunchTouchGate()
-    private var launchDrawingComplete by mutableStateOf(false)
+    private var canComposePage by mutableStateOf(false)
+    private var launchMarkComplete by mutableStateOf(false)
     private var launchHeaderRevealed by mutableStateOf(false)
     private var activeLaunchLogo: com.auralis.music.ui.components.LaunchLogoView? = null
 
@@ -103,7 +104,8 @@ class MainActivity : ComponentActivity() {
         // Retained state means an in-process recreation; a saved Bundle alone can also
         // mean Android killed the process, in which case the launch animation is needed.
         val recreatingInProcess = savedInstanceState != null && lastNonConfigurationInstance != null
-        launchDrawingComplete = recreatingInProcess
+        canComposePage = recreatingInProcess
+        launchMarkComplete = recreatingInProcess
         launchHeaderRevealed = recreatingInProcess
         if (!recreatingInProcess) showFastLaunch(waitForSystemSplash = savedInstanceState == null)
         else launchTouchGate.splashRemoved()
@@ -116,16 +118,17 @@ class MainActivity : ComponentActivity() {
 
         // Initialize Core Singletons / Repositories
         val appearanceDataStore = AppearanceSettingsDataStore(applicationContext)
-        // Apply the refresh rate before the first frame. Applied from Compose, it switched the
-        // panel (90 -> 120 Hz) right after Home first drew, and that switch blanks the screen for
-        // ~0.5 s on many phones: the app flashed Home, went blank, then faded back in.
-        val startupAppearance = runCatching {
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(150L) { appearanceDataStore.settingsFlow.first() }
-            }
-        }.getOrNull() ?: appearanceDataStore.getInitialSettings()
-        val powerSaveMode = getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
-        applyRefreshRate(startupAppearance.highRefreshRate && !startupAppearance.shouldReduceEffects(powerSaveMode))
+        // Read alongside player and Home setup. Apply the display mode under the launch
+        // logo so a panel switch cannot blank an already visible Home screen.
+        var startupAppearance by mutableStateOf<AppearanceSettings?>(null)
+        lifecycleScope.launch {
+            val saved = kotlinx.coroutines.withTimeoutOrNull(150L) {
+                appearanceDataStore.settingsFlow.first()
+            } ?: appearanceDataStore.getInitialSettings()
+            val powerSaveMode = getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+            applyRefreshRate(saved.highRefreshRate && !saved.shouldReduceEffects(powerSaveMode))
+            startupAppearance = saved
+        }
         val audioPlayer = AuralisAudioPlayer.getInstance(applicationContext)
         com.auralis.music.data.service.ListeningTimeTracker.start(applicationContext)
 
@@ -175,14 +178,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val homeContentReady by startupHome.initialContentReady.collectAsState()
-            if (!launchDrawingComplete || !homeContentReady) {
-                // Let the small native logo animate without composing Home, artwork, or effects.
+            val initialAppearance = startupAppearance
+            if (!canComposePage || !homeContentReady || initialAppearance == null) {
+                // Wait for the first logo frame and the saved appearance before building Home.
                 Box(Modifier.fillMaxSize().background(
                     androidx.compose.ui.graphics.Color(getColor(R.color.launch_background))))
                 return@setContent
             }
-            DisposableEffect(Unit) {
-                val logo = activeLaunchLogo
+            DisposableEffect(launchMarkComplete) {
+                val logo = activeLaunchLogo.takeIf { launchMarkComplete }
                 val cancel = logo?.let {
                     findViewById<android.view.View>(android.R.id.content).afterLaunchFrame {
                         it.contentReady()
@@ -194,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 // The startup read above already obtained these settings. Using
                 // defaults here built a normal-theme Home first, then rebuilt it
                 // as glass when the same saved preferences arrived from the flow.
-                initial = remember { startupAppearance }
+                initial = initialAppearance
             )
             val privacyDataStore = remember { com.auralis.music.data.datastore.PrivacyDataStore(applicationContext) }
             val privacySettings by privacyDataStore.settingsFlow.collectAsState(
@@ -437,10 +441,22 @@ class MainActivity : ComponentActivity() {
         // starting-window icon surface can otherwise resize when handed to the activity.
         val launchLogo = com.auralis.music.ui.components.LaunchLogoView(
             this,
-            onDrawingComplete = { launchDrawingComplete = true },
+            onDrawingStarted = {
+                // Measure Home behind the native overlay. Its first GPU upload competes
+                // with the vector on RenderThread, so submit it once the mark is still.
+                content.alpha = 0f
+                canComposePage = true
+            },
+            onDrawingComplete = {
+                content.alpha = 1f
+                canComposePage = true
+                launchMarkComplete = true
+            },
             onHeaderHandoff = { launchHeaderRevealed = true }
         ) {
-            launchDrawingComplete = true
+            content.alpha = 1f
+            canComposePage = true
+            launchMarkComplete = true
             launchHeaderRevealed = true
             activeLaunchLogo = null
             launchTouchGate.splashRemoved()

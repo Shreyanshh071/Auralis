@@ -1123,7 +1123,9 @@ fun AuralisDesktopApp(
                   val windowSize = maxWidth to maxHeight
                   val leftWidth = (if (leftCollapsed) 64f else sidebarWidth(leftSidebarWidth, 180f, leftLimit)).dp
                   val leftDisplay = animatedSidebarWidth(leftWidth, windowSize, reducedMotion, spanPrefix = "left_sidebar")
-                  val rightDisplay = animatedSidebarWidth(rightTarget, windowSize, reducedMotion)
+                  // Queue admission can finish after Home's first layout. Restoring the
+                  // previous session should not animate the whole viewport from zero.
+                  val rightDisplay = nowPlayingSidebarWidth(rightTarget, windowSize, reducedMotion, playbackSession)
                   val latestLeftWidth = androidx.compose.runtime.rememberUpdatedState(leftWidth)
                   androidx.compose.runtime.LaunchedEffect(leftDisplay) {
                       androidx.compose.runtime.snapshotFlow {

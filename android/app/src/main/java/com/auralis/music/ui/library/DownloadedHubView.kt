@@ -68,7 +68,9 @@ private data class DownloadFolderItem(
     /** The library playlist this folder downloads, so its card shows that playlist's own cover. */
     val playlist: Playlist? = null,
     val isAllSongs: Boolean = false,
-    val isIndividualSongs: Boolean = false
+    val isIndividualSongs: Boolean = false,
+    val currentDownloadId: String? = null,
+    val currentDownloadTitle: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,7 +171,9 @@ fun DownloadedHubView(
                         worthRetrying = job.failedCount > notOnYouTube,
                         jobId = job.jobId,
                         coverUrl = resolvedCoverUrl,
-                        playlist = originalPlaylist
+                        playlist = originalPlaylist,
+                        currentDownloadId = job.currentTrackId,
+                        currentDownloadTitle = allTracks.firstOrNull { it.id == job.currentTrackId }?.title
                     )
                 )
             }
@@ -826,6 +830,19 @@ private fun FolderCardItem(
 
                 // â”€â”€ LIVE PROGRESS BAR (if currently downloading) â”€â”€
                 if ((isDownloading || isPaused) && folder.totalCount > 0) {
+                    if (isDownloading && folder.currentDownloadTitle != null) {
+                        val transfers by AuralisDownloadManager.activeDownloads.collectAsState()
+                        val transfer = transfers[folder.currentDownloadId] ?: 0f
+                        val percent = (((transfer - 0.15f) / 0.8f).coerceIn(0f, 1f) * 100).toInt()
+                        Text(
+                            text = "${folder.currentDownloadTitle} · $percent%",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.dynamicOnBackground.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     val progress = (folder.completedCount.toFloat() / folder.totalCount.toFloat()).coerceIn(0f, 1f)
                     LinearProgressIndicator(
