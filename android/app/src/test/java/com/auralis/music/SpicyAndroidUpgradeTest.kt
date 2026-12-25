@@ -120,24 +120,25 @@ class SpicyAndroidUpgradeTest {
         assertNotNull(repo.upgrade()); assertEquals(2, calls)
     }
 
-    @Test fun syncedSpicyTakesPriorityOverWordTimingForEveryStyle() {
+    @Test fun genuineWordTimingWinsBeforeProviderPriority() {
         val word = lyrics(LyricsProvider.BETTER_LYRICS)
         val spicy = lyrics(LyricsProvider.SPICY_LYRICS)
         val line = spicy.copy(syncType = SyncType.LINE_SYNC, lines = spicy.lines.map { it.copy(words = null) })
-        assertSame(line, LyricsRepositoryImpl.chooseSpicy(word, line))
+        assertSame(word, LyricsRepositoryImpl.chooseSpicy(word, line))
+        assertSame(spicy, LyricsRepositoryImpl.chooseSpicy(spicy, line))
         assertSame(spicy, LyricsRepositoryImpl.chooseSpicy(word, spicy))
         assertSame(spicy, selectSettledLyrics(word, word, spicy))
         assertSame(spicy, selectSettledLyrics(word, word, spicy))
         assertSame(spicy, selectSettledLyrics(null, spicy, word))
-        assertSame(line, selectSettledLyrics(word, word, line))
-        assertSame(line, selectSettledLyrics(null, line, word))
-        assertSame(line, selectSettledLyrics(line, word, word))
+        assertSame(word, selectSettledLyrics(word, word, line.copy(timingConfidence = 100)))
+        assertSame(word, selectSettledLyrics(null, line, word))
+        assertSame(word, selectSettledLyrics(line, word, word))
         val plain = line.copy(syncType = SyncType.PLAIN, lines = line.lines.map { it.copy(time = 0L) })
         assertSame(word, selectSettledLyrics(word, word, plain))
         assertSame(word, LyricsRepositoryImpl.chooseSpicy(word, plain))
-        assertTrue(LyricsClient.outranks(LyricsClient.TIER_LINE, 100.0, LyricsClient.TIER_WORD, 200.0,
+        assertFalse(LyricsClient.outranks(LyricsClient.TIER_LINE, 100.0, LyricsClient.TIER_WORD, 200.0,
             provider = LyricsProvider.SPICY_LYRICS, bestProvider = LyricsProvider.BETTER_LYRICS))
-        assertFalse(LyricsClient.outranks(LyricsClient.TIER_WORD, 200.0, LyricsClient.TIER_LINE, 100.0,
+        assertTrue(LyricsClient.outranks(LyricsClient.TIER_WORD, 200.0, LyricsClient.TIER_LINE, 100.0,
             provider = LyricsProvider.BETTER_LYRICS, bestProvider = LyricsProvider.SPICY_LYRICS))
         assertFalse(LyricsClient.outranks(LyricsClient.TIER_WORD, 200.0, LyricsClient.TIER_LINE, 100.0,
             masterMatch = com.auralis.music.domain.lyrics.MasterMatchStatus.MASTER_MISMATCH,

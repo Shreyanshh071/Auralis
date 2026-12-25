@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="arcade-sky" x1="50%" y1="0%" x2="50%" y2="85%">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="48%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <linearGradient id="hill-back" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#16A34A"/>
+    </linearGradient>
+    <linearGradient id="hill-front" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </linearGradient>
+    <linearGradient id="azure-3d" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="48%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="gold-coin" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="50%" stop-color="#FACC15"/>
+      <stop offset="100%" stop-color="#CA8A04"/>
+    </linearGradient>
+    <filter id="arcade-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#0C4A6E" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="front-hill-clip" clipPathUnits="userSpaceOnUse">
+      <path d="M-20,825 Q260,720 560,810 Q820,885 1044,785 L1044,1040 L-20,1040 Z"/>
+    </clipPath>
+    <mask id="azure-face-mask" maskUnits="userSpaceOnUse">
+      <rect width="1024" height="1024" fill="#000"/>
+      <path transform="translate(-71.96, -58.10) scale(1.14)" fill="none" stroke="#FFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+    </mask>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#arcade-sky)"/>
+
+  <!-- Fluffy Retro Clouds -->
+  <g fill="#FFFFFF">
+    <g transform="translate(175, 195)">
+      <ellipse cx="0" cy="18" rx="95" ry="38" fill="#7DD3FC" opacity="0.65"/>
+      <circle cx="-48" cy="4" r="42"/>
+      <circle cx="0" cy="-14" r="54"/>
+      <circle cx="50" cy="6" r="40"/>
+      <rect x="-52" y="4" width="104" height="42" rx="20"/>
+    </g>
+    <g transform="translate(835, 235) scale(0.92)">
+      <ellipse cx="0" cy="18" rx="95" ry="38" fill="#7DD3FC" opacity="0.65"/>
+      <circle cx="-48" cy="4" r="42"/>
+      <circle cx="0" cy="-14" r="54"/>
+      <circle cx="50" cy="6" r="40"/>
+      <rect x="-52" y="4" width="104" height="42" rx="20"/>
+    </g>
+    <g transform="translate(520, 128) scale(0.65)" opacity="0.94">
+      <circle cx="-42" cy="4" r="36"/>
+      <circle cx="0" cy="-10" r="48"/>
+      <circle cx="44" cy="6" r="34"/>
+    </g>
+  </g>
+
+  <!-- Rolling Green Hills -->
+  <path d="M-20,765 Q240,635 510,745 Q770,845 1044,715 L1044,1040 L-20,1040 Z" fill="url(#hill-back)"/>
+  <ellipse cx="220" cy="735" rx="26" ry="34" fill="#15803D" opacity="0.32"/>
+  <ellipse cx="835" cy="775" rx="30" ry="38" fill="#15803D" opacity="0.32"/>
+
+  <!-- Cute grassy bush silhouette on left-back -->
+  <g transform="translate(82, 745)" fill="#16A34A">
+    <circle cx="0" cy="0" r="34"/>
+    <circle cx="38" cy="6" r="28"/>
+    <circle cx="-36" cy="8" r="26"/>
+  </g>
+
+  <path d="M-20,825 Q260,720 560,810 Q820,885 1044,785 L1044,1040 L-20,1040 Z" fill="url(#hill-front)"/>
+  <g clip-path="url(#front-hill-clip)">
+    <path d="M-20,825 Q260,720 560,810 Q820,885 1044,785" fill="none" stroke="#86EFAC" stroke-width="11" opacity="0.72"/>
+  </g>
+
+  <!-- Chunky 1-UP Emerald Mushroom tucked cleanly bottom-left -->
+  <g transform="translate(185, 845) rotate(-8) scale(1.15)">
+    <rect x="-32" y="6" width="64" height="58" rx="24" fill="#FEF3C7" stroke="#92400E" stroke-width="5"/>
+    <rect x="-13" y="22" width="7" height="16" rx="3.5" fill="#1E293B"/>
+    <rect x="7" y="22" width="7" height="16" rx="3.5" fill="#1E293B"/>
+    <path d="M-64,14 C-66,-48 66,-48 64,14 C46,24 -46,24 -64,14 Z" fill="#16A34A" stroke="#14532D" stroke-width="5"/>
+    <circle cx="0" cy="-16" r="18" fill="#FFFFFF"/>
+    <ellipse cx="-44" cy="-4" rx="12" ry="15" fill="#FFFFFF"/>
+    <ellipse cx="44" cy="-4" rx="12" ry="15" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Gleaming Gold Coin & Sparkle on bottom-right hill -->
+  <g transform="translate(845, 836) rotate(10) scale(1.10)">
+    <ellipse cx="4" cy="3" rx="44" ry="52" fill="#92400E"/>
+    <ellipse cx="0" cy="0" rx="44" ry="52" fill="url(#gold-coin)" stroke="#FEF9C3" stroke-width="4"/>
+    <ellipse cx="0" cy="0" rx="30" ry="37" fill="none" stroke="#B45309" stroke-width="4" opacity="0.6"/>
+    <rect x="-6" y="-20" width="12" height="40" rx="5" fill="#FEF9C3"/>
+  </g>
+  <polygon points="794.0,759.0 796.8,771.2 809.0,774.0 796.8,776.8 794.0,789.0 791.2,776.8 779.0,774.0 791.2,771.2" fill="#FEF08A" opacity="0.95"/>
+  <polygon points="896.0,755.0 898.1,763.9 907.0,766.0 898.1,768.1 896.0,777.0 893.9,768.1 885.0,766.0 893.9,763.9" fill="#FFFFFF" opacity="0.90"/>
+
+  <!-- Hero 3D Extruded Glossy Azure Auralis Emblem -->
+  <g filter="url(#arcade-shadow)">
+        <g transform="translate(-47.96, -24.10) scale(1.14)">
+  <path fill="none" stroke="#172554" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#172554" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-50.36, -27.50) scale(1.14)">
+  <path fill="none" stroke="#172554" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#172554" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-52.76, -30.90) scale(1.14)">
+  <path fill="none" stroke="#172554" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#172554" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-55.16, -34.30) scale(1.14)">
+  <path fill="none" stroke="#172554" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#172554" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-57.56, -37.70) scale(1.14)">
+  <path fill="none" stroke="#172554" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#172554" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-59.96, -41.10) scale(1.14)">
+  <path fill="none" stroke="#1E3A8A" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#1E3A8A" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-62.36, -44.50) scale(1.14)">
+  <path fill="none" stroke="#1E3A8A" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#1E3A8A" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-64.76, -47.90) scale(1.14)">
+  <path fill="none" stroke="#1E3A8A" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#1E3A8A" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-67.16, -51.30) scale(1.14)">
+  <path fill="none" stroke="#1E3A8A" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#1E3A8A" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-69.56, -54.70) scale(1.14)">
+  <path fill="none" stroke="#1E3A8A" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+  <path fill="#1E3A8A" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+</g>
+    <g transform="translate(-71.96, -58.10) scale(1.14)">
+      <path fill="none" stroke="url(#azure-3d)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+      <path fill="url(#azure-3d)" d="M565,356 A38,38 0,1 1,489,356 A38,38 0,1 1,565,356 M414,606 A38,38 0,1 1,338,606 A38,38 0,1 1,414,606 M691,606 A38,38 0,1 1,615,606 A38,38 0,1 1,691,606"/>
+    </g>
+    <!-- Glossy toy-plastic top-left bevel sheen masked strictly inside the front face -->
+    <g mask="url(#azure-face-mask)">
+      <g transform="translate(-83.96, -70.10) scale(1.14)">
+        <path fill="none" stroke="#93C5FD" stroke-width="42" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698" opacity="0.58"/>
+      </g>
+      <g transform="translate(-77.96, -64.10) scale(1.14)">
+        <path fill="none" stroke="#EFF6FF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698" opacity="0.52"/>
+      </g>
+    </g>
+    <g transform="translate(-71.96, -58.10) scale(1.14)">
+      <ellipse cx="515" cy="342" rx="14" ry="9" transform="rotate(-25 515 342)" fill="#DBEAFE" opacity="0.85"/>
+      <ellipse cx="364" cy="592" rx="14" ry="9" transform="rotate(-25 364 592)" fill="#DBEAFE" opacity="0.85"/>
+      <ellipse cx="641" cy="592" rx="14" ry="9" transform="rotate(-25 641 592)" fill="#DBEAFE" opacity="0.85"/>
+    </g>
+  </g>
+</svg>

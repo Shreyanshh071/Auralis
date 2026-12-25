@@ -5,6 +5,20 @@ import com.auralis.music.domain.model.SearchTopResult
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
 
+/** The most played distinct recording whose title is the submitted query. */
+internal fun selectMostPlayedExactTrack(query: String, topResult: SearchTopResult, tracks: List<Track>): Track? {
+    val title = SearchQueryMatcher.normalize(query)
+    val topTrack = (topResult as? SearchTopResult.SongResult)?.track
+    return tracks.asSequence()
+        .filter { track ->
+            SearchQueryMatcher.normalize(track.title) == title &&
+                !SearchQueryMatcher.isUnwantedDerivative(track, query) &&
+                (topTrack == null || (track.id != topTrack.id && !SearchQueryMatcher.isSameSong(track, topTrack)))
+        }
+        .maxByOrNull { SearchQueryMatcher.parsePlayCount(it.views) }
+        ?.takeIf { SearchQueryMatcher.parsePlayCount(it.views) > 0 }
+}
+
 /** A same-name release is a song match when its title track accounts for its listens. */
 fun isTitleTrackRelease(
     album: PlaylistResult,

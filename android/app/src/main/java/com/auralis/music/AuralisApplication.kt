@@ -1,5 +1,6 @@
 package com.auralis.music
 
+import android.app.ActivityManager
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -8,11 +9,7 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import kotlinx.coroutines.launch
 
-/**
- * Custom Application class that configures a high-performance Coil ImageLoader
- * with hardware bitmap decoding, large RAM LRU cache (30% of app memory),
- * and 300MB disk cache to ensure 60-120fps ultra-smooth scrolling.
- */
+/** Configures Coil's shared image loader and starts app-wide services. */
 class AuralisApplication : Application(), ImageLoaderFactory {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.auralis.music.ui.i18n.AppLanguage.wrap(base))
@@ -84,6 +81,10 @@ class AuralisApplication : Application(), ImageLoaderFactory {
             maxImageMb: Int = com.auralis.music.data.datastore.StorageDataStore.cachedImageCacheMb(context)
         ): ImageLoader {
             val app = context.applicationContext
+            val activityManager = app.getSystemService(ActivityManager::class.java)
+            val heapLimitMb = activityManager?.memoryClass ?: 128
+            val artworkCacheCapMb = if (activityManager?.isLowRamDevice == true) 16 else 48
+            val artworkCacheBytes = minOf(heapLimitMb / 8, artworkCacheCapMb) * 1024 * 1024
             com.auralis.music.ui.player.SpotifyCanvasClient.maxCanvasBytes =
                 com.auralis.music.data.datastore.StorageDataStore.cachedMotionCacheMb(app) * 512L * 1024L
             return ImageLoader.Builder(app)
@@ -102,7 +103,7 @@ class AuralisApplication : Application(), ImageLoaderFactory {
                 }
                 .memoryCache {
                     MemoryCache.Builder(app)
-                        .maxSizePercent(0.25)
+                        .maxSizeBytes(artworkCacheBytes)
                         .strongReferencesEnabled(true)
                         .build()
                 }

@@ -4,6 +4,8 @@ import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.Button
 import com.auralis.music.ui.components.OutlinedButton
 import com.auralis.music.ui.components.PlatformBackHandler
+import com.auralis.music.ui.components.TrackQueueShortcut
+import com.auralis.music.ui.components.TrackQueueShortcutWidth
 
 import com.auralis.music.ui.i18n.Strings
 
@@ -16,10 +18,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,7 +108,8 @@ fun AlbumScreen(
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
     loadFailed: Boolean = false,
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
     var selectedTrackForMenu by remember { mutableStateOf<Track?>(null) }
@@ -163,7 +171,8 @@ fun AlbumScreen(
         // Wide windows: the hero stays a centred column while the track table spans the page.
         val wideTable = maxWidth >= 720.dp
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(listState)),
             contentPadding = bottomChromePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -517,8 +526,7 @@ fun AlbumScreen(
                     )
                 }
                 if (wideTable) item {
-                    // Number, then cover (44) + gap (14) before the title; the menu button after the clock.
-                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp, trailing = 32.dp, showNumber = true,
+                    com.auralis.music.ui.components.TrackTableHeader(leading = 58.dp, trailing = 32.dp + TrackQueueShortcutWidth, showNumber = true,
                         modifier = Modifier.padding(horizontal = 16.dp))
                 }
 
@@ -527,6 +535,8 @@ fun AlbumScreen(
                     key = { index, track -> "${track.id}_$index" }
                 ) { index, track ->
                     val isCurrent = track.id == currentTrackId
+                    val rowHover = remember { MutableInteractionSource() }
+                    val rowHovered by rowHover.collectIsHoveredAsState()
 
                     SwipeableTrackContainer(
                         onPlayNext = { onPlayNext(track) },
@@ -536,6 +546,7 @@ fun AlbumScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .contextMenuAnchor { onTrackClick(track, tracks) }
+                                .hoverable(rowHover)
                                 .combinedClickable(
                                     onClick = { onTrackClick(track, tracks) },
                                     onLongClick = { selectedTrackForMenu = track }
@@ -606,6 +617,7 @@ fun AlbumScreen(
                                 )
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             // 3-Dots Menu
                             IconButton(
                                 onClick = { selectedTrackForMenu = track },

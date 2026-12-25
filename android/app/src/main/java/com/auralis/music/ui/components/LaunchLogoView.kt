@@ -12,10 +12,56 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.view.animation.PathInterpolator
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import com.auralis.music.R
+import com.auralis.music.ui.i18n.str
 
-/** Start Compose's entrance when the native launch cover has actually gone away. */
-val LocalLaunchContentVisible = androidx.compose.runtime.staticCompositionLocalOf { true }
+// The splash vector's visible mark occupies about 60% of its padded viewport.
+private const val LaunchMarkFraction = .60f
+
+internal val LocalLaunchHeaderTarget = staticCompositionLocalOf<((Rect, Int) -> Unit)?> { null }
+internal val LocalLaunchHeaderPresented = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+private fun Modifier.launchHeaderTarget(tint: Color): Modifier {
+    val report = LocalLaunchHeaderTarget.current
+    if (report == null) {
+        LocalLaunchHeaderPresented.current?.let { presented -> SideEffect { presented() } }
+        return this
+    }
+    return onGloballyPositioned { report(it.boundsInWindow(), tint.toArgb()) }.alpha(0f)
+}
+
+@Composable
+internal fun LaunchHeaderLogo(tint: Color, modifier: Modifier, acceptsHandoff: Boolean = true) {
+    // Measure the header slot, while drawing the exact same padded vector used by the glide.
+    Box(if (acceptsHandoff) modifier.launchHeaderTarget(tint) else modifier) {
+        Image(
+            painter = painterResource(R.drawable.launch_mark_complete),
+            contentDescription = str(R.string.auralis_logo),
+            colorFilter = ColorFilter.tint(tint),
+            modifier = Modifier.matchParentSize().graphicsLayer {
+                scaleX = 1f / LaunchMarkFraction
+                scaleY = scaleX
+            }
+        )
+    }
+}
 
 /** RenderThread draws the mark first; the finished mark covers the first expensive app frame. */
 internal class LaunchLogoView(
@@ -27,6 +73,7 @@ internal class LaunchLogoView(
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }.getOrDefault(1f)
     },
+    private val onHeaderHandoff: () -> Unit = {},
     private val onRemoved: () -> Unit
 ) : FrameLayout(context) {
     private val mark = (context.getDrawable(R.drawable.launch_mark_animated) as AnimatedVectorDrawable).mutate()
@@ -43,6 +90,22 @@ internal class LaunchLogoView(
     private var contentReady = onDrawingComplete == null
     private var scale = 1f
     private var completedAt = 0L
+    private var headerBounds: Rect? = null
+    private var headerTint = context.getColor(R.color.launch_foreground)
+    private var cancelHandoffFrame: (() -> Unit)? = null
+    private var glide: ValueAnimator? = null
+
+    fun locateHeader(bounds: Rect, tint: Int) {
+        if (!bounds.isEmpty) {
+            headerBounds = bounds
+            headerTint = tint
+        }
+    }
+    fun headerPresented() {
+        if (detached || cancelHandoffFrame != null) return
+        cancelHandoffFrame = afterLaunchFrame { removeOverlay.run() }
+    }
+
     private var cancelStartFrame: (() -> Unit)? = null
     private val removeOverlay = Runnable { (parent as? ViewGroup)?.removeView(this) }
     private val finishDrawing = Runnable { completeDrawing() }
@@ -118,32 +181,67 @@ internal class LaunchLogoView(
 
     private fun fadeIfReady() {
         if (!finished || !contentReady || fading || detached) return
-        val hold = completedAt + 100L - SystemClock.uptimeMillis()
-        if (hold > 0L) {
+        val remaining = if (scale == 0f) completedAt + 100L - SystemClock.uptimeMillis() else 0L
+        if (remaining > 0L) {
             removeCallbacks(fadeOverlay)
-            postDelayed(fadeOverlay, hold)
+            postDelayed(fadeOverlay, remaining)
             return
         }
         fading = true
         if (scale == 0f) {
             removeOverlay.run()
-        } else {
-            // Keep the backdrop opaque until removal, so Home cannot flash behind the logo.
-            icon.animate().alpha(0f).setDuration(160L).withEndAction(removeOverlay).start()
-            postDelayed(removeOverlay, (160L * scale.coerceAtLeast(1f)).toLong() + 500L)
+            return
         }
+        val target = headerBounds
+        if (target == null || icon.width == 0) {
+            animate().alpha(0f).setDuration(160L).withEndAction(removeOverlay).start()
+            postDelayed(removeOverlay, (160L * scale.coerceAtLeast(1f)).toLong() + 500L)
+            return
+        }
+        val origin = IntArray(2)
+        icon.getLocationInWindow(origin)
+        val centerX = origin[0] + icon.width / 2f
+        val centerY = origin[1] + icon.height / 2f
+        val startTint = context.getColor(R.color.launch_foreground)
+        val tintEvaluator = android.animation.ArgbEvaluator()
+        background.mutate()
+        glide = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 500L
+            interpolator = PathInterpolator(.32f, 0f, .18f, 1f)
+            addUpdateListener {
+                val fraction = it.animatedValue as Float
+                val bounds = headerBounds ?: target
+                icon.translationX = (bounds.center.x - centerX) * fraction
+                icon.translationY = (bounds.center.y - centerY) * fraction
+                val endScale = bounds.width / (icon.width * LaunchMarkFraction)
+                icon.scaleX = 1f + (endScale - 1f) * fraction
+                icon.scaleY = icon.scaleX
+                icon.setColorFilter(tintEvaluator.evaluate(fraction, startTint, headerTint) as Int)
+                background.alpha = ((1f - fraction) * 255).toInt()
+            }
+            start()
+        }
+        // Keep the landed logo on top until Compose commits the first frame with its logo visible.
+        glide?.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!detached) onHeaderHandoff()
+            }
+        })
+        postDelayed(removeOverlay, (500L * scale.coerceAtLeast(1f)).toLong() + 1_000L)
     }
 
     override fun onDetachedFromWindow() {
         detached = true
         cancelStartFrame?.invoke()
+        cancelHandoffFrame?.invoke()
         removeCallbacks(startDrawing)
         removeCallbacks(finishDrawing)
         removeCallbacks(fadeOverlay)
         removeCallbacks(removeOverlay)
         mark.unregisterAnimationCallback(callback)
         mark.stop()
-        icon.animate().cancel()
+        animate().cancel()
+        glide?.cancel()
         onRemoved()
         super.onDetachedFromWindow()
     }

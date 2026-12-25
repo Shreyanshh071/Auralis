@@ -14,17 +14,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import com.auralis.music.windows.DesktopBadge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.auralis.music.ui.components.clickable
+import com.auralis.music.ui.components.successPulse
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -118,40 +125,36 @@ internal fun AboutPane(onCheckForUpdates: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
 
     // ── Hero: logo, name, version pills, links and the three actions ──
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(118.dp).clip(CircleShape).background(Color(0xFF141414))
-                .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(painterResource("auralis_logo.png"), desktopText("Auralis logo"), Modifier.fillMaxSize().clip(CircleShape),
-                contentScale = ContentScale.Crop)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Image(painterResource("auralis_logo.png"), desktopText("Auralis logo"),
+                Modifier.size(64.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Auralis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = onBackground)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VersionPill(DesktopReleaseCheck.version)
+                    VersionPill(if (isMacOs) "macOS" else "Windows")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                SocialIcon(GitHubIcon, desktopText("GitHub"), 22) { openUrl(DesktopReleaseCheck.REPOSITORY) }
+                SocialIcon(Icons.Outlined.Language, desktopText("Website"), 24) { openUrl(AURALIS_WEBSITE_URL) }
+                SocialIcon(Icons.Outlined.LocalCafe, desktopText("Buy Me a Chai"), 24) { openUrl(BUY_ME_A_CHAI_URL) }
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Text("Auralis", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = onBackground)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VersionPill(DesktopReleaseCheck.version)
-            VersionPill(if (isMacOs) "MACOS" else "WINDOWS")
-        }
-        Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-            SocialIcon(GitHubIcon, desktopText("GitHub"), 22) { openUrl(DesktopReleaseCheck.REPOSITORY) }
-            SocialIcon(Icons.Outlined.Language, desktopText("Website"), 24) { openUrl(AURALIS_WEBSITE_URL) }
-            SocialIcon(Icons.Outlined.LocalCafe, desktopText("Buy Me a Chai"), 24) { openUrl(BUY_ME_A_CHAI_URL) }
-        }
-        Spacer(Modifier.height(22.dp))
         // Three action tiles side by side: an icon bead, what it does, and a line of context.
         var copied by remember { mutableStateOf(false) }
         LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2_500); copied = false } }
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionTile(Icons.Outlined.LocalCafe, desktopText("Buy Me a Chai"), desktopText("Support Auralis"),
                     Modifier.weight(1f).fillMaxHeight(), accent = true) { openUrl(BUY_ME_A_CHAI_URL) }
                 ActionTile(Icons.Outlined.SystemUpdateAlt, desktopText("Check for Updates"),
                     desktopText("Version %1\$s", DesktopReleaseCheck.version), Modifier.weight(1f).fillMaxHeight(), onClick = onCheckForUpdates)
                 ActionTile(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, desktopText("Copy diagnostics"),
-                    desktopText(if (copied) "Copied to clipboard" else "For bug reports"), Modifier.weight(1f).fillMaxHeight()) {
+                    desktopText(if (copied) "Copied to clipboard" else "For bug reports"),
+                    Modifier.weight(1f).fillMaxHeight().successPulse(copied.takeIf { it })) {
                     clipboard.setText(AnnotatedString(DesktopReleaseCheck.diagnostics()))
                     copied = true
                 }
@@ -163,7 +166,7 @@ internal fun AboutPane(onCheckForUpdates: () -> Unit) {
     }
 
     // ── Lead developer ──
-    AboutSection("Lead Developer") {
+    SettingsGroup("Lead Developer", Icons.Outlined.Person) {
         PersonCard(
             avatar = DEVELOPER_AVATAR_URL,
             name = "Shreyansh",
@@ -181,28 +184,26 @@ internal fun AboutPane(onCheckForUpdates: () -> Unit) {
     }
 
     // ── Contributors: the phone's cards, side by side on the wider desktop pane ──
-    AboutSection("Contributors") {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.height(IntrinsicSize.Max)) {
-            CONTRIBUTORS.forEach { person ->
-                PersonCard(
-                    avatar = "https://github.com/${person.login}.png",
-                    name = person.name ?: person.login,
-                    role = desktopText("Contributor"),
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                ) {
-                    CircleLink(GitHubIcon, 19) { openUrl("https://github.com/${person.login}") }
-                }
+    SettingsGroup("Contributors", Icons.Outlined.Groups) {
+        CONTRIBUTORS.forEach { person ->
+            PersonCard(
+                avatar = "https://github.com/${person.login}.png",
+                name = person.name ?: person.login,
+                role = desktopText("Contributor"),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CircleLink(GitHubIcon, 19) { openUrl("https://github.com/${person.login}") }
             }
         }
     }
 
     // Attribution the desktop's lyrics animation owes.
-    AboutSection("Credits") {
+    SettingsGroup("Credits", Icons.Outlined.FavoriteBorder) {
         // The project the lyrics animation is inspired by, as a card like the people above it.
         val spicyRepo = "https://github.com/Spikerko/spicy-lyrics"
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .07f),
+            color = Color.Transparent,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { openUrl(spicyRepo) }
                 .pointerHoverIcon(PointerIcon.Hand)
         ) {
@@ -223,50 +224,31 @@ internal fun AboutPane(onCheckForUpdates: () -> Unit) {
             }
         }
         Text(desktopText("Lyrics providers and community contributors are credited alongside the lyrics they supply."),
-            Modifier.padding(horizontal = 4.dp), color = muted, fontSize = 13.sp)
-    }
-}
-
-@Composable
-private fun AboutSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().settingJumpTarget(title, group = true), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(desktopText(title), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Spacer(Modifier.width(12.dp))
-            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f))
-        }
-        content()
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = muted, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun PersonCard(avatar: String, name: String, role: String, modifier: Modifier, links: @Composable RowScope.() -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .07f), modifier = modifier) {
-        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(2.dp, primary.copy(alpha = .8f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) { DesktopArtwork(avatar, Modifier.fillMaxSize(), 36.dp, name) }
-            Spacer(Modifier.height(14.dp))
-            Text(name, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(4.dp))
-            Text(role, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f).heightIn(min = 18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically, content = links)
+    Row(modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, primary.copy(alpha = .25f), CircleShape)) {
+            DesktopArtwork(avatar, Modifier.fillMaxSize(), 24.dp, name)
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text(role, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = links)
     }
 }
 
 @Composable
 private fun VersionPill(text: String) {
-    Surface(shape = RoundedCornerShape(12.dp), color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f))) {
-        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    DesktopBadge(text, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)))
 }
 
 @Composable
@@ -319,12 +301,12 @@ private fun ActionTile(icon: ImageVector, title: String, subtitle: String, modif
     ) {
         Box(Modifier.size(38.dp).clip(CircleShape).background(primary.copy(alpha = if (accent) .30f else .16f)),
             contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(19.dp), tint = if (accent) Color.White else primary)
+            com.auralis.music.ui.components.SoftSwapIcon(icon, null, Modifier.size(19.dp), tint = if (accent) Color.White else primary)
         }
         Spacer(Modifier.height(14.dp))
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, lineHeight = 18.sp)
         Spacer(Modifier.height(2.dp))
-        Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 16.sp)
     }
 }
 
@@ -347,6 +329,7 @@ private fun PillOutlinedButton(text: String, modifier: Modifier, icon: ImageVect
 
 // ─────────────────────────────── Updates ───────────────────────────────
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun UpdatesPane() {
     val scope = rememberCoroutineScope()
@@ -371,64 +354,71 @@ internal fun UpdatesPane() {
         else -> null
     }
 
-    // ── One status card: an orb for the state, what it means, the versions, and the action on the right ──
     val checking = update == DesktopUpdater.State.Idle || update == DesktopUpdater.State.Checking
-    Surface(
-        shape = RoundedCornerShape(24.dp), color = onBackground.copy(alpha = .07f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .06f)),
-        modifier = Modifier.fillMaxWidth().settingJumpTarget("Current version", group = true)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(24.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                UpdateOrb(update, checking, primary)
-                Spacer(Modifier.width(20.dp))
-                Column(Modifier.weight(1f)) {
-                    AnimatedContent(
-                        targetState = updateTitle(update),
-                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-                        label = "updateTitle"
-                    ) { title -> Text(title, color = onBackground, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold) }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        when (val s = update) {
-                            DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> desktopText("Please wait while we check for the latest features.")
-                            is DesktopUpdater.State.UpToDate -> desktopText("You're on the latest version, v%1\$s.", s.installed)
-                            is DesktopUpdater.State.Failed -> s.message
-                            is DesktopUpdater.State.Available -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
-                                "This copy can't update itself. Download the new version from the release page."
-                                else "This copy can't update itself. Download the installer from the release page.")
-                            is DesktopUpdater.State.Downloading -> desktopText("Auralis downloads it in the background. Keep listening.")
-                            is DesktopUpdater.State.Ready -> desktopText("Downloaded. Restart Auralis to finish updating.")
-                        },
-                        color = muted, fontSize = 13.5.sp, lineHeight = 19.sp
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        UpdateChip(desktopText("Installed v%1\$s", version))
-                        UpdateChip(if (isMacOs) "macOS · FOSS" else "Windows · FOSS")
-                        if (release != null) {
-                            UpdateChip(desktopText("New v%1\$s", release.displayVersion) +
-                                (if (release.installer.size > 0) " · " + com.auralis.music.util.formatBytes(release.installer.size) else ""), accent = true)
-                        }
-                    }
+    val actions: @Composable () -> Unit = {
+        Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (val s = update) {
+                DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> FilledAction(desktopText("Checking…"), enabled = false) {}
+                is DesktopUpdater.State.UpToDate, is DesktopUpdater.State.Failed -> FilledAction(desktopText("Check again"), onClick = check)
+                is DesktopUpdater.State.Available -> {
+                    FilledAction(desktopText("Open release page")) { openUrl(s.release.pageUrl) }
+                    OutlinedAction(desktopText("Later")) { DesktopUpdater.hidePrompt() }
                 }
-                Spacer(Modifier.width(16.dp))
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (val s = update) {
-                        DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> FilledAction(desktopText("Checking…"), enabled = false) {}
-                        is DesktopUpdater.State.UpToDate, is DesktopUpdater.State.Failed -> FilledAction(desktopText("Check again"), onClick = check)
-                        is DesktopUpdater.State.Available -> {
-                            FilledAction(desktopText("Open release page")) { openUrl(s.release.pageUrl) }
-                            OutlinedAction(desktopText("Later")) { DesktopUpdater.hidePrompt() }
-                        }
-                        is DesktopUpdater.State.Downloading -> Unit
-                        is DesktopUpdater.State.Ready -> {
-                            FilledAction(desktopText(if (restarting) "Restarting…" else "Restart to update"), enabled = !restarting) {
-                                scope.launch { message = DesktopUpdater.restartToUpdate() }
+                is DesktopUpdater.State.Downloading -> Unit
+                is DesktopUpdater.State.Ready -> {
+                    FilledAction(desktopText(if (restarting) "Restarting…" else "Restart to update"), enabled = !restarting) {
+                        scope.launch { message = DesktopUpdater.restartToUpdate() }
+                    }
+                    OutlinedAction(desktopText("Later")) { DesktopUpdater.hidePrompt() }
+                }
+            }
+        }
+    }
+    SettingsGroup("Current version", Icons.Outlined.SystemUpdateAlt) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val inlineActions = maxWidth >= 620.dp
+                val hasActions = update !is DesktopUpdater.State.Downloading
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.align(if (inlineActions) Alignment.CenterVertically else Alignment.Top)) {
+                        UpdateOrb(update, checking, primary)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = updateTitle(update),
+                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                            label = "updateTitle"
+                        ) { title -> Text(title, color = onBackground, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold) }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            when (val s = update) {
+                                DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> desktopText("Please wait while we check for the latest features.")
+                                is DesktopUpdater.State.UpToDate -> desktopText("You're on the latest version, v%1\$s.", s.installed)
+                                is DesktopUpdater.State.Failed -> s.message
+                                is DesktopUpdater.State.Available -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
+                                    "This copy can't update itself. Download the new version from the release page."
+                                    else "This copy can't update itself. Download the installer from the release page.")
+                                is DesktopUpdater.State.Downloading -> desktopText("Auralis downloads it in the background. Keep listening.")
+                                is DesktopUpdater.State.Ready -> desktopText("Downloaded. Restart Auralis to finish updating.")
+                            },
+                            color = muted, fontSize = 13.5.sp, lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            UpdateChip(desktopText("Installed v%1\$s", version))
+                            UpdateChip(if (isMacOs) "macOS · FOSS" else "Windows · FOSS")
+                            if (release != null) {
+                                UpdateChip(desktopText("New v%1\$s", release.displayVersion) +
+                                    (if (release.installer.size > 0) " · " + com.auralis.music.util.formatBytes(release.installer.size) else ""), accent = true)
                             }
-                            OutlinedAction(desktopText("Later")) { DesktopUpdater.hidePrompt() }
+                        }
+                        if (!inlineActions && hasActions) {
+                            Spacer(Modifier.height(16.dp))
+                            actions()
                         }
                     }
+                    if (inlineActions && hasActions) actions()
                 }
             }
             val download = update as? DesktopUpdater.State.Downloading
@@ -460,23 +450,23 @@ internal fun UpdatesPane() {
         }
     }
     key(revision) {
-        SettingsGroup("Update settings") {
-            SettingToggle("Automatically check for updates", "Once a day while Auralis is open", UpdatePreferences.autoCheck) {
+        SettingsGroup("Update settings", Icons.Outlined.SystemUpdateAlt) {
+            SettingToggle("Automatically check for updates", "On startup and hourly while Auralis is open", UpdatePreferences.autoCheck) {
                 UpdatePreferences.autoCheck = it
             }
-            SettingToggle("Enable update notifications", "A card in the corner when an update is ready", UpdatePreferences.prompts) {
+            SettingToggle("Enable update notifications", "Show a pop-up when a newer version is found", UpdatePreferences.prompts) {
                 UpdatePreferences.prompts = it
             }
         }
     }
-    SettingsGroup("Changelog") {
+    SettingsGroup("Changelog", Icons.AutoMirrored.Outlined.Article) {
         val bundledNotes = remember(version) {
             DesktopReleaseCheck::class.java.getResourceAsStream("/desktop-release-notes-$version.txt")
                 ?.bufferedReader()?.use { it.readText().trim() }.orEmpty()
         }
         val shown = latest
         val notesVersion = shown?.displayVersion ?: version
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Auralis · $notesVersion", color = onBackground, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 ReleaseNotes(shown?.notes?.ifBlank { null } ?: bundledNotes.takeIf { notesVersion == version }, onBackground, primary)
@@ -515,12 +505,14 @@ private fun UpdateOrb(state: DesktopUpdater.State, checking: Boolean, primary: C
 
 @Composable
 private fun UpdateChip(text: String, accent: Boolean = false) {
-    val primary = MaterialTheme.colorScheme.primary
-    Surface(shape = RoundedCornerShape(50), color = if (accent) primary.copy(alpha = .18f) else Color.White.copy(alpha = .07f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, if (accent) primary.copy(alpha = .35f) else Color.White.copy(alpha = .08f))) {
-        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-            color = if (accent) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    val colors = MaterialTheme.colorScheme
+    val tone = if (accent) colors.primary else colors.onSurface
+    DesktopBadge(
+        text,
+        color = if (accent) colors.onSurface else colors.onSurfaceVariant,
+        background = tone.copy(alpha = if (accent) .18f else .07f),
+        border = BorderStroke(1.dp, tone.copy(alpha = if (accent) .35f else .08f))
+    )
 }
 
 @Composable

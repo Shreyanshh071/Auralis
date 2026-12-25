@@ -696,7 +696,7 @@ private fun ExpandedMiniPlayerView(
                     modifier = Modifier.matchParentSize()
                 )
             }
-            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = true))
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = true, strength = 0.90f, cornerRadius = 24.dp))
 
             Column(
             modifier = Modifier
@@ -1045,7 +1045,7 @@ private fun ClassicMiniPlayerView(
                     isVisible = LocalMiniPlayerOnScreen.current
                 )
             }
-            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark, strength = 0.85f, cornerRadius = 12.dp))
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -1374,7 +1374,7 @@ private fun NewMiniPlayerPillView(
                     isVisible = LocalMiniPlayerOnScreen.current
                 )
             }
-            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark))
+            Box(Modifier.matchParentSize().winterMiniPlayerFrost(isDark = winterIsDark, strength = 0.88f, cornerRadius = 32.dp))
 
         Row(
             modifier = Modifier

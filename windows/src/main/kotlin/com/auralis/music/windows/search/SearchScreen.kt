@@ -3,6 +3,7 @@ package com.auralis.music.windows.search
 import androidx.compose.foundation.layout.fillMaxHeight
 
 import com.auralis.music.ui.i18n.desktopText
+import com.auralis.music.domain.model.Artist
 
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
@@ -11,7 +12,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.hoverable
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,20 +22,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.animateContentSize
+import com.auralis.music.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,12 +44,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.auralis.music.ui.components.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,10 +66,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.music.ui.search.LocalSearchUi
@@ -99,21 +99,22 @@ fun FindMusicDropdown(
     compact: Boolean = false,
     /** The slim field centred in the title bar; the results open centred beneath it. */
     bar: Boolean = false,
-    focusRequests: Int = 0
+    focusRequests: Int = 0,
+    onOpenArtist: ((Artist) -> Unit)? = null
 ) {
     var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
     var mounted by remember { androidx.compose.runtime.mutableStateOf(false) }
-    val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
+    var anchorWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusRequests) { if (bar && focusRequests > 0) focus.requestFocus() }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val gap = with(density) { (if (bar) 40.dp else if (compact) 46.dp else 72.dp).roundToPx() }
+    val gap = with(density) { (if (bar) com.auralis.music.windows.TITLE_SEARCH_HEIGHT + 6.dp else if (compact) 46.dp else 72.dp).roundToPx() }
     val position = remember(gap, bar) {
         object : androidx.compose.ui.window.PopupPositionProvider {
             override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect,
                 windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection,
                 popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
-                val x = (if (bar) anchorBounds.center.x - popupContentSize.width / 2 else anchorBounds.right - popupContentSize.width)
+                val x = (if (bar) anchorBounds.left else anchorBounds.right - popupContentSize.width)
                     .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
                 val y = (anchorBounds.top + gap).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
                 return androidx.compose.ui.unit.IntOffset(x, y)
@@ -128,7 +129,10 @@ fun FindMusicDropdown(
     fun submit(text: String) {
         if (text.isNotBlank()) { dismiss(); if (bar) focusManager.clearFocus(); onSearch(text) }
     }
-    fun open() { mounted = true; expanded = true }
+    fun open() {
+        if (bar && !expanded && state.hasSubmitted) state.onQueryChange(state.query)
+        expanded = true
+    }
     val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A press on the title bar's drag area (handled by Windows, not Compose) closes the dropdown.
@@ -136,10 +140,19 @@ fun FindMusicDropdown(
     LaunchedEffect(titleBarPresses) {
         if (bar && titleBarPresses > 0 && (expanded || fieldFocused)) { dismiss(); focusManager.clearFocus() }
     }
-    Box {
+    val showPopup = if (bar) {
+        expanded && anchorWidthPx > 0 && state.query.isNotBlank() &&
+            (state.suggestions.isNotEmpty() || state.liveSongs.isNotEmpty() ||
+                (onOpenArtist != null && state.liveArtists.isNotEmpty()))
+    } else mounted
+    Box(if (bar) Modifier.onSizeChanged { anchorWidthPx = it.width } else Modifier) {
         if (bar) {
-            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
-                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = if (hovered || expanded) .14f else .08f))
+            val fieldStyle = MaterialTheme.typography.bodyMedium.copy(
+                color = Color(0xFFF3EEF6),
+                letterSpacing = 0.1.sp
+            )
+            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(50))
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = if (hovered || expanded) .12f else .035f))
                 .hoverable(hover)
                 .clickable(interactionSource = hover, indication = null) { focus.requestFocus(); open() }
                 .padding(horizontal = 12.dp),
@@ -150,7 +163,7 @@ fun FindMusicDropdown(
                         value = state.query,
                         onValueChange = { state.onQueryChange(it); if (!expanded) open() },
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = androidx.compose.ui.graphics.Color(0xFFE8E4EB)),
+                        textStyle = fieldStyle,
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color(0xFFE8E4EB)),
                         modifier = Modifier.fillMaxSize().focusRequester(focus)
                             .onFocusChanged { f ->
@@ -170,9 +183,8 @@ fun FindMusicDropdown(
                         decorationBox = { innerTextField ->
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
                                 if (state.query.isEmpty()) Text(
-                                    desktopText("What do you want to play?"),
-                                    fontSize = 14.sp,
-                                    color = androidx.compose.ui.graphics.Color(0xFF9E98A6),
+                                    text = desktopText("Search"),
+                                    style = fieldStyle.copy(color = Color.White.copy(alpha = .72f)),
                                     maxLines = 1
                                 )
                                 innerTextField()
@@ -204,7 +216,8 @@ fun FindMusicDropdown(
             Spacer(Modifier.width(10.dp))
             Text(desktopText("Find music"), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp))
         }
-        if (mounted) {
+        if (showPopup) {
+            com.auralis.music.ui.components.DesktopModalEffect(active = !bar || (expanded && fieldFocused))
             androidx.compose.ui.window.Popup(
                 popupPositionProvider = position,
                 // Title bar: typing stays in the bar, so the dropdown never takes focus.
@@ -214,8 +227,9 @@ fun FindMusicDropdown(
                 onDismissRequest = { if (!(bar && hovered)) { dismiss(); if (bar) focusManager.clearFocus() } },
                 properties = androidx.compose.ui.window.PopupProperties(focusable = !bar)
             ) {
+                val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
                 LaunchedEffect(expanded) {
-                    if (expanded) {
+                    if (!bar && expanded) {
                         androidx.compose.runtime.withFrameNanos { }
                         focus.requestFocus()
                         onTypingChange(true)
@@ -225,9 +239,9 @@ fun FindMusicDropdown(
                     if (expanded) {
                         // Start on this popup's clock. The parent
                         // clock can finish the animation while a new popup is being created.
-                        reveal.animateTo(1f, androidx.compose.animation.core.tween(220,
+                        reveal.animateTo(1f, androidx.compose.animation.core.tween(if (bar) 140 else 220,
                             easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                        if (state.hasSubmitted) state.onQueryChange(state.query)
+                        if (!bar && state.hasSubmitted) state.onQueryChange(state.query)
                     } else {
                         reveal.animateTo(0f, androidx.compose.animation.core.tween(140,
                             easing = androidx.compose.animation.core.FastOutSlowInEasing))
@@ -236,26 +250,30 @@ fun FindMusicDropdown(
                 }
                 // Use the already cached cover for the frosted backdrop. GPU readback of the
                 // whole window here stalled the event thread before the first popup frame.
-                SearchDropdownSurface(liquidify, artwork, glass = bar, modifier = Modifier.width(if (bar) 620.dp else 480.dp)
+                val popupWidth = if (bar) with(density) { anchorWidthPx.toDp() } else 480.dp
+                SearchDropdownSurface(liquidify, artwork, glass = bar, modifier = Modifier.width(popupWidth)
                     .heightIn(max = 460.dp)
                     .then(Modifier.graphicsLayer {
                         // Make the very first painted frame visible, before the frame clock
                         // begins advancing the rest of the fade.
-                        alpha = if (expanded) maxOf(.08f, reveal.value) else reveal.value
-                        translationY = -10.dp.toPx() * (1f - reveal.value)
-                        scaleX = .97f + .03f * reveal.value
-                        scaleY = scaleX
+                        alpha = if (expanded) maxOf(if (bar) .25f else .08f, reveal.value) else reveal.value
+                        translationY = -(if (bar) 6.dp else 10.dp).toPx() * (1f - reveal.value)
+                        scaleY = .97f + .03f * reveal.value
+                        scaleX = if (bar) 1f else scaleY
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (bar) .5f else 1f, 0f)
                     })) {
                     Column(Modifier.fillMaxWidth().padding(top = if (bar) 8.dp else 4.dp)) {
-                        if (!bar) SearchBar(state.query, state::onQueryChange, { submit(state.query) }, state::clear, focus,
-                            Modifier.fillMaxWidth().padding(12.dp))
+                        if (!bar) SearchBar(state.query, state::onQueryChange, { submit(state.query) }, state::clear,
+                            ::dismiss, focus, Modifier.fillMaxWidth().padding(12.dp))
                         Box(Modifier.fillMaxWidth()) {
                             SuggestionsOrRecent(state, currentTrackId, isPlaying,
                                 onPlay = { track, tracks -> dismiss(); onPlay(track, tracks) },
                                 onPlayNext = onPlayNext, onAddToQueue = onAddToQueue,
                                 onMenuClick = { dismiss(); onMenuClick(it) }, onSearch = ::submit,
-                                fillAvailableHeight = false)
+                                fillAvailableHeight = false,
+                                onOpenArtist = onOpenArtist?.let { openArtist ->
+                                    { artist -> dismiss(); if (bar) focusManager.clearFocus(); openArtist(artist) }
+                                })
                         }
                     }
                 }
@@ -322,42 +340,56 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val results = state.results
-            when {
-                state.isSearching && results.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-                }
-                state.hasSubmitted && results.isNotEmpty() -> CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
-                    SearchResultsList(
-                        results = results,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                        query = state.query,
-                        searchFailed = state.searchFailed,
-                        onRetry = { state.search() },
+            val searchPhase = when {
+                state.isSearching && results.isEmpty() -> "loading"
+                state.hasSubmitted && results.isNotEmpty() -> "results"
+                state.hasSubmitted && state.searchFailed -> "error"
+                state.hasSubmitted -> "empty"
+                else -> "recent"
+            }
+            PageHost(
+                target = searchPhase,
+                motion = { _, _ -> PageMotion.Switch },
+                reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                modifier = Modifier.fillMaxSize()
+            ) { phase ->
+                when (phase) {
+                    "loading" -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                    }
+                    "results" -> CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
+                        SearchResultsList(
+                            results = results,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                            query = state.query,
+                            searchFailed = state.searchFailed,
+                            onRetry = { state.search() },
+                            currentTrackId = currentTrackId,
+                            isPlaying = isPlaying,
+                            onTrackClick = { track, list ->
+                                if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
+                            },
+                            onPlayNext = onPlayNext,
+                            onAddToQueue = onAddToQueue,
+                            onMenuClick = onMenuClick,
+                            onArtistClick = onOpenArtist,
+                            onPlaylistClick = onOpenAlbum
+                        )
+                    }
+                    "error" -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") { state.search() }
+                    "empty" -> CenteredMessage("No results for “${state.query}”")
+                    else -> SuggestionsOrRecent(
+                        state = state,
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
-                        onTrackClick = { track, list ->
+                        onPlay = { track, list ->
                             if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
                         },
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
-                        onMenuClick = onMenuClick,
-                        onArtistClick = onOpenArtist,
-                        onPlaylistClick = onOpenAlbum
+                        onMenuClick = onMenuClick
                     )
                 }
-                state.hasSubmitted && state.searchFailed -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") { state.search() }
-                state.hasSubmitted -> CenteredMessage("No results for “${state.query}”")
-                else -> SuggestionsOrRecent(
-                    state = state,
-                    currentTrackId = currentTrackId,
-                    isPlaying = isPlaying,
-                    onPlay = { track, list ->
-                        if (onPlay != null) onPlay(track, list) else onUnavailable("Playback needs VLC (64-bit)")
-                    },
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onMenuClick = onMenuClick
-                )
             }
         }
     }
@@ -370,6 +402,7 @@ private fun SearchBar(
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
+    onDismiss: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
@@ -395,12 +428,12 @@ private fun SearchBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
-                        // Enter searches, Esc clears (desktop keyboards have no IME search key).
+                        // Enter searches, Escape closes the dropdown.
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter -> { onSearch(); true }
-                                Key.Escape -> { onClear(); true }
+                                Key.Escape -> { onDismiss(); true }
                                 else -> false
                             }
                         }
@@ -431,7 +464,8 @@ private fun SuggestionsOrRecent(
     onAddToQueue: (com.auralis.music.domain.model.Track) -> Unit,
     onMenuClick: (com.auralis.music.domain.model.Track) -> Unit,
     onSearch: (String) -> Unit = { state.search(it) },
-    fillAvailableHeight: Boolean = true
+    fillAvailableHeight: Boolean = true,
+    onOpenArtist: ((Artist) -> Unit)? = null
 ) {
     val recent by state.recentQueries.collectAsState(initial = emptyList())
     if (state.query.isBlank() && recent.isEmpty()) {
@@ -446,6 +480,8 @@ private fun SuggestionsOrRecent(
             query = state.query,
             suggestions = state.suggestions,
             liveSongs = state.liveSongs,
+            liveArtists = state.liveArtists,
+            onOpenArtist = onOpenArtist,
             recentQueries = recent,
             fillAvailableHeight = fillAvailableHeight,
             currentTrackId = currentTrackId,

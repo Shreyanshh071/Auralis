@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Cozy winter-dusk espresso background: warm bronze heart fading into frosty deep slate-espresso -->
+    <radialGradient id="bg-winter-espresso" cx="24%" cy="20%" r="92%" fx="19%" fy="16%">
+      <stop offset="0%" stop-color="#4A3429"/>
+      <stop offset="40%" stop-color="#251C18"/>
+      <stop offset="78%" stop-color="#141315"/>
+      <stop offset="100%" stop-color="#0C0D10"/>
+    </radialGradient>
+
+    <radialGradient id="hearth-aura" cx="50%" cy="49%" r="42%">
+      <stop offset="0%" stop-color="#7E4831" stop-opacity="0.24"/>
+      <stop offset="65%" stop-color="#35201A" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#141315" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="snow-bokeh" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#F2F6FA" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F2F6FA" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Left-swept velvet crimson crown gradients -->
+    <linearGradient id="cap-left-main" x1="75%" y1="15%" x2="15%" y2="85%">
+      <stop offset="0%" stop-color="#DE3F44"/>
+      <stop offset="52%" stop-color="#AF2027"/>
+      <stop offset="100%" stop-color="#701116"/>
+    </linearGradient>
+
+    <linearGradient id="cap-left-fold" x1="85%" y1="0%" x2="10%" y2="95%">
+      <stop offset="0%" stop-color="#8C161C"/>
+      <stop offset="55%" stop-color="#680F14"/>
+      <stop offset="100%" stop-color="#47080C"/>
+    </linearGradient>
+
+    <linearGradient id="cap-left-highlight" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F67E7A" stop-opacity="0.32"/>
+      <stop offset="65%" stop-color="#D93B40" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Knit cream cuff & fluffy pom-pom -->
+    <linearGradient id="knit-cuff" x1="40%" y1="0%" x2="55%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="62%" stop-color="#EFE8DF"/>
+      <stop offset="100%" stop-color="#D1C4B6"/>
+    </linearGradient>
+
+    <radialGradient id="shearling-pom" cx="38%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#F3EDE4"/>
+      <stop offset="100%" stop-color="#C8BBAE"/>
+    </radialGradient>
+
+    <filter id="logo-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#060506" flood-opacity="0.50"/>
+    </filter>
+
+    <filter id="hat-shadow" x="-20%" y="-20%" width="145%" height="145%">
+      <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#070506" flood-opacity="0.52"/>
+    </filter>
+
+    <filter id="cuff-cast-blur" x="-15%" y="-15%" width="130%" height="140%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+
+    <clipPath id="logo-stroke-clip">
+      <path d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698" fill="none" stroke="#000" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+    </clipPath>
+  </defs>
+
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#bg-winter-espresso)"/>
+    <rect width="1024" height="1024" fill="url(#hearth-aura)"/>
+    <circle cx="164" cy="212" r="22" fill="url(#snow-bokeh)" opacity="0.11"/>
+    <circle cx="848" cy="236" r="26" fill="url(#snow-bokeh)" opacity="0.1"/>
+    <circle cx="152" cy="626" r="18" fill="url(#snow-bokeh)" opacity="0.09"/>
+    <circle cx="864" cy="676" r="24" fill="url(#snow-bokeh)" opacity="0.1"/>
+    <circle cx="756" cy="154" r="15" fill="url(#snow-bokeh)" opacity="0.12"/>
+    <circle cx="238" cy="172" r="3.6" fill="#F4F2F0" opacity="0.3"/>
+    <circle cx="316" cy="142" r="2.5" fill="#F4F2F0" opacity="0.34"/>
+    <circle cx="216" cy="488" r="4.0" fill="#F4F2F0" opacity="0.24"/>
+    <circle cx="224" cy="756" r="3.4" fill="#F4F2F0" opacity="0.25"/>
+    <circle cx="812" cy="198" r="3.4" fill="#F4F2F0" opacity="0.32"/>
+    <circle cx="878" cy="456" r="4.2" fill="#F4F2F0" opacity="0.22"/>
+    <circle cx="792" cy="748" r="3.6" fill="#F4F2F0" opacity="0.26"/>
+    <circle cx="686" cy="862" r="2.8" fill="#F4F2F0" opacity="0.24"/>
+    <circle cx="434" cy="864" r="3.0" fill="#F4F2F0" opacity="0.22"/>
+    <g stroke="#EFECE8" stroke-width="2.0" stroke-linecap="round" opacity="0.22">
+    <line x1="824.0" y1="304.0" x2="824.0" y2="282.0"/>
+    <line x1="824.0" y1="291.7" x2="819.4" y2="287.6"/>
+    <line x1="824.0" y1="291.7" x2="828.6" y2="287.6"/>
+    <line x1="824.0" y1="304.0" x2="843.1" y2="293.0"/>
+    <line x1="834.7" y1="297.8" x2="836.0" y2="291.8"/>
+    <line x1="834.7" y1="297.8" x2="840.5" y2="299.7"/>
+    <line x1="824.0" y1="304.0" x2="843.1" y2="315.0"/>
+    <line x1="834.7" y1="310.2" x2="840.5" y2="308.3"/>
+    <line x1="834.7" y1="310.2" x2="836.0" y2="316.2"/>
+    <line x1="824.0" y1="304.0" x2="824.0" y2="326.0"/>
+    <line x1="824.0" y1="316.3" x2="828.6" y2="320.4"/>
+    <line x1="824.0" y1="316.3" x2="819.4" y2="320.4"/>
+    <line x1="824.0" y1="304.0" x2="804.9" y2="315.0"/>
+    <line x1="813.3" y1="310.2" x2="812.0" y2="316.2"/>
+    <line x1="813.3" y1="310.2" x2="807.5" y2="308.3"/>
+    <line x1="824.0" y1="304.0" x2="804.9" y2="293.0"/>
+    <line x1="813.3" y1="297.8" x2="807.5" y2="299.7"/>
+    <line x1="813.3" y1="297.8" x2="812.0" y2="291.8"/>
+  </g>
+    <g stroke="#EFECE8" stroke-width="1.9" stroke-linecap="round" opacity="0.18">
+    <line x1="192.0" y1="628.0" x2="192.0" y2="609.0"/>
+    <line x1="192.0" y1="617.4" x2="188.0" y2="613.8"/>
+    <line x1="192.0" y1="617.4" x2="196.0" y2="613.8"/>
+    <line x1="192.0" y1="628.0" x2="208.5" y2="618.5"/>
+    <line x1="201.2" y1="622.7" x2="202.3" y2="617.5"/>
+    <line x1="201.2" y1="622.7" x2="206.3" y2="624.3"/>
+    <line x1="192.0" y1="628.0" x2="208.5" y2="637.5"/>
+    <line x1="201.2" y1="633.3" x2="206.3" y2="631.7"/>
+    <line x1="201.2" y1="633.3" x2="202.3" y2="638.5"/>
+    <line x1="192.0" y1="628.0" x2="192.0" y2="647.0"/>
+    <line x1="192.0" y1="638.6" x2="196.0" y2="642.2"/>
+    <line x1="192.0" y1="638.6" x2="188.0" y2="642.2"/>
+    <line x1="192.0" y1="628.0" x2="175.5" y2="637.5"/>
+    <line x1="182.8" y1="633.3" x2="181.7" y2="638.5"/>
+    <line x1="182.8" y1="633.3" x2="177.7" y2="631.7"/>
+    <line x1="192.0" y1="628.0" x2="175.5" y2="618.5"/>
+    <line x1="182.8" y1="622.7" x2="177.7" y2="624.3"/>
+    <line x1="182.8" y1="622.7" x2="181.7" y2="617.5"/>
+  </g>
+    <g stroke="#EFECE8" stroke-width="2.1" stroke-linecap="round" opacity="0.19">
+    <line x1="818.0" y1="636.0" x2="818.0" y2="612.0"/>
+    <line x1="818.0" y1="622.6" x2="813.0" y2="618.1"/>
+    <line x1="818.0" y1="622.6" x2="823.0" y2="618.1"/>
+    <line x1="818.0" y1="636.0" x2="838.8" y2="624.0"/>
+    <line x1="829.6" y1="629.3" x2="831.0" y2="622.7"/>
+    <line x1="829.6" y1="629.3" x2="836.0" y2="631.4"/>
+    <line x1="818.0" y1="636.0" x2="838.8" y2="648.0"/>
+    <line x1="829.6" y1="642.7" x2="836.0" y2="640.6"/>
+    <line x1="829.6" y1="642.7" x2="831.0" y2="649.3"/>
+    <line x1="818.0" y1="636.0" x2="818.0" y2="660.0"/>
+    <line x1="818.0" y1="649.4" x2="823.0" y2="653.9"/>
+    <line x1="818.0" y1="649.4" x2="813.0" y2="653.9"/>
+    <line x1="818.0" y1="636.0" x2="797.2" y2="648.0"/>
+    <line x1="806.4" y1="642.7" x2="805.0" y2="649.3"/>
+    <line x1="806.4" y1="642.7" x2="800.0" y2="640.6"/>
+    <line x1="818.0" y1="636.0" x2="797.2" y2="624.0"/>
+    <line x1="806.4" y1="629.3" x2="800.0" y2="631.4"/>
+    <line x1="806.4" y1="629.3" x2="805.0" y2="622.7"/>
+  </g>
+  </g>
+
+  <g id="auralis-mark" transform="translate(0, 38)">
+    <g id="logo-mark" filter="url(#logo-shadow)">
+      <path
+        fill="none"
+        stroke="#F4F1ED"
+        stroke-width="38"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+      <path
+        fill="#F4F1ED"
+        d="M559,356 A32,32 0,1 1,495,356 A32,32 0,1 1,559,356 M408,606 A32,32 0,1 1,344,606 A32,32 0,1 1,408,606 M685,606 A32,32 0,1 1,621,606 A32,32 0,1 1,685,606"/>
+    </g>
+
+    <!-- Soft ambient shadow cast onto top-left arc beneath left-tilted cuff -->
+    <g clip-path="url(#logo-stroke-clip)">
+      <path
+        d="M 408,302 C 454,250 544,234 616,264 L 614,288 C 542,258 458,274 414,324 Z"
+        fill="#1B1310"
+        opacity="0.28"
+        filter="url(#cuff-cast-blur)"/>
+    </g>
+
+    <!-- Left-tilted knit Santa cap leaving the top-right open hook 100% clear -->
+    <g id="christmas-elements" filter="url(#hat-shadow)">
+      <!-- Folded crimson tail curving gracefully into the wide open space to the upper-left -->
+      <path
+        d="M 488,154 C 414,148 350,192 328,266 C 322,288 322,312 330,332 C 348,338 370,328 380,306 C 396,268 430,234 478,216 Z"
+        fill="url(#cap-left-fold)"/>
+
+      <!-- Main crimson body swept smoothly upward and right over the crown -->
+      <path
+        d="M 608,242 C 598,176 546,126 478,128 C 428,128 384,154 358,198 C 344,224 338,252 342,276 C 370,248 412,230 458,226 C 508,224 562,232 608,242 Z"
+        fill="url(#cap-left-main)"/>
+
+      <!-- Soft highlight across crown -->
+      <path
+        d="M 592,226 C 580,174 536,136 478,136 C 440,136 408,150 386,174 C 426,160 474,162 514,182 C 548,200 572,214 592,226 Z"
+        fill="url(#cap-left-highlight)"/>
+
+      <!-- Subtle fabric fold crease -->
+      <path
+        d="M 468,194 C 424,198 386,226 364,268"
+        fill="none"
+        stroke="#47080C"
+        stroke-width="4.5"
+        stroke-linecap="round"
+        opacity="0.46"/>
+
+      <!-- Plush pom-pom hanging cleanly in the open left space (clear of all strokes) -->
+      <path
+        d="M 332,314 C 317,312 303,321 299,335 C 292,344 292,359 301,368 C 306,381 320,389 334,386 C 349,390 363,381 366,367 C 374,357 373,341 364,332 C 360,318 346,310 332,314 Z"
+        fill="url(#shearling-pom)"/>
+
+      <!-- Organic knit cuff hugging the upper-left curve (-148 deg to -42 deg) -->
+      <path
+        d="M 416,298
+           C 400,286 404,264 422,254
+           C 444,232 480,214 518,210
+           C 556,204 592,212 612,230
+           C 628,244 628,266 610,272
+           C 594,277 574,266 554,262
+           C 526,258 494,264 468,280
+           C 452,290 434,308 416,298 Z"
+        fill="url(#knit-cuff)"/>
+
+      <!-- Subtle vertical knit cuff ribbing -->
+      <g>
+        <path d="M 434,267 Q 436.0,278.5 444,290" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 459,249 Q 460.5,262.0 468,275" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 485,236 Q 486.0,250.0 493,264" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 512,226 Q 512.0,240.5 518,255" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 539,222 Q 538.5,236.0 544,250" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 566,222 Q 565.0,236.0 570,250" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 592,228 Q 590.5,242.0 595,256" fill="none" stroke="#BCAE9F" stroke-width="2.4" stroke-linecap="round" opacity="0.28"/>
+      </g>
+    </g>
+  </g>
+</svg>

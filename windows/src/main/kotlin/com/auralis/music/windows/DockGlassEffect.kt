@@ -3,6 +3,7 @@
 package com.auralis.music.windows
 
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import com.auralis.music.ui.glass.Vitro
 import org.jetbrains.skia.ColorFilter
 import org.jetbrains.skia.ColorMatrix
 import org.jetbrains.skia.FilterTileMode
@@ -10,17 +11,41 @@ import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
-/** Compiled once per dock, filters rebuilt only on size/density changes. */
-internal class DockGlassEffect : AutoCloseable {
-    private val effect = RuntimeEffect.makeForShader(DockLensShader)
+// Only the immutable programs are shared. Each surface owns its uniforms.
+internal object DesktopGlassPrograms {
+    private val vitroLens by lazy { RuntimeEffect.makeForShader(Vitro.shader) }
+    private val dockLens by lazy { RuntimeEffect.makeForShader(DockLensShader) }
+    val rim by lazy { RuntimeEffect.makeForShader(LiquidGlassHighlightShader) }
+
+    fun lens(vitro: Boolean) = if (vitro) vitroLens else dockLens
+
+    fun prepare() {
+        lens(Vitro.enabled)
+        if (!Vitro.enabled) rim
+    }
+}
+
+internal class DockGlassEffect(private val vitro: Boolean = Vitro.enabled) : AutoCloseable {
+    private val uniforms = RuntimeShaderBuilder(DesktopGlassPrograms.lens(vitro))
     fun create(width: Float, height: Float, padding: Float, density: Float, cornerRadius: Float = height / 2f,
         blurDp: Float = 18f, lensHeightDp: Float = 20f, lensAmountDp: Float = 28f,
-        lensBand: Float = .45f, chromaticAberration: Float = 1f): androidx.compose.ui.graphics.RenderEffect {
-        return RuntimeShaderBuilder(effect).use { builder ->
+        lensBand: Float = .45f, chromaticAberration: Float = 1f,
+        compactBlurDp: Float = 2.5f): androidx.compose.ui.graphics.RenderEffect {
+        return uniforms.let { builder ->
             builder.uniform("size", width, height)
             builder.uniform("offset", -padding, -padding)
             val radius = cornerRadius.coerceAtMost(minOf(width, height) / 2f)
             builder.uniform("cornerRadii", radius, radius, radius, radius)
+            if (vitro) {
+                builder.uniform("density", density)
+                builder.uniform("dark", 1f)
+                // Desktop panels often cover dense text. Keep the regular Vitro blur on
+                // compact controls and use the panel's readability budget elsewhere.
+                val sigma = density * if (minOf(width, height) <= 50f * density) compactBlurDp else blurDp.coerceIn(6.5f, 12f)
+                return@let ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null).use { blur ->
+                    ImageFilter.makeRuntimeShader(builder, "content", blur).asComposeRenderEffect()
+                }
+            }
             // A fixed rim is almost invisible on large menus. Keep the same
             // lens curve across a proportional band of each glass surface.
             builder.uniform("refractionHeight", maxOf(lensHeightDp * density, minOf(width, height) * lensBand))
@@ -43,32 +68,52 @@ internal class DockGlassEffect : AutoCloseable {
             }
         }
     }
-    override fun close() = effect.close()
+    override fun close() = uniforms.close()
 }
 
 /** Directional half-dp highlight from Kyant's Highlight.Default. */
 internal class LiquidGlassRim : AutoCloseable {
-    private val effect = RuntimeEffect.makeForShader(LiquidGlassHighlightShader)
-    fun draw(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, radius: Float, density: Float) {
-        RuntimeShaderBuilder(effect).use { builder ->
+    private val uniforms = if (Vitro.enabled) null else RuntimeShaderBuilder(DesktopGlassPrograms.rim)
+    fun draw(
+        canvas: org.jetbrains.skia.Canvas,
+        width: Float,
+        height: Float,
+        radius: Float,
+        density: Float,
+        alpha: Float = 1f,
+        falloff: Float = 1f,
+        clipInside: Boolean = false
+    ) {
+        if (alpha <= 0f) return
+        uniforms?.let { builder ->
             builder.uniform("size", width, height)
             val r = radius.coerceAtMost(minOf(width, height) / 2f)
             builder.uniform("cornerRadii", r, r, r, r)
+            builder.uniform("alphaScale", alpha)
+            builder.uniform("falloff", falloff)
             builder.makeShader().use { shader ->
                 org.jetbrains.skia.Paint().use { paint ->
                     paint.shader = shader
                     paint.mode = org.jetbrains.skia.PaintMode.STROKE
                     paint.strokeWidth = kotlin.math.ceil(.5f * density) * 2f
                     paint.blendMode = org.jetbrains.skia.BlendMode.PLUS
+                    val rrect = org.jetbrains.skia.RRect.makeXYWH(0f, 0f, width, height, r)
                     org.jetbrains.skia.MaskFilter.makeBlur(org.jetbrains.skia.FilterBlurMode.NORMAL, .25f * density).use { blur ->
                         paint.maskFilter = blur
-                        canvas.drawRRect(org.jetbrains.skia.RRect.makeXYWH(0f, 0f, width, height, r), paint)
+                        if (clipInside) {
+                            canvas.save()
+                            canvas.clipRRect(rrect, true)
+                            canvas.drawRRect(rrect, paint)
+                            canvas.restore()
+                        } else {
+                            canvas.drawRRect(rrect, paint)
+                        }
                     }
                 }
             }
         }
     }
-    override fun close() = effect.close()
+    override fun close() { uniforms?.close() }
 }
 
 private const val RoundedRectSDF = """
@@ -102,6 +147,8 @@ float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
 private val LiquidGlassHighlightShader = """
 uniform float2 size;
 uniform float4 cornerRadii;
+uniform float alphaScale;
+uniform float falloff;
 $RoundedRectSDF
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
@@ -109,8 +156,8 @@ half4 main(float2 coord) {
     float radius = radiusAt(coord, cornerRadii);
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
     float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
-    float intensity = abs(dot(grad, float2(0.70710678, 0.70710678)));
-    return half4(0.5) * intensity;
+    float intensity = pow(abs(dot(grad, float2(0.70710678, 0.70710678))), falloff);
+    return half4(0.5 * alphaScale) * intensity;
 }
 """
 

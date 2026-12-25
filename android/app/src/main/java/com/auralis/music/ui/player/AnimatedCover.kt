@@ -157,7 +157,9 @@ internal fun AnimatedCover(track: Track?, isPlaying: Boolean, modifier: Modifier
         }
         // While the Canvas plays behind the player, this loop pauses under the faded cover.
         val backdrop = CanvasBackdrop.isShowing(track.id)
-        LaunchedEffect(isPlaying, foreground, failed, backdrop) { player.playWhenReady = isPlaying && foreground && !failed && !backdrop }
+        LaunchedEffect(isPlaying, foreground, visible, failed, backdrop) {
+            player.playWhenReady = isPlaying && foreground && visible && !failed && !backdrop
+        }
         val opacity by animateFloatAsState(if (ready && !failed && visible) 1f else 0f, tween(if (visible) 350 else 180), label = "motionCover")
         AndroidView(
             modifier = modifier.alpha(opacity),

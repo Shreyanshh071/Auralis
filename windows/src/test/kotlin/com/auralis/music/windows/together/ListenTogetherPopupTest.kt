@@ -55,8 +55,8 @@ class ListenTogetherPopupTest {
         try {
             var frame = 0L
             val output = File("build/screens/together-popup").apply { mkdirs() }
-            fun render(name: String) {
-                repeat(4) { scene.render(frame++ * 16_666_667L).close() }
+            fun render(name: String, frames: Int = 18) {
+                repeat(frames) { scene.render(frame++ * 16_666_667L).close() }
                 val bytes = scene.render(frame++ * 16_666_667L).use {
                     it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes }
                 }
@@ -71,9 +71,13 @@ class ListenTogetherPopupTest {
             assertEquals(488f, bounds.width, .1f)
             assertTrue(bounds.height < 460f, "The entry view is a compact popup")
             click(bounds.left + 354f, bounds.top + 104f)
+            val joinHeight = bounds.height
+            render("switch-to-host", frames = 6)
+            val switchingHeight = bounds.height
             render("host")
+            assertTrue(switchingHeight > joinHeight && switchingHeight < bounds.height)
             assertTrue(bounds.height <= 592f, "Room rules stay inside the scrollable popup")
-            assertTrue(scroll.maxValue > 0, "All four host rules can be reached by scrolling")
+            assertEquals(0, scroll.maxValue, "The host controls should fit the desktop test window")
             kotlinx.coroutines.runBlocking { scroll.scrollTo(scroll.maxValue) }
             render("host-bottom")
             click(bounds.center.x, bounds.bottom - 44f)

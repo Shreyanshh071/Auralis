@@ -181,13 +181,19 @@ fun AppTour(
                                 scope.launch { appearanceStore.updateSettings(appearance.copy(appTheme = value)) }
                             }
                         }
-                        3 -> TourChoices(listOf("Solid (default)", "Glass", "Frost"),
-                            if (!appearance.liquidGlass) "Solid (default)" else if (appearance.frostGlass) "Frost" else "Glass",
-                            accent, ink, columns = 3) { value ->
+                        3 -> TourChoices(listOf("Solid (default)", "Glass", "Frost", "Light Glass"),
+                            when {
+                                !appearance.liquidGlass -> "Solid (default)"
+                                appearance.lightGlass -> "Light Glass"
+                                appearance.frostGlass -> "Frost"
+                                else -> "Glass"
+                            },
+                            accent, ink, columns = 2) { value ->
                             scope.launch {
                                 appearanceStore.updateSettings(appearance.copy(
                                     liquidGlass = value != "Solid (default)",
-                                    frostGlass = value == "Frost"
+                                    frostGlass = value == "Frost",
+                                    lightGlass = value == "Light Glass"
                                 ))
                             }
                         }

@@ -38,7 +38,7 @@ if (-not (Test-Path $envTarget)) {
     if (-not (Test-Path $EnvFile) -or -not (Select-String -Path $EnvFile -Pattern '^DISCORD_BOT_TOKEN=.+' -Quiet)) {
         throw "No DISCORD_BOT_TOKEN in $EnvFile. Add it there (or pass -EnvFile) and run again."
     }
-    Select-String -Path $EnvFile -Pattern '^DISCORD_BOT_TOKEN=' | Select-Object -First 1 | ForEach-Object { $_.Line } | Set-Content $envTarget
+    Select-String -Path $EnvFile -Pattern '^(DISCORD_BOT_TOKEN|MUSICLINK_API_KEY)=' | ForEach-Object { $_.Line } | Set-Content $envTarget
 }
 
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $home_ `

@@ -1,5 +1,6 @@
 package com.auralis.music.windows
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.auralis.music.util.Log
 import com.sun.jna.CallbackReference
@@ -163,6 +164,7 @@ internal class NativeWindowFrame(private val window: Window, handle: Long,
                     root && (message == 0x00A1 || message == 0x00A3) && w.toInt() in CAPTION_BUTTONS -> {
                         // AWT has no native caption buttons (DefWindowProc would paint classic ones).
                         // Capture until release so dragging off a button cancels the click, like Windows.
+                        onCaptionPress?.let { java.awt.EventQueue.invokeLater(it) }
                         pressedButton = w.toInt()
                         hoverCaption(pressedButton)
                         nativeUser.getFunction("SetCapture").invokePointer(arrayOf(hwnd))
@@ -183,9 +185,9 @@ internal class NativeWindowFrame(private val window: Window, handle: Long,
                         hoverCaption(0)
                         user.CallWindowProc(previous, current, message, w, l)
                     }
-                    root && message == 0x0200 -> {
+                    message == 0x0200 -> {
                         // While captured, the pressed button stays lit only with the pointer over it.
-                        hoverCaption(if (pressedButton != 0 && clientHit(l) == pressedButton) pressedButton else 0)
+                        hoverCaption(if (root && pressedButton != 0 && clientHit(l) == pressedButton) pressedButton else 0)
                         user.CallWindowProc(previous, current, message, w, l)
                     }
                     root && message == 0x0083 -> { // WM_NCCALCSIZE: draw our bar in the client area.
@@ -247,16 +249,14 @@ internal class NativeWindowFrame(private val window: Window, handle: Long,
         val caption = captionHit(screenX, screenY)
         if (isMaximized()) return caption
         // There is no invisible border (WM_NCCALCSIZE keeps the whole rect as client), so the resize
-        // band sits inside the visible window: keep it a thin strip at the very edge. At 8px x scale
-        // the top ~12px of the title bar, buttons included, was a resize zone and the rest wasn't.
+        // band sits inside the visible window: keep it a thin strip at the very edge.
         val scale = window.graphicsConfiguration.defaultTransform.scaleX
         val side = (5 * scale).toInt().coerceAtLeast(1)
         val topBand = (3 * scale).toInt().coerceAtLeast(1)
         val info = WinUser.MONITORINFO()
         user.GetMonitorInfo(user.MonitorFromWindow(hwnd, 2), info)
         // An edge flush with the screen (or past it) has no resize band, like a native window whose
-        // border would lie off-screen: a window filling the screen behaves as maximized, and the corner
-        // pixel lights Close (Fitts' law). Bottom compares with the work area, as the taskbar covers it.
+        // border would lie off-screen. Bottom compares with the work area, as the taskbar covers it.
         val left = x < side && rect.left > info.rcMonitor.left
         val right = x >= rect.right - rect.left - side && rect.right < info.rcMonitor.right
         val top = y < topBand && rect.top > info.rcMonitor.top
@@ -273,13 +273,14 @@ internal class NativeWindowFrame(private val window: Window, handle: Long,
         point.write()
         nativeUser.getFunction("ScreenToClient").invokeInt(arrayOf(hwnd, point.pointer))
         point.read()
-        val offset = androidx.compose.ui.geometry.Offset(point.x.toFloat(), point.y.toFloat())
-        // Caption buttons reach up to the top edge and Close to the right edge, so the corner pixel is
-        // still Close even where Compose's bounds stop a pixel short of the client edge.
-        fun button(bounds: Rect, toRight: Boolean = false) = !bounds.isEmpty && offset.y < bounds.bottom &&
-            offset.x >= bounds.left && (toRight || offset.x < bounds.right)
+        val offset = Offset(point.x.toFloat(), point.y.toFloat())
+        fun button(bounds: Rect): Boolean {
+            if (!bounds.contains(offset)) return false
+            val radius = minOf(bounds.width, bounds.height) / 2f
+            return (offset - bounds.center).getDistanceSquared() <= radius * radius
+        }
         return when {
-            button(closeBounds, toRight = true) -> 20 // HTCLOSE
+            button(closeBounds) -> 20 // HTCLOSE
             button(maximizeBounds) -> 9 // HTMAXBUTTON: Windows 11 Snap layouts, native toggle.
             button(minimizeBounds) -> 8 // HTMINBUTTON
             searchBounds.contains(offset) -> 1 // HTCLIENT: the search field.

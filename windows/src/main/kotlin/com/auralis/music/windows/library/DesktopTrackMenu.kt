@@ -1,7 +1,6 @@
 package com.auralis.music.windows.library
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import com.auralis.music.data.network.AlbumMetadataResolver
@@ -38,8 +37,8 @@ fun DesktopTrackMenu(
     onBrowse: () -> Unit = {},
     actionScope: CoroutineScope = rememberCoroutineScope()
 ) {
-    val favorites by library.getFavoriteTracks().collectAsState(emptyList())
-    val playlists by library.getPlaylists().collectAsState(emptyList())
+    val favorites by desktopFavorites(library)
+    val playlists by desktopPlaylists(library)
     TrackOptionsMenu(
         track = track,
         isFavorite = favorites.any { it.id == track.id },
@@ -55,7 +54,6 @@ fun DesktopTrackMenu(
         },
         onAddToQueue = {
             playback?.addToQueue(track)
-            showMessage(str(Strings.added_to_queue_x, track.title))
         },
         onRemoveFromPlaylist = onRemoveFromPlaylist,
         onRemoveFromQueue = onRemoveFromQueue,

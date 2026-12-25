@@ -382,6 +382,7 @@ class Phase4BCWordSyncAcquisitionTest {
                 insertedEntity.set(entity)
             }
             override suspend fun deleteLyrics(trackId: String) {}
+            override suspend fun countLyrics(): Int = 1
             override suspend fun clearAllLyrics() {}
             override suspend fun purgeStalePipeline(version: Int) {}
             override suspend fun purgeStaleLineSync(version: Int) {}
@@ -477,6 +478,7 @@ class Phase4BCWordSyncAcquisitionTest {
             override suspend fun getBestLyricsByMetadata(title: String, artist: String, durationMs: Long, pipelineVersion: Int, durationToleranceMs: Long): LyricsEntity? = null
             override suspend fun insertLyrics(entity: LyricsEntity) { dbMap[entity.trackId] = entity }
             override suspend fun deleteLyrics(trackId: String) { dbMap.remove(trackId) }
+            override suspend fun countLyrics(): Int = dbMap.size
             override suspend fun clearAllLyrics() { dbMap.clear() }
             override suspend fun purgeStalePipeline(version: Int) {}
             override suspend fun purgeStaleLineSync(version: Int) {
@@ -519,6 +521,7 @@ class Phase4BCWordSyncAcquisitionTest {
             override suspend fun getBestLyricsByMetadata(title: String, artist: String, durationMs: Long, pipelineVersion: Int, durationToleranceMs: Long): LyricsEntity? = null
             override suspend fun insertLyrics(entity: LyricsEntity) { dbMap[entity.trackId] = entity }
             override suspend fun deleteLyrics(trackId: String) { dbMap.remove(trackId) }
+            override suspend fun countLyrics(): Int = dbMap.size
             override suspend fun clearAllLyrics() { dbMap.clear() }
             override suspend fun purgeStalePipeline(version: Int) {}
             override suspend fun purgeStaleLineSync(version: Int) {
@@ -565,6 +568,7 @@ class Phase4BCWordSyncAcquisitionTest {
             override suspend fun getBestLyricsByMetadata(title: String, artist: String, durationMs: Long, pipelineVersion: Int, durationToleranceMs: Long): LyricsEntity? = null
             override suspend fun insertLyrics(entity: LyricsEntity) { dbMap[entity.trackId] = entity }
             override suspend fun deleteLyrics(trackId: String) { dbMap.remove(trackId) }
+            override suspend fun countLyrics(): Int = dbMap.size
             override suspend fun clearAllLyrics() { dbMap.clear() }
             override suspend fun purgeStalePipeline(version: Int) {}
             override suspend fun purgeStaleLineSync(version: Int) {}

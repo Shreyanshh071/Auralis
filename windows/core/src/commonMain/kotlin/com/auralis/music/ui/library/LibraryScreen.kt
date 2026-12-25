@@ -1,5 +1,7 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.components.TrackQueueShortcut
+import com.auralis.music.ui.components.TrackQueueShortcutWidth
 import com.auralis.music.ui.i18n.Strings
 
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +65,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import com.auralis.music.ui.components.reportTypingFocus
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -80,6 +84,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import com.auralis.music.ui.components.LocalDesktopListScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,6 +102,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -158,6 +164,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -270,6 +277,84 @@ private fun smartCollectionSubtitleFor(playlist: Playlist, isJobDownloading: Boo
 
 /** Below this the playlist page switches from the song table to a plain list. */
 private val PLAYLIST_TABLE_MIN_WIDTH = 480.dp
+private const val PLAYLIST_TOOLBAR_KEY = "playlist_toolbar"
+
+/** Desktop supplies the same artwork-backed glass it uses for its popup surfaces. */
+val LocalPinnedPlaylistToolbarGlass = androidx.compose.runtime.staticCompositionLocalOf<(@Composable (Modifier) -> Modifier)?> { null }
+
+@Composable
+internal fun PlaylistGlassSearch(
+    list: LazyListState,
+    opened: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier
+) {
+    val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
+    // The wide layout has one hero item before the toolbar. Follow its measured
+    // position during placement so scrolling never recomposes the song table.
+    val anchor by remember(list, inset) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val toolbar = info.visibleItemsInfo.firstOrNull { it.key == PLAYLIST_TOOLBAR_KEY }
+            when {
+                toolbar != null -> toolbar.offset - info.viewportStartOffset
+                list.firstVisibleItemIndex > 0 -> 0
+                else -> info.viewportEndOffset.coerceAtLeast(inset + 1)
+            }
+        }
+    }
+    val pinned by remember(list, inset) { derivedStateOf { list.canScrollBackward && anchor <= inset } }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val expanded = !pinned || opened
+    val reduced = LocalReducedMotion.current
+    val width by animateDpAsState(if (expanded) 260.dp else 46.dp,
+        tween(if (reduced) 0 else 260, easing = FastOutSlowInEasing), label = "Playlist search width")
+    val glass = LocalPinnedPlaylistToolbarGlass.current
+    val ink = MaterialTheme.colorScheme.onBackground
+    val label = str(Strings.search_in_playlist)
+    LaunchedEffect(opened) {
+        if (opened) {
+            withFrameNanos { }
+            focus.requestFocus()
+        }
+    }
+    LaunchedEffect(list.isScrollInProgress, pinned) {
+        if (!pinned || list.isScrollInProgress) onOpenChange(false)
+    }
+    Row(
+        modifier.offset { IntOffset(0, maxOf(inset, anchor)) }
+            .width(width).height(46.dp).clip(CircleShape)
+            .then(glass?.invoke(Modifier) ?: Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = .9f)))
+            .then(if (expanded) Modifier else Modifier.clickable { onOpenChange(true) }),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Search, label, Modifier.size(20.dp), tint = ink)
+            if (!expanded && query.isNotEmpty()) {
+                Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(6.dp).background(ink, CircleShape))
+            }
+        }
+        if (expanded) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) Text(label, color = ink.copy(alpha = .72f), fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicTextField(query, onQueryChange, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).reportTypingFocus(),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink), cursorBrush = SolidColor(ink))
+            }
+            if (query.isNotEmpty() || pinned) {
+                IconButton(onClick = {
+                    if (query.isNotEmpty()) onQueryChange("") else onOpenChange(false)
+                }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, if (query.isNotEmpty()) str(Strings.clear) else label,
+                        Modifier.size(18.dp), tint = ink)
+                }
+            } else Spacer(Modifier.width(12.dp))
+        }
+    }
+}
 
 /**
  * Pure Jetpack Compose Library Screen with top App Bar (Library title, History, Listen Together, Profile),
@@ -905,7 +990,7 @@ fun LibraryScreen(
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().then(LocalDesktopListScroll.current(gridScrollState))
                         ) {
                             if (headerGlass != null) {
                                 item(key = "library_glass_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -957,7 +1042,7 @@ fun LibraryScreen(
                         // ============================================================
                         LazyColumn(
                             state = listScrollState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().then(LocalDesktopListScroll.current(listScrollState)),
                             contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1775,6 +1860,7 @@ private data class PlaylistTrackItem(
     val track: Track
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistDetailView(
     playlist: Playlist,
@@ -1861,7 +1947,8 @@ private fun PlaylistDetailView(
 
         val firstVisibleIndex = playlistListState.firstVisibleItemIndex
         val firstVisibleOffset = playlistListState.firstVisibleItemScrollOffset
-        val firstVisibleKey = playlistListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
+        val firstVisibleKey = playlistListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == firstVisibleIndex }?.key
 
         val swapped = applyTargetSwap(
             currentId = currentId,
@@ -1986,6 +2073,7 @@ private fun PlaylistDetailView(
     // the back / search buttons floating over it. Searching collapses the header and puts the
     // buttons and search field in a plain bar.
     val glassHero = com.auralis.music.ui.glass.LocalLiquidGlass.current != null
+    val desktopNavigation = LocalDesktopPlaylistNavigation.current?.takeIf { showBack }
     val heroMode = glassHero && !isSearchActive
     // The hero cover is recorded on its own, so the buttons over and under it can render it as
     // liquid glass (the page's own backdrop can't be used here: these buttons are part of it).
@@ -2011,7 +2099,8 @@ private fun PlaylistDetailView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
+            if (desktopNavigation != null) Spacer(Modifier.size(56.dp))
+            else IconButton(
                 onClick = onBack,
                 modifier = Modifier.tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
@@ -2044,16 +2133,18 @@ private fun PlaylistDetailView(
                 },
                 modifier = Modifier.tactileBounce(scaleDown = 0.88f).then(topBarButton)
             ) {
-                Icon(
-                    imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
-                    contentDescription = str(Strings.search),
-                    tint = if (isSearchActive) LIME_TEXT else Color.White,
+                com.auralis.music.ui.components.MorphingSearchGlyph(
+                    open = isSearchActive,
+                    label = str(Strings.search),
+                    color = if (isSearchActive) LIME_TEXT else Color.White,
                     modifier = Modifier.size(24.dp)
                 )
             }
         }
     }
 
+    var floatingSearchOpen by remember(playlistListState) { mutableStateOf(false) }
+    val page: @Composable () -> Unit = {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2085,11 +2176,125 @@ private fun PlaylistDetailView(
                 displayedItems.getOrNull(index - first)?.track?.let { it.thumbnail to it }
             }
             val autoScroll = rememberMiddleClickAutoScroll(playlistListState)
+            val playlistToolbar: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = if (wideTable) 24.dp else 28.dp)
+                        .then(if (wideTable) Modifier.height(46.dp).padding(end = 264.dp)
+                            else Modifier.padding(vertical = 6.dp)),
+                    horizontalArrangement = if (wideTable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Sort Order Dropdown
+                    Box {
+                        // Liquid glass: the same glass popup as long-pressing a song or playlist.
+                        val sortGlass = com.auralis.music.ui.glass.LocalLiquidGlass.current
+                        val sortAnchor = remember { com.auralis.music.ui.components.ContextMenuAnchor() }
+                        val sortScope = rememberCoroutineScope()
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(if (sortGlass != null) Modifier.tapMenuAnchor(sortAnchor) else Modifier)
+                                .clickable {
+                                    if (sortGlass != null) sortAnchor.captureForTap(sortScope)
+                                    showSortMenu = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sortOption.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = str(Strings.sort_options),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        if (sortGlass != null) {
+                            if (showSortMenu) {
+                                val tick = MaterialTheme.colorScheme.primary
+                                GlassContextMenu(
+                                    anchor = sortAnchor,
+                                    items = PlaylistSortOption.values().map { option ->
+                                        GlassMenuItem(
+                                            label = com.auralis.music.ui.i18n.UiLabels.of(option.label),
+                                            icon = if (sortOption == option) Icons.Default.Check else null,
+                                            tint = if (sortOption == option) tick else null
+                                        ) { sortOption = option }
+                                    },
+                                    onDismiss = { showSortMenu = false }
+                                )
+                            }
+                        } else DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                        ) {
+                            com.auralis.music.ui.components.DesktopModalEffect()
+                            PlaylistSortOption.values().forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = com.auralis.music.ui.i18n.UiLabels.of(option.label),
+                                            color = if (sortOption == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (sortOption == option) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 14.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        sortOption = option
+                                        showSortMenu = false
+                                    },
+                                    trailingIcon = {
+                                        if (sortOption == option) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (isCustomSort) {
+                        val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
+                        IconButton(
+                            onClick = {
+                                orderUnlocked = !orderUnlocked
+                                platformActions.showMessage(if (orderUnlocked) str(Strings.playlist_order_unlocked) else str(Strings.playlist_order_locked))
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            com.auralis.music.ui.components.SoftSwapIcon(
+                                icon = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                contentDescription = if (orderUnlocked) str(Strings.lock_playlist_order) else str(Strings.unlock_playlist_order),
+                                tint = if (orderUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
             LazyColumn(
                 state = playlistListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .middleClickAutoScroll(autoScroll)
+                    .then(LocalDesktopListScroll.current(playlistListState))
                     .onGloballyPositioned { listTopInRoot = it.positionInRoot().y },
                 contentPadding = bottomChromePadding()
             ) {
@@ -2376,135 +2581,17 @@ private fun PlaylistDetailView(
                         Spacer(modifier = Modifier.height(20.dp))
                         }
                         }
-
-                        // ========================================================
-                        // Sort Order Dropdown Menu
-                        // ========================================================
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (wideTable) 24.dp else 4.dp, vertical = if (wideTable) 2.dp else 6.dp),
-                            horizontalArrangement = if (wideTable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Wide: one toolbar over the table — find on the left, order on the right.
-                            if (wideTable) {
-                                DesktopPaneSearchField(searchQuery, { searchQuery = it }, "Search in ${playlist.title}",
-                                    Modifier.width(260.dp))
-                                Spacer(Modifier.weight(1f))
-                            }
-                            // Sort Order Dropdown
-                            Box {
-                                // Liquid glass: the same glass popup as long-pressing a song or playlist.
-                                val sortGlass = com.auralis.music.ui.glass.LocalLiquidGlass.current
-                                val sortAnchor = remember { com.auralis.music.ui.components.ContextMenuAnchor() }
-                                val sortScope = rememberCoroutineScope()
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .then(if (sortGlass != null) Modifier.tapMenuAnchor(sortAnchor) else Modifier)
-                                        .clickable {
-                                            if (sortGlass != null) sortAnchor.captureForTap(sortScope)
-                                            showSortMenu = true
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = sortOption.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 14.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = str(Strings.sort_options),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                if (sortGlass != null) {
-                                    if (showSortMenu) {
-                                        val tick = MaterialTheme.colorScheme.primary
-                                        GlassContextMenu(
-                                            anchor = sortAnchor,
-                                            items = PlaylistSortOption.values().map { option ->
-                                                GlassMenuItem(
-                                                    label = com.auralis.music.ui.i18n.UiLabels.of(option.label),
-                                                    icon = if (sortOption == option) Icons.Default.Check else null,
-                                                    tint = if (sortOption == option) tick else null
-                                                ) { sortOption = option }
-                                            },
-                                            onDismiss = { showSortMenu = false }
-                                        )
-                                    }
-                                } else DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                    modifier = Modifier
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                                ) {
-                                    PlaylistSortOption.values().forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = com.auralis.music.ui.i18n.UiLabels.of(option.label),
-                                                    color = if (sortOption == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                    fontWeight = if (sortOption == option) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 14.sp
-                                                )
-                                            },
-                                            onClick = {
-                                                sortOption = option
-                                                showSortMenu = false
-                                            },
-                                            trailingIcon = {
-                                                if (sortOption == option) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (isCustomSort) {
-                                val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
-                                IconButton(
-                                    onClick = {
-                                        orderUnlocked = !orderUnlocked
-                                        platformActions.showMessage(if (orderUnlocked) str(Strings.playlist_order_unlocked) else str(Strings.playlist_order_locked))
-                                    },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (orderUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                        contentDescription = if (orderUnlocked) str(Strings.lock_playlist_order) else str(Strings.unlock_playlist_order),
-                                        tint = if (orderUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
+
+                item(key = PLAYLIST_TOOLBAR_KEY, contentType = "toolbar") { playlistToolbar() }
 
                 // ================================================================
                 // 4. TRACKS LIST
                 // ================================================================
                 if (wideTable && displayedItems.isNotEmpty()) item(key = "track_table_header", contentType = "header") {
-                    // Number (32) + cover (40) + gap (14) before the title; the menu button (48) after the
-                    // clock. Rows sit 16dp in plus 8dp of hover padding.
-                    com.auralis.music.ui.components.TrackTableHeader(leading = 54.dp, trailing = 48.dp, showNumber = true,
+                    val actionsWidth = 48.dp + if (onAddToQueueTrack != null) TrackQueueShortcutWidth else 0.dp
+                    com.auralis.music.ui.components.TrackTableHeader(leading = 54.dp, trailing = actionsWidth, showNumber = true,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp))
                 }
                 itemsIndexed(
@@ -2585,6 +2672,12 @@ private fun PlaylistDetailView(
                 }
             }
 
+            if (wideTable && !isDragging) {
+                PlaylistGlassSearch(playlistListState, floatingSearchOpen, { floatingSearchOpen = it },
+                    searchQuery, { searchQuery = it },
+                    Modifier.align(Alignment.TopEnd).padding(end = 16.dp))
+            }
+
             // ================================================================
             // FLOATING DRAGGED CARD OVERLAY
             // ================================================================
@@ -2599,10 +2692,8 @@ private fun PlaylistDetailView(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .offset {
-                            IntOffset(
-                                x = 0,
-                                y = (currentPointerY - grabOffsetY).roundToInt()
-                            )
+                            val rowTop = (currentPointerY - grabOffsetY).roundToInt()
+                            IntOffset(0, rowTop)
                         }
                         .zIndex(999f)
                 ) {
@@ -2669,9 +2760,27 @@ private fun PlaylistDetailView(
                     }
                 }
             }
-            androidx.compose.foundation.VerticalScrollbar(
+            if (displayedItems.isNotEmpty()) androidx.compose.foundation.VerticalScrollbar(
                 adapter = androidx.compose.foundation.rememberScrollbarAdapter(playlistListState),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, bottom = 6.dp)
+                    .layout { measurable, constraints ->
+                        val info = playlistListState.layoutInfo
+                        val firstSongIndex = info.totalItemsCount - displayedItems.size
+                        val firstSongOffset = info.visibleItemsInfo.firstOrNull { it.index == firstSongIndex }?.offset
+                        val trackHeight = constraints.maxHeight
+                        val songStart = when {
+                            info.visibleItemsInfo.isEmpty() -> trackHeight
+                            firstSongOffset != null -> firstSongOffset
+                            playlistListState.firstVisibleItemIndex >= firstSongIndex -> 0
+                            else -> trackHeight
+                        }
+                        val start = songStart.coerceIn(0, trackHeight)
+                        val height = trackHeight - start
+                        val thumb = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                        layout(thumb.width, trackHeight) {
+                            if (height > 0) thumb.placeRelative(0, start)
+                        }
+                    },
                 // The default thumb is dark and disappears on the page's dark backdrop.
                 style = androidx.compose.foundation.ScrollbarStyle(
                     minimalHeight = 48.dp,
@@ -2690,7 +2799,7 @@ private fun PlaylistDetailView(
     // The song-table layout: Back floats over the page (as on album and artist pages), so it
     // stays reachable however far down the songs are scrolled.
     BoxWithConstraints {
-        if (showBack && maxWidth >= PLAYLIST_TABLE_MIN_WIDTH) IconButton(onClick = onBack,
+        if (desktopNavigation == null && showBack && maxWidth >= PLAYLIST_TABLE_MIN_WIDTH) IconButton(onClick = onBack,
             modifier = Modifier.padding(start = 12.dp, top = 8.dp).size(40.dp).clip(CircleShape)
                 .background(Color(0xFF202024).copy(alpha = .72f))
                 .border(1.dp, Color.White.copy(alpha = .16f), CircleShape)) {
@@ -2698,6 +2807,10 @@ private fun PlaylistDetailView(
         }
     }
     }
+    }
+    if (desktopNavigation == null) page()
+    else desktopNavigation(playlist.title, playlistListState, 0, !isSearchActive && !floatingSearchOpen, onBack,
+        { PlaylistCoverArt(playlist, savedAlbums, cornerRadius = 11.dp) }, page)
 
     if (showOptionsMenu) {
         PlaylistOptionsBottomSheet(
@@ -2775,7 +2888,7 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
             rowHovered -> MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)
             isCurrent -> MaterialTheme.colorScheme.onBackground.copy(alpha = .05f)
             else -> Color.Transparent
-        }, tween(110), label = "playlistRowFill"
+        }, tween(if (rowHovered) 90 else 0), label = "playlistRowFill"
     )
 
     com.auralis.music.ui.components.SwipeableTrackContainer(
@@ -2807,7 +2920,7 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                 .fillMaxWidth()
                 .then(if (!isCustomSort) Modifier.contextMenuAnchor { onPlayTrack(track) } else Modifier)
                 .clip(RoundedCornerShape(if (wide) 8.dp else 12.dp))
-                .background(rowFill)
+                .drawBehind { drawRect(rowFill) }
                 .hoverable(rowHover)
                 .combinedClickable(
                     onClick = {
@@ -2912,6 +3025,10 @@ fun androidx.compose.foundation.lazy.LazyItemScope.PlaylistTrackRow(
                 }
             }
 
+            if (onAddToQueue != null) {
+                if (isDragging || isItemBeingDragged) Spacer(Modifier.width(TrackQueueShortcutWidth))
+                else TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
+            }
             IconButton(onClick = { onMenuClick(track) }) {
                 Icon(
                     imageVector = if (wide) Icons.Default.MoreHoriz else Icons.Default.MoreVert,

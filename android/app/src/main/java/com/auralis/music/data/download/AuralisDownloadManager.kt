@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import com.auralis.music.data.network.AudioStreamResolver
+import com.auralis.music.data.service.SongCache
 import com.auralis.music.ui.components.AppPillManager
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
@@ -44,6 +45,7 @@ object AuralisDownloadManager {
 
     private const val TAG = "AuralisDownload"
     private const val MAX_DOWNLOAD_ATTEMPTS = 3
+    private val FULL_CONTENT_RANGE = Regex("bytes 0-(\\d+)/(\\d+)")
     /** YouTube only serves this video to a signed-in, age-verified account. */
     const val AGE_RESTRICTED_ERROR = "Age-restricted on YouTube. Sign in to YouTube in Profile to download it"
     /** Signed in, but no YouTube client handed over a downloadable stream. */
@@ -83,6 +85,9 @@ object AuralisDownloadManager {
 
     private val _activeDownloads = MutableStateFlow<Map<String, Float>>(emptyMap())
     val activeDownloads: StateFlow<Map<String, Float>> = _activeDownloads.asStateFlow()
+
+    private val _activeTrackDetails = MutableStateFlow<Map<String, Track>>(emptyMap())
+    val activeTrackDetails = _activeTrackDetails.asStateFlow()
 
     private val jobsLock = Any()
     private val activeDownloadJobs = mutableMapOf<String, Deferred<TrackDownloadResult>>()
@@ -188,24 +193,22 @@ object AuralisDownloadManager {
         synchronized(jobsLock) { activeDownloadJobs[trackId] }?.cancel()
     }
 
-    /** The public copy of a song downloaded on its own: Downloads/Auralis/Individual Songs. */
-    private suspend fun publishIndividualSong(track: Track, metadata: DownloadMetadataChoice) {
+    private suspend fun saveTaggedIndividualSong(track: Track, metadata: DownloadMetadataChoice) {
         val ctx = appContext ?: return
         try {
             val file = checkNotNull(store?.downloadedFile(track.id)) { "Saved file is missing" }
-            DownloadMetadataExport.publish(
+            DownloadMetadataExport.saveTaggedCopy(
                 ctx, PlaylistDownloadFiles(ctx), file, PlaylistDownloadPaths.INDIVIDUAL_SONGS,
                 PlaylistDownloadPaths.individualFileName(track), track, metadata
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The song is already saved in the app; only the shared copy is missing.
-            Log.w(TAG, "Couldn't copy '${track.title}' to Individual Songs: ${e.message}")
+            Log.w(TAG, "Couldn't save the tagged copy of '${track.title}': ${e.message}")
         }
     }
 
-    /** [individualMetadata] marks a song downloaded on its own, which gets a public copy with those tags. */
+    /** [individualMetadata] marks a song downloaded on its own and saves a copy with those tags. */
     private fun requestTrack(track: Track, individualMetadata: DownloadMetadataChoice? = null): Deferred<TrackDownloadResult> = synchronized(jobsLock) {
         // A cancelled transfer stays listed until its body returns (a stream lookup can block for
         // seconds). Handing it out made a playlist downloaded again right after Cancel await a
@@ -226,7 +229,7 @@ object AuralisDownloadManager {
                 }.also {
                     if (individualMetadata != null && it.outcome in PlaylistDownloadRepository.SUCCESS_OUTCOMES) {
                         markIndividualDownload(track.id)
-                        publishIndividualSong(track, individualMetadata)
+                        saveTaggedIndividualSong(track, individualMetadata)
                     }
                 }
             } catch (e: CancellationException) {
@@ -237,12 +240,14 @@ object AuralisDownloadManager {
             }
         }
         activeDownloadJobs[track.id] = job
+        _activeTrackDetails.update { it + (track.id to track) }
         _activeDownloads.update { it + (track.id to 0f) }
         job.invokeOnCompletion {
             synchronized(jobsLock) {
                 if (activeDownloadJobs[track.id] === job) {
                     activeDownloadJobs.remove(track.id)
                     _activeDownloads.update { it - track.id }
+                    _activeTrackDetails.update { it - track.id }
                 }
             }
         }
@@ -250,7 +255,7 @@ object AuralisDownloadManager {
         job
     }
 
-    fun downloadTrack(track: Track, context: Context? = null) {
+    fun downloadTrack(track: Track, context: Context? = null, askMetadata: Boolean = true) {
         if (appContext == null && context != null) {
             init(context)
         }
@@ -282,7 +287,7 @@ object AuralisDownloadManager {
             }
         }
         val ctx = appContext
-        if (ctx != null) DownloadMetadataPrompt.ask(ctx, start) else start(DownloadMetadataChoice.BASIC)
+        if (ctx != null && askMetadata) DownloadMetadataPrompt.ask(ctx, start) else start(DownloadMetadataChoice.BASIC)
     }
 
     private fun markIndividualDownload(trackId: String) {
@@ -322,7 +327,6 @@ object AuralisDownloadManager {
             getDownloadsDir()
             val temporary = downloadStore.audioFile(track.id, "tmp")
             tempFile = temporary
-            val targetFile = downloadStore.audioFile(track.id)
             _activeDownloads.update { it + (track.id to 0.05f) }
             stage = "resolution"
             Log.d(TAG, "Starting download for '${track.title}' (${track.id})")
@@ -343,6 +347,26 @@ object AuralisDownloadManager {
             val youtubeId = if (isSpotifyId) mappedId else audioVersionId ?: track.id
             var ageRestricted = false
             var signedInStreamTried = false
+
+            val cachedLossless = AudioStreamResolver.completeLosslessStream(ctx, track.id, mappedId ?: track.id)
+                ?.takeIf { it.format.equals("FLAC", ignoreCase = true) }
+            val cachedKey = cachedLossless?.let {
+                AudioStreamResolver.completeLosslessKey(ctx, it.url, track.id, mappedId ?: track.id)
+            }
+            stage = "transfer"
+            var losslessDownloaded = cachedLossless != null && cachedKey != null &&
+                SongCache.copyCompleteTrack(ctx, cachedLossless.url, cachedKey, temporary) && hasFlacSignature(temporary)
+            if (!losslessDownloaded) {
+                val lossless = withTimeoutOrNull(20_000L) {
+                    AudioStreamResolver.resolveLosslessSource(
+                        ctx, track.id, mappedId, track.title, track.artist, track.duration
+                    )
+                }
+                if (lossless?.format.equals("FLAC", ignoreCase = true) && lossless != null) {
+                    losslessDownloaded = downloadStreamBytes(lossless.url, temporary, track.id, lossless.headers) &&
+                        hasFlacSignature(temporary)
+                }
+            }
 
             val sources = listOf(
                 StreamSource("memory cache", 1000L) {
@@ -421,8 +445,9 @@ object AuralisDownloadManager {
 
             // A stream the CDN refuses moves on to the next source; it doesn't end the attempt.
             val triedUrls = mutableSetOf<String>()
-            var downloadSuccess = false
+            var downloadSuccess = losslessDownloaded
             for (source in sources) {
+                if (downloadSuccess) break
                 currentCoroutineContext().ensureActive()
                 stage = "resolution"
                 val url = try {
@@ -435,7 +460,7 @@ object AuralisDownloadManager {
                 }
                 if (url.isNullOrBlank() || !triedUrls.add(url)) continue
 
-                Log.d(TAG, "Resolved stream URL for '${track.title}' via ${source.name}: $url")
+                Log.d(TAG, "Resolved download for '${track.title}' via ${source.name}")
                 _activeDownloads.update { it + (track.id to 0.15f) }
                 stage = "transfer"
                 // Download bytes to temp file with automatic retry and user-agent rotation
@@ -445,7 +470,7 @@ object AuralisDownloadManager {
                 AudioStreamResolver.invalidateStream(track.id)
             }
 
-            if (triedUrls.isEmpty()) {
+            if (!downloadSuccess && triedUrls.isEmpty()) {
                 // Every signed-out YouTube client asks for an account here; retrying can't help.
                 if (ageRestricted) {
                     throw IllegalStateException(
@@ -500,6 +525,7 @@ object AuralisDownloadManager {
                 Log.w(TAG, "Artwork save notice for '${track.title}': ${e.message}")
             }
 
+            val targetFile = downloadStore.audioFile(track.id, if (losslessDownloaded) "flac" else "m4a")
             synchronized(downloadStore) {
                 if (targetFile.exists()) targetFile.delete()
                 if (!temporary.renameTo(targetFile)) {
@@ -525,10 +551,15 @@ object AuralisDownloadManager {
         }
     }
 
+    private fun hasFlacSignature(file: File): Boolean = file.inputStream().use {
+        it.read() == 'f'.code && it.read() == 'L'.code && it.read() == 'a'.code && it.read() == 'C'.code
+    }
+
     private suspend fun downloadStreamBytes(
         streamUrl: String,
         tempFile: File,
-        trackId: String
+        trackId: String,
+        headers: Map<String, String> = emptyMap()
     ): Boolean {
         val userAgents = listOf(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -547,6 +578,7 @@ object AuralisDownloadManager {
                     .header("Accept", "*/*")
                     .header("Accept-Encoding", "identity")
                     .header("Range", "bytes=0-")
+                    .apply { headers.forEach { (name, value) -> header(name, value) } }
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
@@ -580,7 +612,15 @@ object AuralisDownloadManager {
 
                         // Some YouTube streams stop after a free first MiB instead of failing outright;
                         // a cut-off file must not be saved as the song.
-                        val complete = expectedBytes <= 0L || bytesReadTotal >= expectedBytes
+                        val range = response.header("Content-Range")?.let {
+                            FULL_CONTENT_RANGE.matchEntire(it)
+                        }
+                        val fullRange = response.code != 206 || range?.let {
+                            val last = it.groupValues[1].toLongOrNull()
+                            val total = it.groupValues[2].toLongOrNull()
+                            last != null && total != null && last == total - 1L && bytesReadTotal == total
+                        } == true
+                        val complete = fullRange && (expectedBytes <= 0L || bytesReadTotal == expectedBytes)
                         if (!complete) {
                             Log.w(TAG, "Stream ended early: $bytesReadTotal of $expectedBytes bytes")
                         } else if (tempFile.exists() && tempFile.length() > 5000) {
@@ -588,6 +628,7 @@ object AuralisDownloadManager {
                         }
                     } else {
                         Log.w(TAG, "Download attempt with UA '$ua' returned HTTP ${response.code}")
+                        AudioStreamResolver.invalidateUnavailableMuzoStream(appContext, trackId, streamUrl, response.code)
                     }
                 }
             } catch (e: CancellationException) {
@@ -705,7 +746,7 @@ object AuralisDownloadManager {
                     if (artFile.exists()) artFile.delete()
                 }
                 if (saved != null) appContext?.let { ctx ->
-                    PlaylistDownloadFiles(ctx).deletePublished(
+                    PlaylistDownloadFiles(ctx).deleteCopies(
                         PlaylistDownloadPaths.INDIVIDUAL_SONGS, PlaylistDownloadPaths.individualFileName(saved))
                 }
                 showToast("Removed download")
@@ -721,14 +762,13 @@ object AuralisDownloadManager {
     fun getTotalDownloadSizeBytes(): Long {
         val ctx = appContext ?: return 0L
         val dir = File(ctx.filesDir, "audio_downloads")
-        if (!dir.exists()) return 0L
         var total = 0L
         try {
             dir.listFiles()?.forEach { file ->
                 if (file.isFile) total += file.length()
             }
         } catch (_: Exception) {}
-        return total
+        return total + PlaylistDownloadFiles(ctx).taggedSizeBytes()
     }
 
     fun clearAllDownloads() {
@@ -754,7 +794,7 @@ object AuralisDownloadManager {
                     }
                 }
                 _playlistDownloads.value = emptyMap()
-                appContext?.let { PlaylistDownloadFiles(it).deleteAllPublished() }
+                appContext?.let { PlaylistDownloadFiles(it).deleteAll() }
                 showToast("All downloads cleared")
             } catch (e: Exception) {
                 Log.e(TAG, "Error clearing all downloads: ${e.message}", e)

@@ -203,13 +203,8 @@ class LyricsClient(
          * isn't the same version. A result with no title counts as untagged, since nothing
          * vouches that it's the remix.
          */
-        internal fun isVersionClash(playbackTitle: String, candidateTitle: String?): Boolean {
-            val qVersion = TitleCleaner.extractVersion(playbackTitle)
-            val cVersion = candidateTitle?.takeIf { it.isNotBlank() }?.let { TitleCleaner.extractVersion(it) }
-            val altering = com.auralis.music.domain.lyrics.LyricsAlignmentEngine
-            if (!altering.isTimingAlteringVersion(qVersion) && !altering.isTimingAlteringVersion(cVersion)) return false
-            return qVersion == null || cVersion == null || !qVersion.equals(cVersion, ignoreCase = true)
-        }
+        internal fun isVersionClash(playbackTitle: String, candidateTitle: String?): Boolean =
+            com.auralis.music.domain.lyrics.LyricsAlignmentEngine.isVersionClash(playbackTitle, candidateTitle)
 
         /** Settings → Content → Lyrics → provider switches. */
         internal fun isProviderEnabled(provider: LyricsProvider): Boolean {
@@ -306,8 +301,8 @@ class LyricsClient(
                 !isAligned && bestIsAligned -> false
                 !isAligned && !bestIsAligned -> false
                 // Spicy leads only among equal timing: another source's word sync beats line-synced Spicy.
-                provider == LyricsProvider.SPICY_LYRICS && tier >= TIER_LINE && bestProvider != LyricsProvider.SPICY_LYRICS && tier >= bestTier -> true
-                bestProvider == LyricsProvider.SPICY_LYRICS && bestTier >= TIER_LINE && provider != LyricsProvider.SPICY_LYRICS && bestTier >= tier -> false
+                provider == LyricsProvider.SPICY_LYRICS && tier >= TIER_LINE && bestProvider != LyricsProvider.SPICY_LYRICS -> tier >= bestTier
+                bestProvider == LyricsProvider.SPICY_LYRICS && bestTier >= TIER_LINE && provider != LyricsProvider.SPICY_LYRICS -> tier > bestTier
                 tier == TIER_WORD && bestTier == TIER_WORD && provider != bestProvider &&
                     (provider == LyricsProvider.MUSIXMATCH || bestProvider == LyricsProvider.MUSIXMATCH) ->
                     bestProvider == LyricsProvider.MUSIXMATCH

@@ -34,6 +34,15 @@ data class SyncBaseline(
         .toString()
 
     companion object {
+        /** Same fields the merge uses to identify a new local edit. */
+        fun snapshot(playlists: List<Playlist>, favorites: List<Track>, albums: List<SavedAlbum>, artists: List<SavedArtist>) =
+            SyncBaseline(
+                playlists.associate { it.id to AccountLibraryMerge.fingerprint(it) },
+                favorites.mapTo(HashSet()) { it.id },
+                albums.mapTo(HashSet()) { it.id },
+                artists.mapTo(HashSet()) { it.id }
+            )
+
         private fun strings(array: JSONArray?) =
             (0 until (array?.length() ?: 0)).mapNotNullTo(HashSet()) { array?.optString(it)?.takeIf(String::isNotBlank) }
 

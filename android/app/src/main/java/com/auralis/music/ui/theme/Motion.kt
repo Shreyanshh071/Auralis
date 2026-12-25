@@ -341,101 +341,53 @@ fun auralisPushEnter(): EnterTransition = auralisNavigationEnter()
 @Composable
 fun auralisPushExit(): ExitTransition = auralisNavigationExit()
 
-/**
- * Forward entrance for full-screen detail views (Artist → Album push).
- * Slides in from the trailing edge (right) with a fade, giving a clear
- * directional "drill-in" cue distinct from tab switching.
- */
+/** Use matching travel in each direction, and let opacity settle slightly earlier. */
 @Composable
-fun auralisDetailForwardEnter(durationMillis: Int = 200, gradualFade: Boolean = false): EnterTransition {
+fun auralisDetailForwardEnter(): EnterTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return EnterTransition.None
-    return slideInHorizontally(
-        animationSpec = tween(durationMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        initialOffsetX = { it / 8 }
-    ) + fadeIn(tween(durationMillis, easing = if (gradualFade) androidx.compose.animation.core.LinearEasing else androidx.compose.animation.core.FastOutSlowInEasing))
+    return slideInHorizontally(motion.travel(IntOffset.VisibilityThreshold)) { it / 8 } + fadeIn(motion.fade)
 }
 
-/**
- * Pages opened from the floating header (Profile, History, Listen Together, Stats). A near-cut,
- * on purpose: a long fade had both pages showing through each other while the header's
- * capsule closed, so the swap is over in a few frames and the capsule carries the motion.
- */
-@Composable
-fun auralisHeaderPageEnter(): EnterTransition {
-    if (LocalReducedMotion.current) return EnterTransition.None
-    return fadeIn(tween(90, easing = androidx.compose.animation.core.LinearEasing))
-}
-
-/** Counterpart to [auralisHeaderPageEnter]. */
-@Composable
-fun auralisHeaderPageExit(): ExitTransition {
-    if (LocalReducedMotion.current) return ExitTransition.None
-    return fadeOut(tween(90, easing = androidx.compose.animation.core.LinearEasing))
-}
-
-/**
- * Forward exit for the parent screen when a detail is opening over it.
- * Slides slightly to the left and fades.
- */
 @Composable
 fun auralisDetailForwardExit(): ExitTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return ExitTransition.None
-    return slideOutHorizontally(
-        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        targetOffsetX = { -it / 8 }
-    ) + fadeOut(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    return slideOutHorizontally(motion.travel(IntOffset.VisibilityThreshold)) { -it / 8 } + fadeOut(motion.fade)
 }
 
-/**
- * Backward entrance for the parent screen when closing a detail (Album → Artist pop).
- * Slides back from the left.
- */
 @Composable
 fun auralisDetailBackwardEnter(): EnterTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return EnterTransition.None
-    return slideInHorizontally(
-        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        initialOffsetX = { -it / 8 }
-    ) + fadeIn(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    return slideInHorizontally(motion.travel(IntOffset.VisibilityThreshold)) { -it / 8 } + fadeIn(motion.fade)
 }
 
-/**
- * Backward exit for the detail screen being closed.
- * Slides out to the right.
- */
 @Composable
 fun auralisDetailBackwardExit(): ExitTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return ExitTransition.None
-    return slideOutHorizontally(
-        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        targetOffsetX = { it / 8 }
-    ) + fadeOut(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    return slideOutHorizontally(motion.travel(IntOffset.VisibilityThreshold)) { it / 8 } + fadeOut(motion.fade)
 }
 
-/**
- * In-place content swap: loading -> results -> empty, tab bodies, inline state.
- * Deliberately motion-light — a short cross-fade with a barely-there lift, so
- * changing content never reads as a whole-screen jump.
- */
+@Composable
+fun auralisHeaderPageEnter(): EnterTransition = auralisContentEnter()
+
+@Composable
+fun auralisHeaderPageExit(): ExitTransition = auralisContentExit()
+
 @Composable
 fun auralisContentEnter(): EnterTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return EnterTransition.None
-    return fadeIn(tween(AuralisDuration.Quick, easing = AuralisEasing.Standard)) +
-        scaleIn(
-            initialScale = 0.985f,
-            animationSpec = tween(AuralisDuration.Standard, easing = AuralisEasing.Decelerate)
-        )
+    return fadeIn(motion.fade) + scaleIn(motion.travel(.0005f), initialScale = .974f)
 }
 
-/** Counterpart to [auralisContentEnter]. */
 @Composable
 fun auralisContentExit(): ExitTransition {
+    val motion = LocalInterfaceMotion.current
     if (LocalReducedMotion.current) return ExitTransition.None
-    return fadeOut(tween(AuralisDuration.Fast, easing = AuralisEasing.Standard)) +
-        scaleOut(
-            targetScale = 0.985f,
-            animationSpec = tween(AuralisDuration.Fast, easing = AuralisEasing.Accelerate)
-        )
+    return fadeOut(motion.fade) + scaleOut(motion.control(), targetScale = .985f)
 }
 
 /** Simple appear/disappear for badges, hints and inline affordances. */

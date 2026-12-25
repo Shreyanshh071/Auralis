@@ -7,6 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,7 +47,9 @@ class LibraryCloudClient(
      */
     private val token: suspend (uid: String, refresh: Boolean) -> String?,
     /** False when the build enables the account sync service for other topics but not the library. */
-    private val libraryEnabled: Boolean = true
+    private val libraryEnabled: Boolean = true,
+    private val online: StateFlow<Boolean>? = null,
+    private val networkKey: (() -> String?)? = null
 ) {
     private val base = baseUrl.trim().trimEnd('/')
     /** Whether the library may use the service (otherwise every account stays on Firestore). */
@@ -128,9 +134,10 @@ class LibraryCloudClient(
 
     suspend fun sync(
         uid: String, epoch: Int, baseline: SyncBaseline?, protected: Set<String>,
-        local: suspend () -> SyncedLibrary, duplicates: (SyncedLibrary) -> (Playlist) -> Boolean = { { false } }
+        local: suspend () -> SyncedLibrary, duplicates: (SyncedLibrary) -> (Playlist) -> Boolean = { { false } },
+        pushed: LibraryPush? = null
     ): LibraryCloudSync.Result = try {
-        engine(uid).sync(uid, epoch, baseline, protected, local, duplicates)
+        engine(uid).sync(uid, epoch, baseline, protected, local, duplicates, pushed)
     } catch (e: LibraryAuthorityChanged) {
         authorityChanged(uid, e)
         throw e
@@ -157,7 +164,7 @@ class LibraryCloudClient(
     // ---- change notifications ------------------------------------------------------------------
 
     private var watching: Job? = null
-    private var watchedUid: String? = null
+    @Volatile private var watchedUid: String? = null
     @Volatile private var socket: WebSocket? = null
     /**
      * What each part of the app wants from the account's one socket, by name ("library",
@@ -171,9 +178,15 @@ class LibraryCloudClient(
      * or the account's authority moved, and each time the connection comes back (changes may have
      * been missed). Being connected is the only keepalive: nothing is polled.
      */
-    fun watch(uid: String, onChange: suspend () -> Unit) {
+    fun watch(uid: String, onChange: suspend (LibraryPush?) -> Unit) {
         if (!enabled) return
-        listen(uid, LIBRARY) { onChange() }
+        val epoch = cached(uid)?.epoch
+        listen(uid, LIBRARY) { frame ->
+            if (watchedUid == uid) {
+                val pushed = if (epoch != null && frame?.optString("t") == "changed") LibraryPush(uid, epoch, frame) else null
+                onChange(pushed)
+            }
+        }
     }
 
     /** One socket per account, shared by every topic. Replacing [uid] drops the previous account's listeners. */
@@ -189,20 +202,27 @@ class LibraryCloudClient(
         }
         watchedUid = uid
         watching = scope.launch(Dispatchers.IO) {
-            var attempt = 0
-            while (isActive) {
-                // Every time the socket opens, the first time included, each listener catches up:
-                // a change made between this device's last pull and the socket opening would
-                // otherwise be missed until the next local edit. Catching up when nothing changed
-                // reads no stored rows on the service.
-                val opened = runCatching { connectOnce(uid, onOpen = {
-                    listeners.values.forEach { l -> scope.launch { runCatching { l(null) } } }
-                }) }.getOrElse { if (it is CancellationException) throw it; false }
-                attempt = if (opened) 0 else attempt + 1
-                // Backoff with jitter, so devices that lost the server together don't return together.
-                val ceiling = (1_000L shl attempt.coerceAtMost(9)).coerceAtMost(MAX_BACKOFF_MS)
-                delay(ceiling / 2 + Random.nextLong(ceiling / 2 + 1))
+            val connectivity = online
+            if (connectivity == null) watchSession(uid)
+            else connectivity.collectLatest { available ->
+                // Cancel a dead socket even when its next ping is still 45 seconds away.
+                if (available) watchSession(uid)
             }
+        }
+    }
+
+    private suspend fun watchSession(uid: String) {
+        var attempt = 0
+        while (currentCoroutineContext().isActive) {
+            val network = networkKey?.invoke()
+            val opened = runCatching { connectOnce(uid, onOpen = {
+                // Every new connection must catch up on edits missed while disconnected.
+                if (watchedUid == uid) listeners.values.forEach { l -> scope.launch { runCatching { l(null) } } }
+            }) }.getOrElse { if (it is CancellationException) throw it; false }
+            attempt = if (opened) 0 else attempt + 1
+            val ceiling = (1_000L shl attempt.coerceAtMost(9)).coerceAtMost(MAX_BACKOFF_MS)
+            val wait = ceiling / 2 + Random.nextLong(ceiling / 2 + 1)
+            if (waitForNetworkChange(wait, network, networkKey)) attempt = 0
         }
     }
 
@@ -223,6 +243,7 @@ class LibraryCloudClient(
     /** One connection, until it ends. Returns whether it was ever open. */
     private suspend fun connectOnce(uid: String, onOpen: () -> Unit): Boolean {
         val bearer = token(uid, true) ?: return false
+        currentCoroutineContext().ensureActive()
         val ended = CompletableDeferred<Boolean>()
         var opened = false
         val url = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/v1/library?device=$device"
@@ -233,7 +254,7 @@ class LibraryCloudClient(
                 val topic = frame.optString("topic").ifEmpty { LIBRARY }
                 when (frame.optString("t")) {
                     "changed" -> scope.launch {
-                        if (topic == LIBRARY) runCatching { engine(uid).accept(uid, frame) }
+                        if (watchedUid != uid || socket !== webSocket) return@launch
                         listeners[topic]?.let { runCatching { it(frame) } }
                     }
                     "authority" -> scope.launch {
@@ -257,4 +278,20 @@ class LibraryCloudClient(
         private const val RECHECK_MS = 15 * 60_000L
         private const val MAX_BACKOFF_MS = 5 * 60_000L
     }
+}
+
+// Desktop has no common OS callback. Inspect local interfaces only during backoff.
+// A virtual adapter can stay up offline, so retain the timed retry as a fallback.
+internal suspend fun waitForNetworkChange(waitMs: Long, initial: String?, key: (() -> String?)?): Boolean {
+    var remaining = waitMs
+    var previous = initial
+    while (remaining > 0) {
+        val step = if (key == null) remaining else minOf(remaining, 2_000L)
+        delay(step)
+        remaining -= step
+        val current = key?.invoke()
+        if (current != null && current != previous) return true
+        previous = current
+    }
+    return false
 }

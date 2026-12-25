@@ -30,8 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import com.auralis.music.ui.theme.LocalInterfaceMotion
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -64,7 +70,21 @@ internal fun AuralisOptionSheet(
     val pageView = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val close: (() -> Unit) -> Unit = { after -> scope.launch { sheetState.hide(); after() } }
+    val motion = LocalInterfaceMotion.current
+    var closing by remember { mutableStateOf(false) }
+    val close: (() -> Unit) -> Unit = { after ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                try {
+                    if (!motion.reduced) sheetState.hide()
+                    after()
+                } finally {
+                    closing = false
+                }
+            }
+        }
+    }
     val foreground = glass?.let { glassContentColor(it.isDark) } ?: MaterialTheme.colorScheme.onSurface
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -98,42 +118,63 @@ internal fun AuralisOptionSheet(
             Spacer(Modifier.height(16.dp))
             Box(Modifier.padding(horizontal = 10.dp)) { title() }
             Spacer(Modifier.height(14.dp))
-            content(close)
+            Column(Modifier.surfaceEntrance(fromBottom = true)) { content(close) }
         }
     }
 }
 
 /** One choice: a radio mark, the name, and a soft fill when it's the current one. */
 @Composable
-internal fun AuralisOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun AuralisOptionRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    selectionOrder: Int? = null,
+    onClick: () -> Unit
+) {
     val accent = MaterialTheme.dynamicPrimary
     val foreground = androidx.compose.material3.LocalContentColor.current
-    val fill by animateColorAsState(if (selected) accent.copy(alpha = .2f) else Color.Transparent, label = "optionFill")
+    val motion = LocalInterfaceMotion.current
+    val mark = androidx.compose.animation.core.animateFloatAsState(
+        if (selected) 1f else 0f, motion.control(), label = "Selection"
+    )
+    val fill by animateColorAsState(
+        if (selected) accent.copy(alpha = .2f) else Color.Transparent, motion.control(), label = "optionFill"
+    )
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RowShape)
             .background(fill)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier
                 .size(24.dp)
+                .graphicsLayer {
+                    scaleX = .86f + .14f * mark.value
+                    scaleY = scaleX
+                }
                 .clip(CircleShape)
                 .then(
                     if (selected) Modifier.background(accent)
-                    else Modifier.border(1.5.dp, foreground.copy(alpha = .35f), CircleShape)
+                    else Modifier.border(1.5.dp, foreground.copy(alpha = if (enabled) .35f else .16f), CircleShape)
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (selected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+            if (selectionOrder != null && selected) {
+                Text(selectionOrder.toString(), color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            } else if (selected) {
+                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+            }
         }
         Spacer(Modifier.width(14.dp))
         Text(
             text = label,
-            color = foreground,
+            color = if (enabled) foreground else foreground.copy(alpha = .38f),
             fontSize = 15.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

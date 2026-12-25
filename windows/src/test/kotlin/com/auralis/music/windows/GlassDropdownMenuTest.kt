@@ -50,7 +50,7 @@ class GlassDropdownMenuTest {
         }
         try {
             var frame=0L
-            repeat(6) { scene.render(frame++*16_666_667L).close() }
+            repeat(12) { scene.render(frame++*16_666_667L).close() }
             assertEquals(1,source.users.intValue)
             val bytes=scene.render(frame++*16_666_667L).use { it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
             File("build/screens/glass-dropdowns").apply { mkdirs() }.resolve("sound-output.png").writeBytes(bytes)

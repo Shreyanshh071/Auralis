@@ -20,6 +20,24 @@ import kotlin.math.min
  */
 object SearchQueryMatcher {
 
+    private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val NON_ALNUM_SPACE_REGEX = Regex("[^\\p{L}\\p{M}\\p{Nd}\\s]")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val SIMPLE_BRACKETS_REGEX = Regex("\\(.*\\)|\\[.*\\]")
+    private val BILLION_SUFFIX_REGEX = Regex("(billion|bn|b)$")
+    private val MILLION_SUFFIX_REGEX = Regex("(million|mn|m)$")
+    private val CRORE_SUFFIX_REGEX = Regex("(crore|cr)$")
+    private val LAKH_SUFFIX_REGEX = Regex("(lakh|lac)$")
+    private val THOUSAND_SUFFIX_REGEX = Regex("(thousand|k)$")
+    private val TRACK_PAREN_DASH_SUFFIX_REGEX = Regex("\\(.*\\)|\\[.*\\]|(?i)- (from|original|remix|audio).*")
+    private val TARGET_ARTIST_SPLIT_REGEX = Regex("[,&/]|\\b(feat|ft|with)\\b")
+    private val TAG_BRACKET_CAPTURE_REGEX = Regex("""[\(\[\{]([^)\]\}]*)[\)\]\}]""")
+    private val DASH_SEPARATOR_REGEX = Regex("""\s[-–—]\s""")
+    private val ALBUM_SINGLE_EP_REGEX = Regex("""\s+-\s+(single|ep)\s*$""", RegexOption.IGNORE_CASE)
+    private val ALBUM_BRACKET_CAPTURE_REGEX = Regex("""[\(\[]([^\)\]]*)[\)\]]""")
+    private val NON_WORD_ALNUM_REGEX = Regex("""[^\p{L}\p{Nd}]+""")
+    private val BASE_TITLE_BRACKETS_REGEX = Regex("""[\(\[\{][^)\]\}]*[\)\]\}]""")
+
     enum class MatchTier(val priority: Int) {
         EXACT_TITLE(1),
         PREFIX_TITLE(2),
@@ -79,9 +97,9 @@ object SearchQueryMatcher {
             .replace("&", "and")
 
         val nfkd = Normalizer.normalize(preprocessed.lowercase(Locale.ROOT), Normalizer.Form.NFKD)
-        return nfkd.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-            .replace(Regex("[^\\p{L}\\p{M}\\p{Nd}\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+        return nfkd.replace(DIACRITICS_REGEX, "")
+            .replace(NON_ALNUM_SPACE_REGEX, " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
     }
 
@@ -155,7 +173,7 @@ object SearchQueryMatcher {
         val queryTokens = normQuery.split(" ").filter { it.isNotBlank() }
         if (queryTokens.isEmpty()) return null
 
-        val cleanTitle = normalize(track.title.replace(Regex("\\(.*\\)|\\[.*\\]"), ""))
+        val cleanTitle = normalize(track.title.replace(SIMPLE_BRACKETS_REGEX, ""))
         val dist = levenshteinDistance(cleanTitle.ifBlank { normTitle }, normQuery)
         val artistTokens = normArtist.split(" ").filter { it.isNotBlank() }
         val allMetadata = "$normTitle $normArtist $normAlbum"
@@ -259,7 +277,7 @@ object SearchQueryMatcher {
         val queryTokens = normQuery.split(" ").filter { it.isNotBlank() }
         if (queryTokens.isEmpty()) return null
 
-        val cleanTitle = normalize(album.title.replace(Regex("\\(.*\\)|\\[.*\\]"), ""))
+        val cleanTitle = normalize(album.title.replace(SIMPLE_BRACKETS_REGEX, ""))
         val dist = levenshteinDistance(cleanTitle.ifBlank { normTitle }, normQuery)
         val authorTokens = normAuthor.split(" ").filter { it.isNotBlank() }
         val allMetadata = "$normTitle $normAuthor"
@@ -355,23 +373,23 @@ object SearchQueryMatcher {
         return try {
             when {
                 clean.endsWith("billion") || clean.endsWith("b") || clean.endsWith("bn") -> {
-                    val num = clean.replace(Regex("(billion|bn|b)$"), "").trim().toDoubleOrNull() ?: 0.0
+                    val num = clean.replace(BILLION_SUFFIX_REGEX, "").trim().toDoubleOrNull() ?: 0.0
                     (num * 1_000_000_000L).toLong()
                 }
                 clean.endsWith("million") || clean.endsWith("m") || clean.endsWith("mn") -> {
-                    val num = clean.replace(Regex("(million|mn|m)$"), "").trim().toDoubleOrNull() ?: 0.0
+                    val num = clean.replace(MILLION_SUFFIX_REGEX, "").trim().toDoubleOrNull() ?: 0.0
                     (num * 1_000_000L).toLong()
                 }
                 clean.endsWith("crore") || clean.endsWith("cr") -> {
-                    val num = clean.replace(Regex("(crore|cr)$"), "").trim().toDoubleOrNull() ?: 0.0
+                    val num = clean.replace(CRORE_SUFFIX_REGEX, "").trim().toDoubleOrNull() ?: 0.0
                     (num * 10_000_000L).toLong()
                 }
                 clean.endsWith("lakh") || clean.endsWith("lac") -> {
-                    val num = clean.replace(Regex("(lakh|lac)$"), "").trim().toDoubleOrNull() ?: 0.0
+                    val num = clean.replace(LAKH_SUFFIX_REGEX, "").trim().toDoubleOrNull() ?: 0.0
                     (num * 100_000L).toLong()
                 }
                 clean.endsWith("thousand") || clean.endsWith("k") -> {
-                    val num = clean.replace(Regex("(thousand|k)$"), "").trim().toDoubleOrNull() ?: 0.0
+                    val num = clean.replace(THOUSAND_SUFFIX_REGEX, "").trim().toDoubleOrNull() ?: 0.0
                     (num * 1_000L).toLong()
                 }
                 else -> clean.toLongOrNull() ?: 0L
@@ -583,18 +601,18 @@ object SearchQueryMatcher {
         index: Int = 0
     ): Double {
         val normTargetTitle = normalize(target.title)
-        val cleanTargetTitle = normalize(target.title.replace(Regex("\\(.*\\)|\\[.*\\]|(?i)- (from|original|remix|audio).*"), ""))
+        val cleanTargetTitle = normalize(target.title.replace(TRACK_PAREN_DASH_SUFFIX_REGEX, ""))
         val normTargetArtist = if (target.artist.equals("Spotify Artist", ignoreCase = true)) "" else normalize(target.artist)
         
         // Extract primary artist (first artist before commas, &, feat, ft)
-        val primaryTargetArtist = normTargetArtist.split(Regex("[,&/]|\\b(feat|ft|with)\\b")).firstOrNull()?.trim() ?: normTargetArtist
+        val primaryTargetArtist = normTargetArtist.split(TARGET_ARTIST_SPLIT_REGEX).firstOrNull()?.trim() ?: normTargetArtist
         val primaryArtistTokens = primaryTargetArtist.split(" ").filter { it.length > 1 && it !in listOf("feat", "ft", "and", "the") }
         val targetArtistTokens = normTargetArtist.split(" ").filter { it.length > 1 && it !in listOf("feat", "ft", "and", "the") }
 
         val derivativeKeywords = listOf("remix", "slowed", "reverb", "sped up", "speed up", "lofi", "lo-fi", "8d", "bass boosted", "mashup", "dj", "cover", "status", "ringtone", "instrumental", "karaoke", "teaser", "dialogue", "scene", "preview")
 
         val normCandTitle = normalize(candidate.title)
-        val cleanCandTitle = normalize(candidate.title.replace(Regex("\\(.*\\)|\\[.*\\]|(?i)- (from|original|remix|audio).*"), ""))
+        val cleanCandTitle = normalize(candidate.title.replace(TRACK_PAREN_DASH_SUFFIX_REGEX, ""))
         val normCandArtist = normalize(candidate.artist)
         val candArtistTokens = normCandArtist.split(" ").filter { it.length > 1 && it !in listOf("feat", "ft", "and", "the") }
         val candTitleTokens = normCandTitle.split(" ").filter { it.length > 1 }
@@ -754,8 +772,8 @@ object SearchQueryMatcher {
     /** Bracketed segments plus any " - suffix": the parts of a title that describe the version. */
     private fun tagSegments(title: String): String {
         val lower = title.lowercase(Locale.ROOT)
-        val bracketed = Regex("""[\(\[\{]([^)\]\}]*)[\)\]\}]""").findAll(lower).map { it.groupValues[1] }.toList()
-        val dashSuffix = lower.split(Regex("""\s[-–—]\s""")).drop(1)
+        val bracketed = TAG_BRACKET_CAPTURE_REGEX.findAll(lower).map { it.groupValues[1] }.toList()
+        val dashSuffix = lower.split(DASH_SEPARATOR_REGEX).drop(1)
         return (bracketed + dashSuffix).joinToString(" | ")
     }
 
@@ -829,9 +847,9 @@ object SearchQueryMatcher {
      */
     fun albumIdentity(album: String?): String {
         if (album.isNullOrBlank()) return ""
-        var a = album.replace(Regex("""\s+-\s+(single|ep)\s*$""", RegexOption.IGNORE_CASE), "")
-        a = Regex("""[\(\[]([^\)\]]*)[\)\]]""").replace(a) { m ->
-            val rest = EDITION_WORDS.replace(m.groupValues[1], " ").replace(Regex("""[^\p{L}\p{Nd}]+"""), "")
+        var a = album.replace(ALBUM_SINGLE_EP_REGEX, "")
+        a = ALBUM_BRACKET_CAPTURE_REGEX.replace(a) { m ->
+            val rest = EDITION_WORDS.replace(m.groupValues[1], " ").replace(NON_WORD_ALNUM_REGEX, "")
             if (rest.isEmpty()) " " else m.value
         }
         return normalize(a)
@@ -957,8 +975,8 @@ object SearchQueryMatcher {
 
     /** The title with its bracketed and " - " suffix segments removed, normalized. */
     fun baseTitle(title: String): String {
-        val noBrackets = title.replace(Regex("""[\(\[\{][^)\]\}]*[\)\]\}]"""), " ")
-        return normalize(noBrackets.split(Regex("""\s[-–—]\s""")).first())
+        val noBrackets = title.replace(BASE_TITLE_BRACKETS_REGEX, " ")
+        return normalize(noBrackets.split(DASH_SEPARATOR_REGEX).first())
     }
 
     fun findBestCandidateForTrack(
@@ -1015,9 +1033,8 @@ object SearchQueryMatcher {
         if (normAuth in genericAuthors) return false
 
         // Split multi-artist tokens (handles commas, &, feat, ft, with, /)
-        val splitRegex = Regex("[,&/]|\\b(feat|ft|with)\\b")
-        val authArtists = normAuth.split(splitRegex).map { it.trim() }.filter { it.length > 1 }
-        val targetArtists = normArt.split(splitRegex).map { it.trim() }.filter { it.length > 1 }
+        val authArtists = normAuth.split(TARGET_ARTIST_SPLIT_REGEX).map { it.trim() }.filter { it.length > 1 }
+        val targetArtists = normArt.split(TARGET_ARTIST_SPLIT_REGEX).map { it.trim() }.filter { it.length > 1 }
 
         for (target in targetArtists) {
             for (auth in authArtists) {

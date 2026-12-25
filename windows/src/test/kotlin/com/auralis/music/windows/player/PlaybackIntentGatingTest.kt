@@ -15,9 +15,9 @@ import kotlin.test.*
 class PlaybackIntentGatingTest {
     private val native = testVlcDirectory()
     private val songs = listOf(
-        Track("AAAAAAAAAAA", "One", "Artist", duration = 180),
-        Track("BBBBBBBBBBB", "Two", "Artist", duration = 180),
-        Track("CCCCCCCCCCC", "Three", "Artist", duration = 180))
+        Track("AAAAAAAAAAA", "One", "Artist", duration = 8),
+        Track("BBBBBBBBBBB", "Two", "Artist", duration = 8),
+        Track("CCCCCCCCCCC", "Three", "Artist", duration = 8))
 
     @Test fun restoringAnIdleQueueAsksYouTubeForNothing() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -96,13 +96,18 @@ class PlaybackIntentGatingTest {
         }
     }
 
-    @Test fun workingYouTubeAudioDoesNotLookUpJioSaavn() = runBlocking {
+    @Test fun a320MissUsesWorkingYouTubeWithoutLookingUpLowerJioSaavnRenditions() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val stream = streamServer(testAudio())
         val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val preferredLookups = AtomicInteger()
         val saavnLookups = AtomicInteger()
         val playback = DesktopPlaybackController(audio, scope, offlineFile = { null },
-            resolveStream = { "http://127.0.0.1:${stream.address.port}/track.wav" },
+            resolvePreferredJioSaavn = { preferredLookups.incrementAndGet(); null },
+            resolveStream = {
+                assertEquals(1, preferredLookups.get())
+                "http://127.0.0.1:${stream.address.port}/track.wav"
+            },
             resolveJioSaavn = { saavnLookups.incrementAndGet(); null })
         playback.autoLoadMore = false
         playback.preloadNext = false
@@ -110,11 +115,51 @@ class PlaybackIntentGatingTest {
         try {
             playback.playSingle(songs[0])
             withTimeout(15_000) { playback.state.first { it == VlcAudioPlayer.State.PLAYING } }
+            assertEquals(1, preferredLookups.get())
             assertEquals(0, saavnLookups.get())
         } finally {
             playback.release()
             scope.cancel()
             stream.stop(0)
+        }
+    }
+
+    @Test fun verified320PlaysBeforeYouTubeInHighQuality() = runBlocking {
+        assertPreferredJioSaavnPlayback(isPlayable = true)
+    }
+
+    @Test fun aBrokenPreferred320StreamFallsBackToYouTube() = runBlocking {
+        assertPreferredJioSaavnPlayback(isPlayable = false)
+    }
+
+    private suspend fun assertPreferredJioSaavnPlayback(isPlayable: Boolean) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val saavn = streamServer(if (isPlayable) testAudio(sampleRate = 16000f) else null)
+        val youtube = streamServer(testAudio(sampleRate = 8000f))
+        val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val youtubeLookups = AtomicInteger()
+        val track = songs[0]
+        val playback = DesktopPlaybackController(audio, scope, offlineFile = { null },
+            resolvePreferredJioSaavn = { "http://127.0.0.1:${saavn.address.port}/track.wav" },
+            resolveStream = {
+                youtubeLookups.incrementAndGet()
+                "http://127.0.0.1:${youtube.address.port}/track.wav"
+            })
+        playback.autoLoadMore = false
+        playback.preloadNext = false
+        playback.setVolume(0f)
+        try {
+            playback.playSingle(track)
+            val expectedRate = if (isPlayable) 16000 else 8000
+            withTimeout(15_000) {
+                while (playback.audioStats(track.id)?.sampleRateHz != expectedRate) delay(25)
+            }
+            assertEquals(if (isPlayable) 0 else 1, youtubeLookups.get())
+        } finally {
+            playback.release()
+            scope.cancel()
+            saavn.stop(0)
+            youtube.stop(0)
         }
     }
 
@@ -269,6 +314,37 @@ class PlaybackIntentGatingTest {
         }
     }
 
+    @Test fun refusedFourthBlockReopensAnotherEncodingAtThePlaybackPosition() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val original = testAudio(seconds = 66)
+        val replacement = testAudio(seconds = 66, sampleRate = 16_000f)
+        val broken = streamServer(original, refuseFrom = 786432, refusal = 403)
+        val healthy = streamServer(replacement)
+        val audio = assertNotNull(VlcAudioPlayer.createOrNull(native))
+        val lookups = AtomicInteger()
+        val playback = DesktopPlaybackController(audio, scope, offlineFile = { null }, filterTracks = { it },
+            resolveStream = {
+                if (lookups.incrementAndGet() == 1) "http://127.0.0.1:${broken.address.port}/track.wav?itag=251&clen=${original.size}"
+                else "http://127.0.0.1:${healthy.address.port}/track.wav?itag=140&clen=${replacement.size}"
+            })
+        playback.autoLoadMore = false
+        playback.preloadNext = false
+        playback.setVolume(0f)
+        try {
+            playback.connectLoad(listOf(songs.first().copy(duration = 66), songs.last()), 0, 45_025L, play = true)
+            // The first file runs out around 49 s. Starting the replacement from zero cannot
+            // reach 50 s within this timeout.
+            withTimeout(25_000) { audio.positionMs.first { it >= 50_000L } }
+            assertEquals(2, lookups.get())
+            assertEquals(0, playback.queue.value.index)
+        } finally {
+            playback.release()
+            scope.cancel()
+            broken.stop(0)
+            healthy.stop(0)
+        }
+    }
+
     @Test fun aBrokenDownloadStreamsInstead() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val stream = streamServer(testAudio())
@@ -341,20 +417,21 @@ class PlaybackIntentGatingTest {
         return output.toByteArray()
     }
 
-    /** Serves [audio] by range; ranges starting at [refuseFrom] or later get a 429, as a refusing CDN would. */
-    private fun streamServer(audio: ByteArray?, refuseFrom: Int = Int.MAX_VALUE): HttpServer =
+    /** Serves [audio] by range with an optional refusal past the requested boundary. */
+    private fun streamServer(audio: ByteArray?, refuseFrom: Int = Int.MAX_VALUE, refusal: Int = 429): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/track.wav") { exchange ->
                 exchange.use {
                     val requested = exchange.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
                     if (audio == null) {
                         exchange.sendResponseHeaders(404, -1)
-                    } else if (requested >= refuseFrom) {
-                        exchange.sendResponseHeaders(429, -1)
+                    } else if (requested >= refuseFrom ||
+                        (refuseFrom < audio.size && exchange.requestHeaders.getFirst("Range").endsWith("-"))) {
+                        exchange.sendResponseHeaders(refusal, -1)
                     } else {
                         val range = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=")
                         val start = range.substringBefore('-').toInt()
-                        val end = range.substringAfter('-').toInt().coerceAtMost(audio.lastIndex)
+                        val end = range.substringAfter('-').toIntOrNull()?.coerceAtMost(audio.lastIndex) ?: audio.lastIndex
                         exchange.responseHeaders.set("Content-Range", "bytes $start-$end/${audio.size}")
                         exchange.responseHeaders.set("Content-Type", "audio/wav")
                         exchange.sendResponseHeaders(206, (end - start + 1).toLong())

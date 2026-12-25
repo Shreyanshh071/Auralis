@@ -1,5 +1,6 @@
 package com.auralis.music.ui.viewmodel
 
+import com.auralis.music.data.network.LyricsClient
 import com.auralis.music.domain.model.withInlineLyrics
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -68,11 +69,21 @@ internal fun selectSettledLyrics(cached: LyricsData?, displayed: LyricsData?, re
     val resultTier = lyricsTier(result)
     // Explicit source preference precedes word/line tier and duet enrichment.
     // Spicy leads only when nothing on hand has better timing: word sync beats line-synced Spicy.
-    val bestTier = maxOf(cachedTier, displayedTier, resultTier)
-    listOfNotNull(result, displayed, cached).firstOrNull {
-        it.provider == LyricsProvider.SPICY_LYRICS && lyricsTier(it) >= 2 && lyricsTier(it) >= bestTier
+    val candidates = listOfNotNull(result, displayed, cached)
+    val bestProviderTier = candidates.maxOfOrNull(LyricsClient::tierOf)
+    candidates.firstOrNull {
+        it.provider == LyricsProvider.SPICY_LYRICS && LyricsClient.tierOf(it) >= LyricsClient.TIER_LINE &&
+            LyricsClient.tierOf(it) == bestProviderTier
     }?.let { return it }
-    val verified = listOfNotNull(result, displayed, cached).filter { it.timingConfidence > 0 && lyricsTier(it) >= 2 }
+    // Timing confidence must not let line-synced Spicy displace genuine word timing.
+    if (bestProviderTier == LyricsClient.TIER_WORD && candidates.any { it.provider == LyricsProvider.SPICY_LYRICS }) {
+        return selectSettledLyrics(
+            cached?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD },
+            displayed?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD },
+            result?.takeIf { LyricsClient.tierOf(it) == LyricsClient.TIER_WORD }
+        )
+    }
+    val verified = candidates.filter { it.timingConfidence > 0 && lyricsTier(it) >= 2 }
     if (verified.isNotEmpty()) {
         val topTier = verified.maxOf(::lyricsTier)
         val top = verified.filter { lyricsTier(it) == topTier }
@@ -467,15 +478,6 @@ class PlayerViewModel(
                                 )
                             }
                             loadLyrics(activeTrack, reqId)
-                            viewModelScope.launch(Dispatchers.IO) {
-                                val isPaused = context?.let { ctx ->
-                                    com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-                                } ?: false
-                                if (!isPaused) {
-                                    historyRepository.addToHistory(activeTrack)
-                                    historyRepository.recordPlay(activeTrack)
-                                }
-                            }
                         } else {
                             _uiState.update {
                                 it.copy(
@@ -515,7 +517,7 @@ class PlayerViewModel(
                         if (dur > 0 && dur != _uiState.value.durationMs) {
                             _uiState.update { it.copy(durationMs = dur) }
                         }
-                        if (dur > 0 && player.isPlaying.value) refreshLyricsForResolvedPlayback()
+                        if (dur > 0) refreshLyricsForResolvedPlayback()
                     }
             }
 
@@ -581,15 +583,6 @@ class PlayerViewModel(
                         durationMs = effectiveTrack.duration * 1000L,
                         errorMessage = null
                     )
-                }
-                viewModelScope.launch {
-                    val isPaused = context?.let { ctx ->
-                        com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-                    } ?: false
-                    if (!isPaused) {
-                        historyRepository.addToHistory(effectiveTrack)
-                        historyRepository.recordPlay(effectiveTrack)
-                    }
                 }
                 loadLyrics(effectiveTrack, reqId)
 
@@ -661,7 +654,6 @@ class PlayerViewModel(
                 audioPlayer?.setAudioQuality(settings.audioQuality)
                 audioPlayer?.setGaplessEnabled(settings.gaplessPlayback)
                 audioPlayer?.setSkipSilenceEnabled(settings.skipSilence)
-                audioPlayer?.setSpatialAudioEnabled(settings.spatialAudio)
             }
         }
     }
@@ -681,12 +673,6 @@ class PlayerViewModel(
     fun toggleSkipSilence(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setSkipSilence(enabled)
-        }
-    }
-
-    fun toggleSpatialAudio(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setSpatialAudio(enabled)
         }
     }
 
@@ -751,15 +737,6 @@ class PlayerViewModel(
                     }
                 } catch (_: Exception) {}
             }
-
-            val isPaused = context?.let { ctx ->
-                com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-            } ?: false
-            if (!isPaused) {
-                val finalTrack = _uiState.value.currentTrack ?: track
-                historyRepository.addToHistory(finalTrack)
-                historyRepository.recordPlay(finalTrack)
-            }
         }
 
         loadLyrics(track, requestId)
@@ -776,7 +753,8 @@ class PlayerViewModel(
         sourcePlaylistId: String? = null,
         // A swipe walks the cards in order. Moving the skipped songs ahead of the rest, as a queue
         // tap does, would change which song sits under every card, so it must leave them in place.
-        keepQueueOrder: Boolean = false
+        keepQueueOrder: Boolean = false,
+        allowAutoplay: Boolean = !preserveQueueSource || (audioPlayer?.queueManager ?: queueManager).state.allowAutoplay
     ) {
         // A Listen Together guest's pick goes to the room; this phone changes song only when the
         // host's does. Updating the screen first showed a new cover and lyrics over the old audio.
@@ -785,11 +763,15 @@ class PlayerViewModel(
             return
         }
         // Auralis Connect: another device of the account is playing, so the pick plays there.
+        val connectContext = sourcePlaylistTitle?.let {
+            com.auralis.music.data.connect.ConnectContext(
+                if (allowAutoplay) "playlist" else "artist_radio", sourcePlaylistId.orEmpty(), it
+            )
+        } ?: audioPlayer?.connectContext?.takeIf { preserveQueueSource }
         if (audioPlayer?.connectIntercept(com.auralis.music.data.connect.ConnectIntent.Load(
                 newQueue.ifEmpty { listOf(track) }, if (newQueue.isEmpty()) 0 else startIndex,
-                sourcePlaylistTitle?.let { com.auralis.music.data.connect.ConnectContext("playlist", sourcePlaylistId.orEmpty(), it) })) == true) return
-        audioPlayer?.connectContext = sourcePlaylistTitle?.let { com.auralis.music.data.connect.ConnectContext("playlist", sourcePlaylistId.orEmpty(), it) }
-            ?: audioPlayer?.connectContext?.takeIf { preserveQueueSource }
+                connectContext)) == true) return
+        audioPlayer?.connectContext = connectContext
         this.sourcePlaylistId = if (preserveQueueSource) this.sourcePlaylistId else sourcePlaylistId
         if (!preserveQueueSource) sourcePlaylistTrackIds = if (sourcePlaylistId != null) {
             (newQueue.ifEmpty { listOf(track) }).mapTo(mutableSetOf()) { it.id }
@@ -804,7 +786,7 @@ class PlayerViewModel(
         }
         // One song from a single, or from a one-song playlist, is not a list the user chose to end
         // on: treating it as one stopped the queue from ever filling.
-        val effectiveIsUserQueue = (isUserQueue || sourcePlaylistTitle != null) && newQueue.size != 1
+        val effectiveIsUserQueue = !allowAutoplay || (isUserQueue || sourcePlaylistTitle != null) && newQueue.size != 1
         val reqId = currentPlaybackRequestId.incrementAndGet()
         val isAutoQueue = !effectiveIsUserQueue
         isAutoRadioMode = isAutoQueue
@@ -877,13 +859,16 @@ class PlayerViewModel(
                 isUserQueue = effectiveIsUserQueue,
                 initialPositionMs = initialPositionMs,
                 preserveQueueSource = preserveQueueSource,
-                keepQueueOrder = keepQueueOrder
+                keepQueueOrder = keepQueueOrder,
+                allowAutoplay = allowAutoplay
             )
         } else {
             val isSameQueue = queueManager.state.queue.isNotEmpty() &&
                               targetQueue.map { it.id } == queueManager.state.queue.map { it.id }
-            val qState = if (isSameQueue && preserveQueueSource) queueManager.selectIndex(targetIndex)
-                else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = isSameQueue && preserveQueueSource, isUserQueue = effectiveIsUserQueue)
+            val preserveOrder = isSameQueue && preserveQueueSource
+            val qState = if (preserveOrder && queueManager.state.allowAutoplay == allowAutoplay) queueManager.selectIndex(targetIndex)
+                else queueManager.setQueue(targetQueue, targetIndex, preserveOrderIfSame = preserveOrder,
+                    isUserQueue = effectiveIsUserQueue, allowAutoplay = allowAutoplay)
             _uiState.update {
                 it.copy(
                     currentTrack = qState.currentTrack,
@@ -902,15 +887,6 @@ class PlayerViewModel(
 
         playJob?.cancel()
         lyricsJob?.cancel()
-        playJob = viewModelScope.launch(Dispatchers.IO) {
-            val isPaused = context?.let { ctx ->
-                com.auralis.music.data.datastore.PrivacyDataStore(ctx).settingsFlow.first().pauseListenHistory
-            } ?: false
-            if (!isPaused) {
-                historyRepository.addToHistory(track)
-                historyRepository.recordPlay(track)
-            }
-        }
         loadLyrics(track, reqId)
 
         if (_playerSettings.value.autoLoadMore && (audioPlayer?.queueManager ?: queueManager).isNearEnd(4)) {
@@ -923,7 +899,7 @@ class PlayerViewModel(
             audioPlayer.requestAutoQueueExtension()
             return
         }
-        if (!_playerSettings.value.autoLoadMore) return
+        if (!_playerSettings.value.autoLoadMore || !queueManager.state.allowAutoplay) return
         if (radioJob?.isActive == true) return
         val requestId = currentPlaybackRequestId.get()
         radioJob = viewModelScope.launch {
@@ -1080,7 +1056,7 @@ class PlayerViewModel(
             audioPlayer.requestAutoQueueExtension(advanceWhenLoaded = true)
             return
         }
-        if (!_playerSettings.value.autoLoadMore) {
+        if (!_playerSettings.value.autoLoadMore || !queueManager.state.allowAutoplay) {
             _uiState.update { it.copy(isPlaying = false) }
             return
         }
@@ -1428,8 +1404,10 @@ class PlayerViewModel(
 
     private fun refreshLyricsForResolvedPlayback() {
         val track = _uiState.value.currentTrack ?: return
+        val player = audioPlayer ?: return
+        if (player.currentTrack.value?.id != track.id) return
         val resolvedId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
-        val playbackDuration = audioPlayer?.durationMs?.value?.takeIf { it > 0L } ?: return
+        val playbackDuration = player.durationMs.value.takeIf { it > 0L } ?: return
         if (needsResolvedLyricsRefresh(lyricsLookupTrackId, track.id, lyricsLookupVideoId, resolvedId, lyricsLookupDurationMs, playbackDuration)) {
             Log.d("AuralisLyrics", "Refreshing lyrics for resolved playback: ${track.title}, videoId=$resolvedId, duration=$playbackDuration")
             loadLyrics(track, currentPlaybackRequestId.get(), forceSourceRefresh = true)
@@ -1500,10 +1478,14 @@ class PlayerViewModel(
                 com.auralis.music.data.local.LyricsProviderChoices.read(track.id, effectiveVideoId, track.title, track.artist, exactDurationMs)
             }
             if (manualProvider != null && isActive()) {
+                val cachedPick = cached?.takeIf { it.provider == manualProvider }
+                val needsBetterLyricsUpgrade = manualProvider == LyricsProvider.BETTER_LYRICS &&
+                    lyricsTier(cachedPick) < 2 && exactDurationMs > 0L
                 val selected = try { withContext(Dispatchers.IO) {
-                    if (cached?.provider == manualProvider) cached else lyricsRepository.fetchFromProvider(
+                    if (cachedPick != null && !needsBetterLyricsUpgrade) cachedPick
+                    else lyricsRepository.fetchFromProvider(
                         manualProvider, track.title, track.artist, effectiveDurationSec, effectiveVideoId,
-                        track.album, track.channelTitle, exactDurationMs, currentSilence)
+                        track.album, track.channelTitle, exactDurationMs, currentSilence) ?: cachedPick
                 } } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                   catch (_: Exception) { null }
                 if (selected != null && isActive()) {
@@ -1535,11 +1517,6 @@ class PlayerViewModel(
                 }
                 return false
             }
-            // A preferred source must never block the first usable lyric screen. Publish
-            // validated cache now, then let Spicy and the normal lookup run concurrently.
-            if (cached != null && lyricsTier(cached) >= 2 && isActive()) {
-                _uiState.update { it.copy(lyrics = cached, isLoadingLyrics = false) }
-            }
             // Spicy runs beside the normal race. Its answer usually lands 2-3s after a faster
             // provider's, so the race's pick is held back (up to SPICY_WAIT_MS from here) while
             // Spicy is still looking, instead of showing one source and swapping to Spicy.
@@ -1547,13 +1524,20 @@ class PlayerViewModel(
             val spicyJob = async { upgradeSpicy() }
             fun spicyPending() = spicyJob.isActive &&
                 android.os.SystemClock.elapsedRealtime() - spicyStartedAt < SPICY_WAIT_MS
+            suspend fun awaitSpicyPriorityWindow() {
+                if (spicyPending()) {
+                    val left = SPICY_WAIT_MS - (android.os.SystemClock.elapsedRealtime() - spicyStartedAt)
+                    kotlinx.coroutines.withTimeoutOrNull(left.coerceAtLeast(0L)) { spicyJob.await() }
+                }
+            }
             // Non-Musixmatch word sync can settle from cache. Musixmatch remains
             // visible while the other word sources get one chance to replace it.
             if (cached != null && lyricsTier(cached) == 3 && cached.provider != LyricsProvider.MUSIXMATCH &&
                 cached.timingSelectionVersion >= com.auralis.music.data.network.LyricsTimingConsensus.VERSION) {
+                if (cached.provider != LyricsProvider.SPICY_LYRICS) awaitSpicyPriorityWindow()
                 if (isActive()) {
-                    _uiState.update { it.copy(lyrics = cached, isLoadingLyrics = false) }
-                    triggerAiTranslation(track, cached, requestId)
+                    _uiState.update { it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false) }
+                    triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                 }
                 // MetroLyrics speaker layout (7.7): a cached word-sync entry written without
                 // line-level speakers (older cache rows, or a speaker-less source that won the
@@ -1593,15 +1577,23 @@ class PlayerViewModel(
             // A network upgrade is only attempted once per unique (title, artist, duration)
             // track per session, and the result is kept only if it ranks higher.
             val cachedIsUsable = lyricsTier(cached) >= 2 && cached?.provider != LyricsProvider.MUSIXMATCH
+            val showCached = cachedIsUsable && (cached?.provider == LyricsProvider.SPICY_LYRICS || !spicyPending())
             if (isActive()) {
-                _uiState.update { it.copy(lyrics = cached.takeIf { cachedIsUsable } ?: safeFallback, isLoadingLyrics = !cachedIsUsable) }
-                if (cachedIsUsable) {
+                _uiState.update {
+                    val visible = selectSettledLyrics(cached.takeIf { showCached }, it.lyrics, safeFallback)
+                    it.copy(lyrics = visible, isLoadingLyrics = visible == null)
+                }
+                if (showCached) {
                     triggerAiTranslation(track, cached, requestId)
                 }
             }
 
             val trackKey = (effectiveVideoId.takeIf { it.isNotBlank() } ?: "${track.title}::${track.artist}::$effectiveDurationSec").lowercase()
             if (cachedIsUsable && !lyricsUpgradeAttempted.add(trackKey)) {
+                awaitSpicyPriorityWindow()
+                if (isActive()) _uiState.update {
+                    it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false)
+                }
                 return@launch
             }
 
@@ -1629,7 +1621,7 @@ class PlayerViewModel(
                         val resolvedDurationMs = audioPlayer?.durationMs?.value?.takeIf { it > 0L }
                             ?: _uiState.value.durationMs.takeIf { it > 0L }
                             ?: (resolvedDurationSec * 1000L)
-                        val lookupDurationSec = if (forceSourceRefresh && resolvedDurationMs > 0L) {
+                        val lookupDurationSec = if (resolvedDurationMs > 0L) {
                             (resolvedDurationMs + 500L) / 1000L
                         } else resolvedDurationSec
                         withContext(Dispatchers.IO) {
@@ -1660,10 +1652,7 @@ class PlayerViewModel(
                 finalDelivered.set(true)
                 // Let a Spicy lookup still in flight answer first; past the wait, the race's pick
                 // shows and a late Spicy result can still replace it.
-                if (spicyPending()) {
-                    val left = SPICY_WAIT_MS - (android.os.SystemClock.elapsedRealtime() - spicyStartedAt)
-                    kotlinx.coroutines.withTimeoutOrNull(left.coerceAtLeast(0L)) { spicyJob.await() }
-                }
+                awaitSpicyPriorityWindow()
 
                 if (isActive()) {
                     _uiState.update { state ->
@@ -1794,22 +1783,33 @@ class PlayerViewModel(
      */
     fun pickLyricsProvider(provider: LyricsProvider) {
         val track = _uiState.value.currentTrack ?: return
+        val requestId = currentPlaybackRequestId.get()
         val picks = providerPicksFor(track.id)
         providerPickResults[provider]?.let { found ->
-            applyPickedLyrics(track, found)
-            return
+            if (provider != LyricsProvider.BETTER_LYRICS || lyricsTier(found) >= 2) {
+                applyPickedLyrics(track, found)
+                return
+            }
         }
         if (picks.status[provider] == LyricsProviderStatus.FETCHING) return
         setProviderStatus(track.id, provider, LyricsProviderStatus.FETCHING)
         viewModelScope.launch {
             val effectiveVideoId = com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(track.id) ?: track.id
             val effectiveDurationSec = com.auralis.music.data.network.AudioStreamResolver.getEffectiveDurationSec(track.id, track.duration)
-            val exactDurationMs = audioPlayer?.durationMs?.value?.takeIf { it > 0L }
+            val player = audioPlayer?.takeIf { it.currentTrack.value?.id == track.id }
+            val loadedDuration = player?.durationMs?.value?.takeIf { it > 0L }
+            val playbackDuration = loadedDuration ?: if (provider == LyricsProvider.BETTER_LYRICS && player != null) {
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                    player.durationMs.first { it > 0L }
+                }
+            } else null
+            if (requestId != currentPlaybackRequestId.get()) return@launch
+            val exactDurationMs = playbackDuration
                 ?: _uiState.value.durationMs.takeIf { it > 0L }
                 ?: (effectiveDurationSec * 1000L)
             val data = try {
                 withContext(Dispatchers.IO) {
-                    lyricsRepository.fetchFromProvider(
+                    suspend fun fetch(duration: Long) = lyricsRepository.fetchFromProvider(
                         provider = provider,
                         title = track.title,
                         artist = track.artist,
@@ -1817,9 +1817,15 @@ class PlayerViewModel(
                         videoId = effectiveVideoId,
                         album = track.album,
                         channelTitle = track.channelTitle,
-                        durationMs = exactDurationMs,
+                        durationMs = duration,
                         audioLeadingSilenceMs = audioPlayer?.audioLeadingSilenceMs?.value
                     )
+                    val first = fetch(exactDurationMs)
+                    val measured = player?.durationMs?.value ?: 0L
+                    if (provider == LyricsProvider.BETTER_LYRICS && lyricsTier(first) < 2 &&
+                        requestId == currentPlaybackRequestId.get() && measured > 0L &&
+                        (measured + 500L) / 1000L != (exactDurationMs + 500L) / 1000L
+                    ) fetch(measured) ?: first else first
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1831,7 +1837,7 @@ class PlayerViewModel(
                 return@launch
                 null
             }
-            if (_uiState.value.currentTrack?.id != track.id) return@launch
+            if (requestId != currentPlaybackRequestId.get() || _uiState.value.currentTrack?.id != track.id) return@launch
             if (data == null || data.lines.isEmpty()) {
                 setProviderStatus(track.id, provider, LyricsProviderStatus.NOT_FOUND)
             } else {

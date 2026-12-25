@@ -2,9 +2,16 @@ package com.auralis.music.data.network
 
 import android.util.Log
 import com.auralis.music.domain.model.AudioQuality
+import com.auralis.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -119,6 +126,7 @@ object AudioStreamResolver {
                     try {
                         org.schabi.newpipe.extractor.ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=opwZ_PJ-F_E")
                     } catch (_: Throwable) {}
+                    InnerTubePlayerResolver.warmUpPoTokens()
                 } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
@@ -139,25 +147,26 @@ object AudioStreamResolver {
 
     fun clearCache() {
         streamCache.clear()
+        premiumMissCache.clear()
+        losslessMissCache.clear()
         // Download retries and cache cleanup expire URLs, not recording matches.
     }
 
     fun clearLosslessCache(context: android.content.Context?) {
+        losslessMissCache.clear()
         losslessPrefs(context)?.edit()?.clear()?.apply()
     }
 
     fun invalidateStream(videoId: String) {
-        streamCache.remove(videoId)
+        // An expired stream URL does not invalidate the verified recording identity.
+        val ids = setOfNotNull(videoId, getMatchedVideoId(videoId))
         for (key in streamCache.keys()) {
-            if (key.startsWith(videoId)) {
+            if (ids.any { id -> key == id || key.startsWith("${id}_") || key == "LOSSLESS_$id" }) {
                 streamCache.remove(key)
             }
         }
-        // An expired stream URL does not invalidate the verified recording identity.
-        val mapped = matchedVideoIdCache[videoId]
-        if (mapped != null) {
-            streamCache.remove(mapped)
-            for (key in streamCache.keys()) if (key.startsWith("${mapped}_")) streamCache.remove(key)
+        for (id in ids) {
+            premiumMissCache.remove(id)
         }
     }
 
@@ -249,9 +258,25 @@ object AudioStreamResolver {
     }
 
     const val PREMIUM_LOOKUP_TIMEOUT_MS = 6_000L
+    private const val PREMIUM_HEAD_START_MS = 2_500L
+    private const val LOSSLESS_HEAD_START_MS = 3_500L
+    private const val MUZO_HEAD_START_MS = 8_000L
+    private const val LOSSLESS_MISS_TTL_MS = 10 * 60 * 1000L
+
+    private val premiumMissCache = ConcurrentHashMap<String, Long>()
+    private val losslessMissCache = ConcurrentHashMap<String, Long>()
+
+    private fun isLosslessMiss(missKey: String): Boolean {
+        val at = losslessMissCache[missKey] ?: return false
+        if (System.currentTimeMillis() - at < LOSSLESS_MISS_TTL_MS) return true
+        losslessMissCache.remove(missKey, at)
+        return false
+    }
 
     fun prefersPremium(quality: AudioQuality): Boolean =
-        YouTubeSession.isSignedIn && (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)
+        YouTubeSession.isSignedIn &&
+            !YouTubeSession.isKnownNonPremium &&
+            (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)
 
     /** An authenticated upgrade for playback, kept apart from the public stream cache keys. */
     suspend fun resolvePremiumPlaybackStream(videoId: String, quality: AudioQuality): String? {
@@ -259,18 +284,31 @@ object AudioStreamResolver {
         val target = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
         val session = YouTubeSession.revision
         val key = "${target}_premium_$session"
-        val stream = getCachedStream(key) ?: withTimeoutOrNull(PREMIUM_LOOKUP_TIMEOUT_MS) {
+        getCachedStream(key)?.let { return it }
+        if (premiumMissCache[target] == session) return null
+        val outcome = withTimeoutOrNull(PREMIUM_LOOKUP_TIMEOUT_MS) {
             try {
-                InnerTubePlayerResolver.resolveSignedInStream(target, premiumOnly = true)
+                InnerTubePlayerResolver.resolvePremiumStream(target)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
-                null
+                InnerTubePlayerResolver.PremiumStreamResult.Unavailable
             }
         } ?: return null
         if (session != YouTubeSession.revision || !YouTubeSession.isSignedIn) return null
-        cacheStream(key, stream)
-        return stream
+        return when (outcome) {
+            is InnerTubePlayerResolver.PremiumStreamResult.Found -> {
+                YouTubeSession.recordPremiumAudioFound()
+                cacheStream(key, outcome.url)
+                outcome.url
+            }
+            InnerTubePlayerResolver.PremiumStreamResult.StandardOnly -> {
+                premiumMissCache[target] = session
+                YouTubeSession.recordStandardOnlyAudio(target)
+                null
+            }
+            InnerTubePlayerResolver.PremiumStreamResult.Unavailable -> null
+        }
     }
 
     private fun isMeteredConnection(context: android.content.Context?): Boolean {
@@ -296,7 +334,9 @@ object AudioStreamResolver {
         // Playback skips a recent failure because its web engine can take over; downloads have no such fallback.
         retryFailedExtraction: Boolean = false,
         allowLossless: Boolean = true,
-        premiumRecordingId: String? = null
+        premiumRecordingId: String? = null,
+        allowJioSaavn: Boolean = true,
+        onLosslessLookup: ((Boolean) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
         val effectiveTargetId = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
@@ -306,181 +346,245 @@ object AudioStreamResolver {
         }
         val t0Resolve = System.currentTimeMillis()
         val cacheKey = "${effectiveTargetId}_${quality.name}"
-        val losslessCfg = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+        val mappedId = matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId]
+        val actualTargetId = if (!mappedId.isNullOrBlank() && !mappedId.startsWith("sp_") && !mappedId.startsWith("spotify:")) mappedId else effectiveTargetId
         val canUseLossless = allowLossless &&
-            title.isNotBlank() &&
-            quality != com.auralis.music.domain.model.AudioQuality.LOW &&
-            losslessCfg.enabled &&
-            losslessCfg.sources.any { it.enabled } &&
-            (!losslessCfg.wifiOnly || !isMeteredConnection(context))
-        val losslessCacheKey = "LOSSLESS_${effectiveTargetId}"
-
-        if (canUseLossless) {
-            val cachedLossless = getCachedStream(losslessCacheKey)
-            if (!cachedLossless.isNullOrBlank()) {
-                readPersistedLossless(context, effectiveTargetId, videoId)?.let {
-                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
+            quality != com.auralis.music.domain.model.AudioQuality.LOW && canRequestLossless(context, title)
+        if (allowLossless && quality != com.auralis.music.domain.model.AudioQuality.LOW) {
+            completeLosslessStream(context, videoId, effectiveTargetId)?.let { cached ->
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, cached)
+                return@withContext cached.url
+            }
+            if (canUseLossless) {
+                cachedMuzoStream(context, actualTargetId)?.let { cached ->
+                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, cached)
+                    diagLog("[Diag-Resolver] Reusing saved Muzo stream for '$title'")
+                    return@withContext cached.url
                 }
-                diagLog("[Diag-Resolver] Lossless Memory Cache HIT for $effectiveTargetId ('$title') - 0ms")
-                return@withContext cachedLossless
-            }
-            val diskCachedLossless = findCompleteDiskCachedLossless(context, videoId, effectiveTargetId, matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId])
-            if (diskCachedLossless != null) {
-                NetworkClientProvider.registerStreamHeaders(diskCachedLossless.url, diskCachedLossless.headers)
-                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, diskCachedLossless)
-                cacheStream(losslessCacheKey, diskCachedLossless.url)
-                diagLog("[Diag-Resolver] Lossless Disk SongCache HIT for $effectiveTargetId ('$title') - 0ms, 0 credits")
-                return@withContext diskCachedLossless.url
+                getCachedStream("LOSSLESS_$effectiveTargetId")?.let { cached ->
+                    readPersistedLossless(context, effectiveTargetId, videoId)?.takeIf { it.url == cached }?.let {
+                        com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
+                        return@withContext cached
+                    }
+                }
             }
         }
 
-        if (!canUseLossless && premiumRecordingId != null) {
-            resolvePremiumPlaybackStream(premiumRecordingId, quality)?.let {
-                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
-                return@withContext it
+        val session = YouTubeSession.revision
+        val premiumTarget = premiumRecordingId?.let { KNOWN_STUDIO_REPLACEMENTS[it] ?: it }
+        val shouldAttemptPremium = premiumTarget != null && prefersPremium(quality) &&
+            premiumMissCache[premiumTarget] != session
+        if (premiumTarget != null && prefersPremium(quality)) {
+            getCachedStream("${premiumTarget}_premium_$session")?.let { cachedPremium ->
+                if (!canUseLossless) {
+                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+                    return@withContext cachedPremium
+                }
             }
         }
 
-        // 1. Memory Cache Check by exact video ID (when not waiting on an enabled lossless source)
-        val memCached = if (!canUseLossless) {
-            getCachedStream(cacheKey) ?: getCachedStream(effectiveTargetId) ?: getCachedStream(videoId)
-        } else null
-        if (!memCached.isNullOrBlank()) {
+        val losslessMissKey = "${com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.hashCode()}:$actualTargetId"
+        val shouldAttemptLossless = canUseLossless && !isLosslessMiss(losslessMissKey)
+
+        // 1. Memory Cache Check by exact or mapped video ID
+        val memCached = getCachedStream(cacheKey) ?: getCachedStream(effectiveTargetId) ?: getCachedStream(videoId)
+            ?: if (!mappedId.isNullOrBlank()) {
+                (getCachedStream("${mappedId}_${quality.name}") ?: getCachedStream(mappedId))?.also { mappedUrl ->
+                    cacheStream(effectiveTargetId, mappedUrl)
+                    cacheStream(videoId, mappedUrl)
+                }
+            } else null
+
+        if (!memCached.isNullOrBlank() && !shouldAttemptLossless && !shouldAttemptPremium) {
             com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
             diagLog("[Diag-Resolver] Memory Cache HIT for $effectiveTargetId ('$title') [$quality] - 0ms")
             return@withContext memCached
-        }
-
-        val mappedId = matchedVideoIdCache[effectiveTargetId] ?: matchedVideoIdCache[videoId]
-        if (!canUseLossless && !mappedId.isNullOrBlank()) {
-            val mappedCachedUrl = getCachedStream("${mappedId}_${quality.name}") ?: getCachedStream(mappedId)
-            if (!mappedCachedUrl.isNullOrBlank()) {
-                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
-                diagLog("[Diag-Resolver] Memory Cache HIT via mapped ID $mappedId for $effectiveTargetId ('$title') - 0ms")
-                cacheStream(effectiveTargetId, mappedCachedUrl)
-                cacheStream(videoId, mappedCachedUrl)
-                return@withContext mappedCachedUrl
-            }
         }
 
         isPlaybackResolving = true
         try {
             diagLog("[Diag-Resolver] Starting stream resolution for '$title' ($effectiveTargetId)")
 
-            val actualTargetId = if (!mappedId.isNullOrBlank() && !mappedId.startsWith("sp_") && !mappedId.startsWith("spotify:")) mappedId else effectiveTargetId
-
-            if (canUseLossless) {
-                val resolvedLossless = try {
-                    LosslessSourceResolver.default.resolve(
-                        track = com.auralis.music.domain.model.Track(
-                            id = actualTargetId,
-                            title = title,
-                            artist = artist,
-                            duration = duration
-                        ),
-                        sources = losslessCfg.sources
+            suspend fun resolveNonLossless(): String? {
+                if (!shouldAttemptPremium) {
+                    return memCached ?: resolveStandardAudioStream(
+                        videoId, effectiveTargetId, actualTargetId, title, artist, quality,
+                        context, duration, retryFailedExtraction, cacheKey, t0Resolve, allowJioSaavn
                     )
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.w(TAG, "[Resolver] Lossless source notice: ${e.message}")
-                    null
                 }
-                if (resolvedLossless != null) {
-                    NetworkClientProvider.registerStreamHeaders(resolvedLossless.url, resolvedLossless.headers)
-                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, resolvedLossless)
-                    persistLosslessStream(context, resolvedLossless, videoId, effectiveTargetId, actualTargetId)
-                    cacheStream(losslessCacheKey, resolvedLossless.url)
-                    diagLog("[Diag-Resolver] WINNER: Lossless (${resolvedLossless.sourceName}) for '$title' in ${System.currentTimeMillis() - t0Resolve}ms")
-                    return@withContext resolvedLossless.url
+                return coroutineScope {
+                    val premiumJob = async { resolvePremiumPlaybackStream(premiumRecordingId!!, quality) }
+                    val standardJob = async {
+                        memCached ?: resolveStandardAudioStream(
+                            videoId, effectiveTargetId, actualTargetId, title, artist, quality,
+                            context, duration, retryFailedExtraction, cacheKey, t0Resolve, allowJioSaavn
+                        )
+                    }
+                    awaitWithHeadStart(PREMIUM_HEAD_START_MS, premiumJob, standardJob).second
                 }
             }
+
+            if (shouldAttemptLossless) {
+                val (wonLossless, resolvedUrl) = coroutineScope {
+                    val losslessJob = async {
+                        onLosslessLookup?.invoke(true)
+                        try {
+                            resolveLosslessSource(context, videoId, actualTargetId, title, artist, duration)?.also {
+                                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, it)
+                            }?.url ?: run {
+                                losslessMissCache[losslessMissKey] = System.currentTimeMillis()
+                                null
+                            }
+                        } finally {
+                            onLosslessLookup?.invoke(false)
+                        }
+                    }
+                    val fallbackJob = async { resolveNonLossless() }
+                    awaitWithHeadStart(losslessHeadStartMs(), losslessJob, fallbackJob)
+                }
+                if (!wonLossless) {
+                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+                }
+                diagLog("[Diag-Resolver] ${if (wonLossless) "Selected lossless" else "Lossless unavailable; using fallback"} for '$title'")
+                return@withContext resolvedUrl
+            }
+
             com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
-
-            if (canUseLossless) {
-                if (premiumRecordingId != null) {
-                    resolvePremiumPlaybackStream(premiumRecordingId, quality)?.let { return@withContext it }
-                }
-                val fallbackCached = getCachedStream(cacheKey) ?: getCachedStream(effectiveTargetId) ?: getCachedStream(videoId)
-                if (!fallbackCached.isNullOrBlank()) {
-                    diagLog("[Diag-Resolver] Lossless miss; using cached fallback for $effectiveTargetId ('$title')")
-                    return@withContext fallbackCached
-                }
-            }
-
-            val isSpotifyId = actualTargetId.startsWith("sp_") || actualTargetId.startsWith("spotify:")
-
-            // 0. High quality means JioSaavn's 320kbps copy of the same recording; any miss carries on to YouTube.
-            if (title.isNotBlank() &&
-                (quality == com.auralis.music.domain.model.AudioQuality.HIGH || quality == com.auralis.music.domain.model.AudioQuality.AUTO)) {
-                val saavn = try {
-                    JioSaavnAudio.find320(com.auralis.music.domain.model.Track(id = videoId, title = title, artist = artist, duration = duration))
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.w(TAG, "[Resolver] JioSaavn notice: ${e.message}")
-                    null
-                }
-                if (!saavn.isNullOrBlank()) {
-                    diagLog("[Diag-Resolver] WINNER: JioSaavn 320kbps for '$title' in ${System.currentTimeMillis() - t0Resolve}ms")
-                    // Under this quality only: a lower setting must not pick up the 320kbps copy.
-                    cacheStream(cacheKey, saavn)
-                    return@withContext saavn
-                }
-            }
-
-            // 1. Tier 1: Native Stream Extractor for exact YouTube ID
-            if (!isSpotifyId) {
-                if (!retryFailedExtraction && nativeExtractionRecentlyFailed(actualTargetId)) {
-                    diagLog("[Diag-Resolver] Recent native extraction failure for $actualTargetId; using YouTubeEngine without retry delay")
-                    return@withContext null
-                }
-                try {
-                    val tNpStart = System.currentTimeMillis()
-                    ensureNewPipeInitialized()
-                    val nativeStream = NewPipeDownloader.withRequestBudget(6000L) {
-                        val streamExtractor = org.schabi.newpipe.extractor.ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$actualTargetId")
-                        streamExtractor.fetchPage()
-                        val audioStreams = streamExtractor.audioStreams ?: emptyList()
-                        val selectedAudio = selectStreamForQuality(audioStreams, quality, context)
-                        selectedAudio?.content
-                    }
-                    val npMs = System.currentTimeMillis() - tNpStart
-                    if (!nativeStream.isNullOrBlank()) {
-                        val totalMs = System.currentTimeMillis() - t0Resolve
-                        diagLog("[Diag-Resolver] WINNER: Native Stream Extractor for $actualTargetId ('$title') in ${totalMs}ms [$quality, extraction took ${npMs}ms]")
-                        cacheStream(cacheKey, nativeStream)
-                        cacheStream(actualTargetId, nativeStream)
-                        cacheStream(effectiveTargetId, nativeStream)
-                        cacheStream(videoId, nativeStream)
-                        return@withContext nativeStream
-                    } else {
-                        rememberNativeExtractionFailure(actualTargetId)
-                        diagLog("[Diag-Resolver] Native Extractor returned no stream for $actualTargetId ('$title') in ${npMs}ms; returning null for YouTubeEngine fallback")
-                        return@withContext null
-                    }
-                } catch (e: Throwable) {
-                    // Throwable: a missing platform API in the extractor is an Error, and the web engine can still play.
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    rememberNativeExtractionFailure(actualTargetId)
-                    diagLog("[Diag-Resolver] Native Extractor exception for $actualTargetId ('$title'): ${e.javaClass.simpleName} - ${e.message}; returning null for YouTubeEngine fallback")
-                    return@withContext null
-                }
-            } else {
-                diagLog("[Diag-Resolver] Spotify Track ID detected ($effectiveTargetId) - resolving official YouTube release")
-                val altStream = withTimeoutOrNull(11500L) {
-                    resolveNonRestrictedAlternative(title, artist, effectiveTargetId, quality, context, duration)
-                }
-                if (!altStream.isNullOrBlank()) {
-                    val totalMs = System.currentTimeMillis() - t0Resolve
-                    diagLog("[Diag-Resolver] WINNER: Alternative Track for Spotify $effectiveTargetId ('$title') in ${totalMs}ms [$quality]")
-                    cacheStream(cacheKey, altStream)
-                    cacheStream(effectiveTargetId, altStream)
-                    cacheStream(videoId, altStream)
-                    return@withContext altStream
-                }
-                return@withContext null
-            }
+            return@withContext resolveNonLossless()
         } finally {
             isPlaybackResolving = false
+        }
+    }
+
+    private suspend fun <T : Any> awaitWithHeadStart(
+        headStartMs: Long,
+        primary: kotlinx.coroutines.Deferred<T?>,
+        fallback: kotlinx.coroutines.Deferred<T?>
+    ): Pair<Boolean, T?> {
+        val preferred = withTimeoutOrNull(headStartMs) { primary.await() }
+        if (preferred != null) {
+            fallback.cancel()
+            return true to preferred
+        }
+        if (primary.isCompleted) {
+            return false to fallback.await()
+        }
+        return select {
+            primary.onAwait { res ->
+                if (res != null) {
+                    fallback.cancel()
+                    true to res
+                } else {
+                    false to fallback.await()
+                }
+            }
+            fallback.onAwait { fb ->
+                if (fb != null) {
+                    primary.cancel()
+                    false to fb
+                } else {
+                    val res = primary.await()
+                    (res != null) to res
+                }
+            }
+        }
+    }
+
+    internal suspend fun resolveJioSaavn320(track: Track): String? {
+        val key = "${track.id}_saavn320|${track.title}|${track.artist}|${track.album.orEmpty()}|${track.duration}"
+        getCachedStream(key)?.takeUnless(::isHostBlacklisted)?.let { return it }
+        return try {
+            // Search and song details may each take up to 2.5 s.
+            withTimeoutOrNull(5_000L) { JioSaavnAudio.find320(track) }
+                ?.takeUnless(::isHostBlacklisted)
+                ?.also {
+                    cacheStream(key, it)
+                    diagLog("[Diag-Resolver] Matched JioSaavn 320kbps for '${track.title}'")
+                }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "[Resolver] JioSaavn notice: ${e.message}")
+            null
+        }
+    }
+
+    private suspend fun resolveStandardAudioStream(
+        videoId: String,
+        effectiveTargetId: String,
+        actualTargetId: String,
+        title: String,
+        artist: String,
+        quality: AudioQuality,
+        context: android.content.Context?,
+        duration: Long,
+        retryFailedExtraction: Boolean,
+        cacheKey: String,
+        t0Resolve: Long,
+        allowJioSaavn: Boolean
+    ): String? {
+        val isSpotifyId = actualTargetId.startsWith("sp_") || actualTargetId.startsWith("spotify:")
+
+        // 0. High quality means JioSaavn's 320kbps copy of the same recording; any miss carries on to YouTube.
+        val target = Track(id = videoId, title = title, artist = artist, duration = duration)
+        if (allowJioSaavn && JioSaavnAudio.canVerify320(target, quality)) {
+            resolveJioSaavn320(target)?.let { return it }
+        }
+
+        // 1. Tier 1: Native Stream Extractor for exact YouTube ID
+        if (!isSpotifyId) {
+            if (!retryFailedExtraction && nativeExtractionRecentlyFailed(actualTargetId)) {
+                diagLog("[Diag-Resolver] Recent native extraction failure for $actualTargetId; using YouTubeEngine without retry delay")
+                return null
+            }
+            try {
+                val tNpStart = System.currentTimeMillis()
+                ensureNewPipeInitialized()
+                val nativeStream = NewPipeDownloader.withRequestBudget(6000L) {
+                    val streamExtractor = org.schabi.newpipe.extractor.ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$actualTargetId")
+                    streamExtractor.fetchPage()
+                    val audioStreams = streamExtractor.audioStreams ?: emptyList()
+                    val selectedAudio = selectStreamForQuality(audioStreams, quality, context)
+                    selectedAudio?.content
+                }
+                val npMs = System.currentTimeMillis() - tNpStart
+                if (!nativeStream.isNullOrBlank()) {
+                    val totalMs = System.currentTimeMillis() - t0Resolve
+                    diagLog("[Diag-Resolver] WINNER: Native Stream Extractor for $actualTargetId ('$title') in ${totalMs}ms [$quality, extraction took ${npMs}ms]")
+                    cacheStream(cacheKey, nativeStream)
+                    cacheStream(actualTargetId, nativeStream)
+                    cacheStream(effectiveTargetId, nativeStream)
+                    cacheStream(videoId, nativeStream)
+                    return nativeStream
+                } else {
+                    rememberNativeExtractionFailure(actualTargetId)
+                    diagLog("[Diag-Resolver] Native Extractor returned no stream for $actualTargetId ('$title') in ${npMs}ms; returning null for YouTubeEngine fallback")
+                    return null
+                }
+            } catch (e: Throwable) {
+                // Throwable: a missing platform API in the extractor is an Error, and the web engine can still play.
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                rememberNativeExtractionFailure(actualTargetId)
+                diagLog("[Diag-Resolver] Native Extractor exception for $actualTargetId ('$title'): ${e.javaClass.simpleName} - ${e.message}; returning null for YouTubeEngine fallback")
+                return null
+            }
+        } else {
+            diagLog("[Diag-Resolver] Spotify Track ID detected ($effectiveTargetId) - resolving official YouTube release")
+            val altStream = withTimeoutOrNull(11500L) {
+                resolveNonRestrictedAlternative(title, artist, effectiveTargetId, quality, context, duration)
+            }
+            if (!altStream.isNullOrBlank()) {
+                val totalMs = System.currentTimeMillis() - t0Resolve
+                diagLog("[Diag-Resolver] WINNER: Alternative Track for Spotify $effectiveTargetId ('$title') in ${totalMs}ms [$quality]")
+                cacheStream(cacheKey, altStream)
+                cacheStream(effectiveTargetId, altStream)
+                cacheStream(videoId, altStream)
+                return altStream
+            }
+            return null
         }
     }
 
@@ -665,12 +769,106 @@ object AudioStreamResolver {
     private fun streamKbps(stream: org.schabi.newpipe.extractor.stream.AudioStream): Int =
         stream.averageBitrate.takeIf { it > 0 } ?: (stream.bitrate / 1000)
 
-    private fun losslessPrefs(context: android.content.Context?): android.content.SharedPreferences? {
-        losslessCachePreferences?.let { return it }
-        val app = context?.applicationContext ?: return null
-        return app.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE).also {
-            losslessCachePreferences = it
+    internal fun losslessHeadStartMs(): Long =
+        if (com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources.any {
+                it.enabled && it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()
+            }) MUZO_HEAD_START_MS else LOSSLESS_HEAD_START_MS
+
+    internal fun canRequestLossless(context: android.content.Context?, title: String): Boolean {
+        val settings = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+        return title.isNotBlank() && settings.enabled && settings.sources.any { it.enabled } &&
+            (!settings.wifiOnly || !isMeteredConnection(context))
+    }
+
+    internal suspend fun resolveLosslessSource(
+        context: android.content.Context?, trackId: String, recordingId: String?,
+        title: String, artist: String, duration: Long
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        if (!canRequestLossless(context, title)) return null
+        val target = KNOWN_STUDIO_REPLACEMENTS[trackId] ?: trackId
+        cachedMuzoStream(context, recordingId ?: target)?.let { return it }
+        return try {
+            LosslessSourceResolver.default.resolve(
+                com.auralis.music.domain.model.Track(id = recordingId ?: target, title = title, artist = artist, duration = duration),
+                com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources
+            )?.also {
+                NetworkClientProvider.registerStreamHeaders(it.url, it.headers)
+                persistLosslessStream(context, it, trackId, target, recordingId ?: target)
+                cacheStream("LOSSLESS_$target", it.url)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "[Resolver] Lossless source lookup failed: ${e.javaClass.simpleName}")
+            null
         }
+    }
+
+    private fun losslessIds(vararg trackIds: String): List<String> = trackIds.flatMap { id ->
+        val target = KNOWN_STUDIO_REPLACEMENTS[id] ?: id
+        listOfNotNull(id, target, getMatchedVideoId(target), getMatchedVideoId(id))
+    }.distinct()
+
+    /** Muzo CDN URLs are reusable, unlike signed YouTube URLs. Restore authorization from the
+     * current source configuration rather than storing credentials alongside the cached URL. */
+    private fun cachedMuzoStream(
+        context: android.content.Context?, recordingId: String
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        val settings = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value
+        if (!settings.enabled) return null
+        val sources = settings.sources.filter {
+            it.enabled && it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()
+        }
+        val cached = readPersistedLossless(context, recordingId) ?: return null
+        val source = sources.firstOrNull { it.id == cached.sourceId } ?: return null
+        return cached.copy(headers = mapOf("Authorization" to "Bearer ${source.apiKey}")).also {
+            NetworkClientProvider.registerStreamHeaders(it.url, it.headers)
+            cacheStream("LOSSLESS_$recordingId", it.url)
+        }
+    }
+
+    /** A CDN rejection invalidates only that saved URL. Fully cached audio needs no new lookup. */
+    internal fun invalidateUnavailableMuzoStream(
+        context: android.content.Context?, trackId: String, url: String?, httpCode: Int?
+    ) {
+        if (url == null || httpCode !in listOf(401, 403, 404, 410)) return
+        val app = context?.applicationContext ?: return
+        val prefs = losslessPrefs(app) ?: return
+        val sourceIds = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources
+            .filter { it.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT }.map { it.id }.toSet()
+        val aliases = prefs.all.keys.filter { id ->
+            readPersistedLossless(app, id)?.let { it.url == url && it.sourceId in sourceIds } == true
+        }
+        if (aliases.isEmpty() || completeLosslessKey(app, url, trackId, *aliases.toTypedArray()) != null) return
+        val editor = prefs.edit()
+        aliases.forEach { id ->
+            editor.remove(id)
+            streamCache.remove("LOSSLESS_$id")
+        }
+        editor.apply()
+        losslessMissCache.clear()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal fun completeLosslessKey(context: android.content.Context, url: String, vararg trackIds: String): String? =
+        losslessIds(*trackIds).asSequence()
+            .map { com.auralis.music.data.service.SongCache.keyFor(it, url) }
+            .firstOrNull { com.auralis.music.data.service.SongCache.hasCompleteTrack(context, it) }
+
+    internal fun completeLosslessStream(
+        context: android.content.Context?, vararg trackIds: String
+    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
+        val app = context?.applicationContext ?: return null
+        if (!com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.enabled) return null
+        return losslessIds(*trackIds).asSequence()
+            .mapNotNull { readPersistedLossless(app, it) }
+            .distinctBy { it.url }
+            .firstOrNull { completeLosslessKey(app, it.url, *trackIds) != null }
+    }
+
+    private fun losslessPrefs(context: android.content.Context?): android.content.SharedPreferences? {
+        val app = context?.applicationContext ?: return losslessCachePreferences
+        return app.getSharedPreferences("auralis_lossless_cache_v1", android.content.Context.MODE_PRIVATE)
     }
 
     private fun persistLosslessStream(
@@ -684,6 +882,7 @@ object AudioStreamResolver {
                 put("url", stream.url)
                 put("sourceId", stream.sourceId)
                 put("sourceName", stream.sourceName)
+                put("cacheVersion", 2)
                 put("format", stream.format)
                 stream.bitDepth?.let { put("bitDepth", it) }
                 stream.sampleRate?.let { put("sampleRate", it) }
@@ -710,6 +909,14 @@ object AudioStreamResolver {
                 val obj = org.json.JSONObject(raw)
                 val url = obj.optString("url").trim()
                 if (url.isBlank()) return@runCatching null
+                // Older Muzo entries could point to an entirely different recording.
+                if (obj.optInt("cacheVersion") < 2) {
+                    val source = com.auralis.music.data.datastore.LosslessSourcesManager.settings.value.sources
+                        .firstOrNull { it.id == obj.optString("sourceId") }
+                    if (source?.kind == com.auralis.music.domain.model.LosslessSourceKind.MUZO_DIRECT ||
+                        obj.optString("sourceName").startsWith("Muzo", ignoreCase = true)
+                    ) return@runCatching null
+                }
                 com.auralis.music.domain.model.ResolvedLosslessStream(
                     url = url,
                     sourceId = obj.optString("sourceId"),
@@ -724,22 +931,5 @@ object AudioStreamResolver {
             if (decoded != null) return decoded
         }
         return null
-    }
-
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun findCompleteDiskCachedLossless(
-        context: android.content.Context?,
-        vararg ids: String?
-    ): com.auralis.music.domain.model.ResolvedLosslessStream? {
-        val app = context?.applicationContext ?: return null
-        val saved = readPersistedLossless(app, *ids) ?: return null
-        val candidates = ids.filterNotNull().filter { it.isNotBlank() }.distinct()
-        val cachedOnDisk = candidates.any { id ->
-            com.auralis.music.data.service.SongCache.hasCompleteTrack(
-                app,
-                com.auralis.music.data.service.SongCache.keyFor(id, saved.url)
-            )
-        }
-        return if (cachedOnDisk) saved else null
     }
 }

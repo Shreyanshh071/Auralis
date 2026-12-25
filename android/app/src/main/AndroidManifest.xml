@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -50,6 +54,12 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
+
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+
+        <activity android:name=".ui.tv.TvActivity" android:exported="true" android:screenOrientation="landscape" android:banner="@drawable/tv_banner" android:theme="@style/AppTheme.NoActionBarLaunch">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter>
+        </activity>
 
         <!-- Default notification icon for Firebase / system notifications -->
         <meta-data
@@ -109,10 +119,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherSunset"
+            android:name=".LauncherKawaii"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_sunset"
+            android:icon="@mipmap/launcher_kawaii"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -122,10 +132,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherCloud"
+            android:name=".LauncherComic"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_cloud"
+            android:icon="@mipmap/launcher_comic"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -135,10 +145,10 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherCobalt"
+            android:name=".LauncherFestive"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_cobalt"
+            android:icon="@mipmap/launcher_festive"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -148,10 +158,36 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherPlum"
+            android:name=".LauncherCloudy"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/launcher_plum"
+            android:icon="@mipmap/launcher_cloudy"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherAurora"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/launcher_aurora"
+            android:label="@string/title_activity_main"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherFrost"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/launcher_frost"
             android:label="@string/title_activity_main"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -182,12 +218,19 @@
             android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <provider
+            android:name=".service.CarArtworkProvider"
+            android:authorities="${applicationId}.carart"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".service.AuralisMediaService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 

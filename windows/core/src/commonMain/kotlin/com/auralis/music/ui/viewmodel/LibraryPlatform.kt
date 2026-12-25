@@ -25,4 +25,5 @@ interface LibraryPlatform {
     fun putBoolean(key: String, value: Boolean)
 
     fun showPill(message: String)
+    fun showSuccess(message: String) = showPill(message)
 }

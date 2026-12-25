@@ -84,21 +84,30 @@ internal class SpotifyCanvasClient(
             // lookup below (as on the PC): that used to be skipped too, so the account was rarely asked.
             val spicyBlocked = now < (misses[trackId] ?: 0L) || now < (failures[trackId] ?: 0L) || now < retryAt
             var noneListed = false
-            var item = if (spicyBlocked) null else try { listing(trackId, now) { noneListed = true } }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) {
-                    com.auralis.music.util.Log.w("SpotifyCanvas", "lookup $trackId failed: $error")
-                    failures[trackId] = now + 60_000L
-                    null
+            val item = firstMotionResult(listOf(
+                suspend {
+                    if (spicyBlocked) null else try { listing(trackId, now) { noneListed = true } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        com.auralis.music.util.Log.w("SpotifyCanvas", "lookup $trackId failed: $error")
+                        failures[trackId] = now + 60_000L
+                        null
+                    }
+                },
+                suspend {
+                    try { accountListing(trackId, now) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        com.auralis.music.util.Log.w("SpotifyCanvas", "Spotify account Canvas lookup failed: ${error.message}")
+                        null
+                    }
                 }
-            // SpicyLyrics gave no Canvas: ask Spotify with the signed-in account, when the user allows it.
-            if (item == null) item = try { accountListing(trackId, now) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) {
-                    com.auralis.music.util.Log.w("SpotifyCanvas", "Spotify account Canvas lookup failed: ${error.message}")
-                    null
-                }
-            if (item == null) { if (noneListed) misses[trackId] = now + MISS_RETRY_MS; return@withContext null }
+            ))
+            if (item == null) {
+                if (noneListed) misses[trackId] = now + MISS_RETRY_MS
+                return@withContext null
+            }
+            diskIndex.putStrings(mapOf(trackId to item.first, "url.$trackId" to item.second))
             item
         }
         val (fileId, url) = listed
@@ -145,18 +154,17 @@ internal class SpotifyCanvasClient(
         val uri = "spotify:track:$trackId".toByteArray()
         val entity = byteArrayOf(0x0a) + varint(uri.size) + uri
         val body = byteArrayOf(0x0a) + varint(entity.size) + entity
-        val bytes = http.newCall(Request.Builder()
+        val bytes = http.motionResponse(Request.Builder()
             .url("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases")
             .header("Authorization", "Bearer $token")
             .header("Content-Type", "application/x-protobuf")
             .header("Accept", "application/protobuf")
             .post(body.toRequestBody("application/x-protobuf".toMediaType()))
-            .build()).execute().use { if (it.isSuccessful) it.body?.bytes() else null } ?: return null
+            .build()) { if (it.isSuccessful) it.body?.bytes() else null } ?: return null
         val canvas = parseAccountCanvas(bytes) ?: run {
             com.auralis.music.util.Log.i("SpotifyCanvas", "No Spotify Canvas for $trackId on the account either")
             return null
         }
-        diskIndex.putStrings(mapOf(trackId to canvas.fileId, "url.$trackId" to canvas.url))
         return canvas.fileId to canvas.url
     }
 
@@ -224,21 +232,22 @@ internal class SpotifyCanvasClient(
     }
 
     /** SpicyLyrics' listing for [trackId] as (fileId, default MP4 link), recorded in the index. */
-    private fun listing(trackId: String, now: Long, onNoneListed: () -> Unit): Pair<String, String>? {
+    private suspend fun listing(trackId: String, now: Long, onNoneListed: () -> Unit): Pair<String, String>? {
         val request = Request.Builder()
             .url("https://regional.canvasstore.slnode.spicylyrics.org/provider/canvaslist/$trackId")
             .header("Accept", "application/json").build()
-        val item = http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                val pause = response.header("Retry-After")?.toLongOrNull()?.coerceIn(60, 1800) ?: 60L
-                if (response.code == 429 || response.header("Retry-After") != null) retryAt = now + pause * 1000
-                else failures[trackId] = now + 60_000L
-                return null
-            }
-            val data = JSONObject(response.body?.string().orEmpty()).getJSONObject("data")
-            check(data.has(trackId))
-            data.optJSONObject(trackId)
+        val (status, retryAfter, body) = http.motionResponse(request) { response ->
+            Triple(response.code, response.header("Retry-After"), response.body?.string().orEmpty())
         }
+        if (status !in 200..299) {
+            val pause = retryAfter?.toLongOrNull()?.coerceIn(60, 1800) ?: 60L
+            if (status == 429 || retryAfter != null) retryAt = now + pause * 1000
+            else failures[trackId] = now + 60_000L
+            return null
+        }
+        val data = JSONObject(body).getJSONObject("data")
+        check(data.has(trackId))
+        val item = data.optJSONObject(trackId)
         check(item?.has("error") != true)
         if (item == null || item.optString("type") !in setOf("VIDEO", "VIDEO_LOOPING", "VIDEO_LOOPING_RANDOM")) {
             onNoneListed()
@@ -246,7 +255,6 @@ internal class SpotifyCanvasClient(
         }
         val fileId = item.getString("fileId")
         check(filePattern.matches(fileId))
-        diskIndex.putStrings(mapOf(trackId to fileId, "url.$trackId" to item.optString("url")))
         return fileId to item.optString("url")
     }
 

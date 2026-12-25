@@ -73,6 +73,50 @@ export function chunks(list) {
   return out;
 }
 
+/**
+ * Keep edits local without a second ordering table. Readers concatenate rows by
+ * sequence, so boundaries can move slightly. Always use exactly the packed row
+ * count, and keep the packed layout whenever it costs fewer writes.
+ */
+export function editedChunks(list, before) {
+  const packed = chunks(list);
+  const changes = (rows) => rows.reduce((n, body, i) => n + (body !== before[i]?.body), 0);
+  const cost = changes(packed);
+  if (cost === 0 || packed.length < 2 || before.length < 2) return packed;
+
+  // Estimate where each old boundary moved using nearby tracks. Ignore ambiguous
+  // IDs. These are only hints for splitting the incoming list, never for its data.
+  const positions = new Map();
+  list.forEach(({ id }, i) => positions.set(id, positions.has(id) ? -1 : i));
+  const next = [];
+  const capacity = CHUNK_TRACKS + 8;
+  let start = 0;
+  for (let i = 0; i < packed.length; i++) {
+    const remaining = packed.length - i - 1;
+    let end = list.length;
+    if (remaining) {
+      const hints = [];
+      if (before[i + 1]) {
+        JSON.parse(before[i + 1].body).slice(0, 7).forEach(({ id }, offset) => {
+          const position = positions.get(id);
+          if (position >= 0) hints.push(position - offset);
+        });
+      }
+      hints.sort((a, b) => a - b);
+      const target = hints[Math.floor(hints.length / 2)] ?? start + CHUNK_TRACKS;
+      const min = Math.max(start + 1, list.length - remaining * capacity);
+      const max = Math.min(start + capacity, list.length - remaining);
+      end = Math.max(min, Math.min(target, max));
+    }
+    const body = JSON.stringify(list.slice(start, end));
+    // Extra tracks are allowed only for small records.
+    if (end - start > CHUNK_TRACKS && new TextEncoder().encode(body).length > 800_000) return packed;
+    next.push(body);
+    start = end;
+  }
+  return changes(next) < cost ? next : packed;
+}
+
 export function pins(list) {
   if (!Array.isArray(list) || list.length > MAX_PINS) return null;
   return list.every(validId) ? list : null;

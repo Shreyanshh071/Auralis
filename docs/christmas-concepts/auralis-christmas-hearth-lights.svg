@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep warm midnight-plum / hearth-espresso radial background -->
+    <radialGradient id="bg-hearth" cx="30%" cy="22%" r="92%" fx="25%" fy="18%">
+      <stop offset="0%" stop-color="#3C2124"/>
+      <stop offset="44%" stop-color="#1E1114"/>
+      <stop offset="82%" stop-color="#11090C"/>
+      <stop offset="100%" stop-color="#090507"/>
+    </radialGradient>
+
+    <radialGradient id="center-warmth" cx="50%" cy="51%" r="46%">
+      <stop offset="0%" stop-color="#874029" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#3E1B1A" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#11090C" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="warm-bokeh" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFE6B0" stop-opacity="1"/>
+      <stop offset="60%" stop-color="#F7C472" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F7C472" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Incandescent champagne-gold ornament gradients -->
+    <radialGradient id="bulb-aura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFD270" stop-opacity="0.58"/>
+      <stop offset="52%" stop-color="#F29E38" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F29E38" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="bauble-gold" cx="36%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#FFFBE8"/>
+      <stop offset="30%" stop-color="#FFDA82"/>
+      <stop offset="72%" stop-color="#E3992B"/>
+      <stop offset="100%" stop-color="#9A5912"/>
+    </radialGradient>
+
+    <linearGradient id="gold-cap" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#B98732"/>
+      <stop offset="45%" stop-color="#F8DC96"/>
+      <stop offset="100%" stop-color="#9E6E20"/>
+    </linearGradient>
+
+    <filter id="stroke-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#050203" flood-opacity="0.58"/>
+    </filter>
+  </defs>
+
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#bg-hearth)"/>
+    <rect width="1024" height="1024" fill="url(#center-warmth)"/>
+    <circle cx="184" cy="218" r="34" fill="url(#warm-bokeh)" opacity="0.14"/>
+    <circle cx="834" cy="244" r="42" fill="url(#warm-bokeh)" opacity="0.12"/>
+    <circle cx="158" cy="672" r="28" fill="url(#warm-bokeh)" opacity="0.11"/>
+    <circle cx="862" cy="686" r="36" fill="url(#warm-bokeh)" opacity="0.13"/>
+    <circle cx="264" cy="836" r="22" fill="url(#warm-bokeh)" opacity="0.14"/>
+    <circle cx="748" cy="162" r="18" fill="url(#warm-bokeh)" opacity="0.16"/>
+    <circle cx="284" cy="152" r="14" fill="url(#warm-bokeh)" opacity="0.17"/>
+    <circle cx="794" cy="824" r="24" fill="url(#warm-bokeh)" opacity="0.13"/>
+    <circle cx="134" cy="434" r="12" fill="url(#warm-bokeh)" opacity="0.18"/>
+    <circle cx="896" cy="444" r="14" fill="url(#warm-bokeh)" opacity="0.16"/>
+    <polygon points="224.0,289.0 226.1,301.9 239.0,304.0 226.1,306.1 224.0,319.0 221.9,306.1 209.0,304.0 221.9,301.9" fill="#FFE5A8" opacity="0.72"/>
+    <polygon points="804.0,330.0 805.7,340.3 816.0,342.0 805.7,343.7 804.0,354.0 802.3,343.7 792.0,342.0 802.3,340.3" fill="#FFE5A8" opacity="0.58"/>
+    <polygon points="514.0,792.0 515.7,802.3 526.0,804.0 515.7,805.7 514.0,816.0 512.3,805.7 502.0,804.0 512.3,802.3" fill="#FFE5A8" opacity="0.54"/>
+    <polygon points="514.0,487.0 516.1,499.9 529.0,502.0 516.1,504.1 514.0,517.0 511.9,504.1 499.0,502.0 511.9,499.9" fill="#FFE9BA" opacity="0.8"/>
+    <circle cx="298" cy="242" r="2.8" fill="#FFE8BD" opacity="0.34"/>
+    <circle cx="742" cy="252" r="2.4" fill="#FFE8BD" opacity="0.30"/>
+    <circle cx="232" cy="642" r="3.2" fill="#FFE8BD" opacity="0.26"/>
+    <circle cx="798" cy="618" r="2.6" fill="#FFE8BD" opacity="0.28"/>
+  </g>
+
+  <g id="auralis-mark" transform="translate(0, 18)">
+    <!-- Exact Auralis logo strokes in warm ivory -->
+    <g id="logo-mark" filter="url(#stroke-shadow)">
+      <path
+        fill="none"
+        stroke="#F5F0E8"
+        stroke-width="38"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+    </g>
+
+    <!-- The 3 signature circular nodes transformed into glowing Christmas ornament baubles suspended from the Auralis arcs -->
+    <g id="christmas-elements">
+      <circle cx="527" cy="356" r="74" fill="url(#bulb-aura)"/>
+      <line x1="527" y1="270" x2="527" y2="315" stroke="#E8C276" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="527" cy="356" r="33.5" fill="#F5F0E8" opacity="0.35"/><circle cx="527" cy="356" r="32" fill="url(#bauble-gold)"/><path d="M 510,348 A 19,19 0 0,1 523,336" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" opacity="0.86"/><circle cx="509" cy="360" r="2.3" fill="#FFFFFF" opacity="0.60"/>
+      <circle cx="527" cy="315" r="5.2" fill="none" stroke="#F0CA7D" stroke-width="2.6"/><rect x="515.5" y="318.5" width="23" height="9.5" rx="2.8" fill="url(#gold-cap)"/><line x1="518" y1="323.2" x2="536" y2="323.2" stroke="#8C6018" stroke-width="1.3" opacity="0.6"/>
+      <circle cx="376" cy="606" r="74" fill="url(#bulb-aura)"/>
+      <path d="M 339,514 C 358,518 376,536 376,565" fill="none" stroke="#E8C276" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="376" cy="606" r="33.5" fill="#F5F0E8" opacity="0.35"/><circle cx="376" cy="606" r="32" fill="url(#bauble-gold)"/><path d="M 359,598 A 19,19 0 0,1 372,586" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" opacity="0.86"/><circle cx="358" cy="610" r="2.3" fill="#FFFFFF" opacity="0.60"/>
+      <circle cx="376" cy="565" r="5.2" fill="none" stroke="#F0CA7D" stroke-width="2.6"/><rect x="364.5" y="568.5" width="23" height="9.5" rx="2.8" fill="url(#gold-cap)"/><line x1="367" y1="573.2" x2="385" y2="573.2" stroke="#8C6018" stroke-width="1.3" opacity="0.6"/>
+      <circle cx="653" cy="606" r="74" fill="url(#bulb-aura)"/>
+      <line x1="653" y1="520" x2="653" y2="565" stroke="#E8C276" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="653" cy="606" r="33.5" fill="#F5F0E8" opacity="0.35"/><circle cx="653" cy="606" r="32" fill="url(#bauble-gold)"/><path d="M 636,598 A 19,19 0 0,1 649,586" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" opacity="0.86"/><circle cx="635" cy="610" r="2.3" fill="#FFFFFF" opacity="0.60"/>
+      <circle cx="653" cy="565" r="5.2" fill="none" stroke="#F0CA7D" stroke-width="2.6"/><rect x="641.5" y="568.5" width="23" height="9.5" rx="2.8" fill="url(#gold-cap)"/><line x1="644" y1="573.2" x2="662" y2="573.2" stroke="#8C6018" stroke-width="1.3" opacity="0.6"/>
+    </g>
+  </g>
+</svg>

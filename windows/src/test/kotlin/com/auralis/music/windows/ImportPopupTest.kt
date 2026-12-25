@@ -28,17 +28,19 @@ class ImportPopupTest {
         var bounds = Rect.Zero
         var closed = 0
         var imported = ""
+        var spotifyImported = ""
+        val sync = com.auralis.music.ui.library.ImportSyncChoice()
         var pasted = 0
         val actions = object : PlatformActions by NoPlatformActions {
-            override fun readClipboardText(): String { pasted++; return "https://music.youtube.com/playlist?list=PLtest" }
+            override fun readClipboardText(): String { pasted++; return if (pasted == 2) "https://open.spotify.com/playlist/test" else "https://music.youtube.com/playlist?list=PLtest" }
         }
         val scene = ImageComposeScene(800, 700, coroutineContext = Dispatchers.Unconfined) {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color.White)) {
-                CompositionLocalProvider(LocalPlatformActions provides actions, LocalContentColor provides Color.White) {
+                CompositionLocalProvider(com.auralis.music.ui.library.LocalImportSyncChoice provides sync, LocalPlatformActions provides actions, LocalContentColor provides Color.White) {
                     Box(Modifier.fillMaxSize()) {
                         LiquidPopupSurface(Modifier.width(488.dp).align(Alignment.Center)) {
                             Box(Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }.heightIn(max = 652.dp).verticalScroll(ScrollState(0))) {
-                                ImportPlaylistsScreen({ closed++ }, {}, {}, false, null, {}, { imported = it }, {},
+                                ImportPlaylistsScreen({ closed++ }, {}, {}, false, null, {}, { imported = it }, { spotifyImported = it },
                                     isImportingSpotify = false, spotifyImportMessage = null, onClearSpotifyImportMessage = {}, compact = true)
                             }
                         }
@@ -48,8 +50,8 @@ class ImportPopupTest {
         }
         try {
             var frame = 0L
-            fun render(name: String) {
-                repeat(4) { scene.render(frame++ * 16_666_667L).close() }
+            fun render(name: String, frames: Int = 18) {
+                repeat(frames) { scene.render(frame++ * 16_666_667L).close() }
                 val bytes = scene.render(frame++ * 16_666_667L).use { it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
                 File("build/screens/import-popup").apply { mkdirs() }.resolve("$name.png").writeBytes(bytes)
             }
@@ -60,16 +62,34 @@ class ImportPopupTest {
             render("accounts")
             assertEquals(488f, bounds.width, .1f)
             assertTrue(bounds.height <= 652f)
-            click(bounds.left + 352f, bounds.top + 116f)
+            click(bounds.left + 352f, bounds.top + 95f)
+            val accountsHeight = bounds.height
+            render("switch-to-link", frames = 6)
+            val switchingHeight = bounds.height
             render("youtube-link")
-            click(bounds.right - 62f, bounds.top + 352f)
+            assertTrue(switchingHeight < accountsHeight && switchingHeight > bounds.height)
+            click(bounds.right - 46f, bounds.top + 230f)
             render("pasted")
             assertEquals(1, pasted)
-            click(bounds.center.x, bounds.top + 412f)
+            click(bounds.center.x, bounds.top + 325f)
             render("imported")
             assertEquals("https://music.youtube.com/playlist?list=PLtest", imported)
-            click(bounds.left + 215f, bounds.top + 194f)
+            click(bounds.left + 350f, bounds.top + 158f)
+            render("switch-to-spotify", frames = 6)
             render("spotify-link")
+            click(bounds.right - 46f, bounds.top + 230f)
+            render("spotify-pasted")
+            click(bounds.left + 100f, bounds.top + 158f)
+            render("youtube-restored")
+            imported = ""
+            click(bounds.center.x, bounds.top + 325f)
+            assertTrue(imported.endsWith("PLtest"))
+            click(bounds.left + 350f, bounds.top + 158f)
+            render("spotify-restored")
+            click(bounds.center.x, bounds.top + 325f)
+            assertEquals("https://open.spotify.com/playlist/test", spotifyImported)
+            click(bounds.left + 110f, bounds.bottom - 42f)
+            assertTrue(sync.enabled)
             click(bounds.right - 38f, bounds.top + 38f)
             assertEquals(1, closed)
         } finally { scene.close() }

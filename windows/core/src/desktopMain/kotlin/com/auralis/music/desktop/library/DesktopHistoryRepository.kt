@@ -90,7 +90,9 @@ class DesktopHistoryRepository(file: File, private val library: DesktopLibraryRe
         save()
     }
 
-    override suspend fun addToHistory(track: Track) {
+    override suspend fun addToHistory(track: Track) = addToHistoryAt(track, System.currentTimeMillis())
+
+    suspend fun addToHistoryAt(track: Track, playedAt: Long) {
         if (track.id.isBlank()) return
         val fp = TrackDeduplicator.getSongFingerprint(track)
         history.update { list ->
@@ -98,7 +100,7 @@ class DesktopHistoryRepository(file: File, private val library: DesktopLibraryRe
                 entry.track.id == track.id ||
                     TrackDeduplicator.isDuplicateSong(TrackDeduplicator.getSongFingerprint(entry.track), fp, matchAlternateVersions = true)
             }
-            (kept + HistoryEntry(track, System.currentTimeMillis())).sortedByDescending { it.playedAt }.take(HISTORY_CAP)
+            (kept + HistoryEntry(track, playedAt)).sortedByDescending { it.playedAt }.take(HISTORY_CAP)
         }
         save()
     }

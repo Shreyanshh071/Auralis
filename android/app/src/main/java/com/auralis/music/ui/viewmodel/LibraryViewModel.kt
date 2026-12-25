@@ -1,6 +1,8 @@
 package com.auralis.music.ui.viewmodel
 
 import com.auralis.music.data.download.DownloadTrackOrder
+import com.auralis.music.data.download.downloadedFolderMembership
+import com.auralis.music.data.download.PlaylistDownloadCoordinator
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
 
@@ -272,7 +274,7 @@ class LibraryViewModel(
                                     tracks = DownloadTrackOrder.apply(downloaded, state.downloadTrackOrders[current.id])
                                 )
                             )
-                        } else updated
+                        } else updated.refreshDownloadedFolder()
                     } else updated
                 }
             }
@@ -284,27 +286,7 @@ class LibraryViewModel(
                 _uiState.update { state ->
                     val jobsList = jobsMap.values.toList()
                     val updated = state.copy(downloadedJobs = jobsList)
-                    val current = state.selectedPlaylist
-                    if (state.selectedSmartCollection == SmartCollectionType.DOWNLOADED && current != null && current.id.startsWith("smart_downloaded_folder_")) {
-                        val folderJobId = current.id.removePrefix("smart_downloaded_folder_")
-                        val job = jobsMap.values.firstOrNull { it.jobId == folderJobId || it.playlistId == folderJobId }
-                        if (job != null) {
-                            val allTracks = com.auralis.music.data.download.PlaylistDownloadCoordinator.tracks(job)
-                            val successfulTrackIds = com.auralis.music.data.download.PlaylistDownloadCoordinator.results(job)
-                                .filter { it.outcome in com.auralis.music.data.download.PlaylistDownloadRepository.SUCCESS_OUTCOMES }
-                                .map { it.trackId }
-                                .toSet()
-                            val downloadedForJob = allTracks.filter { it.id in successfulTrackIds && com.auralis.music.data.download.AuralisDownloadManager.isDownloaded(it.id) }
-                            val originalPlaylist = state.playlists.firstOrNull { it.id == job.playlistId || it.title.equals(job.playlistName, ignoreCase = true) }
-                            updated.copy(
-                                selectedPlaylist = current.copy(
-                                    description = "${downloadedForJob.size} of ${allTracks.size} offline songs",
-                                    coverUrl = originalPlaylist?.coverUrl?.takeIf { it.isNotBlank() },
-                                    tracks = DownloadTrackOrder.apply(downloadedForJob, state.downloadTrackOrders[current.id])
-                                )
-                            )
-                        } else updated
-                    } else updated
+                    updated.refreshDownloadedFolder()
                 }
             }
         }
@@ -1510,3 +1492,22 @@ private const val RECORDING_REVIEW_VERSION = 3
 
 /** Weekly / Monthly Most playlists hold every song played in the window (as Metrolist), capped for safety. */
 private const val MOST_PLAYLIST_SIZE = 500
+
+private fun LibraryUiState.refreshDownloadedFolder(): LibraryUiState {
+    val current = selectedPlaylist ?: return this
+    if (selectedSmartCollection != SmartCollectionType.DOWNLOADED ||
+        !current.id.startsWith("smart_downloaded_folder_")) return this
+    val id = current.id.removePrefix("smart_downloaded_folder_")
+    val job = downloadedJobs.firstOrNull { it.jobId == id || it.playlistId == id } ?: return this
+    val tracks = PlaylistDownloadCoordinator.tracks(job)
+    val byId = downloadedTracks.associateBy { it.id }
+    val membership = downloadedFolderMembership(
+        tracks.map { it.id }, PlaylistDownloadCoordinator.results(job), byId.keys, emptySet(),
+        job.status == "DOWNLOADING" || job.status == PlaylistDownloadCoordinator.PAUSED
+    )
+    val available = tracks.mapNotNull { byId[it.id]?.takeIf { song -> song.id in membership.downloadedIds } }
+    return copy(selectedPlaylist = current.copy(
+        description = "${available.size} of ${tracks.size} offline songs",
+        tracks = DownloadTrackOrder.apply(available, downloadTrackOrders[current.id])
+    ))
+}

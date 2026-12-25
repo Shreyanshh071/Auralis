@@ -7,8 +7,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
+import com.auralis.music.data.datastore.AppearanceDefaults1146Migration
+import kotlinx.coroutines.runBlocking
 import com.auralis.music.domain.model.AppearanceSettings
 import com.auralis.music.domain.model.ImmersiveBlendTarget
+import com.auralis.music.ui.theme.shouldReduceEffects
+import com.auralis.music.ui.theme.withReducedEffects
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +20,54 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppearanceDefaultsTest {
+    @Test
+    fun `1146 upgrades existing appearance once and preserves subsequent choices`() = runBlocking {
+        val oldPreferences = mutablePreferencesOf(
+            AppearanceSettingsDataStore.LYRICS_TEXT_POSITION to "Right",
+            AppearanceSettingsDataStore.PLAYER_SLIDER_STYLE to "Wavy",
+            AppearanceSettingsDataStore.LIGHT_GLASS to true
+        )
+        assertTrue(AppearanceDefaults1146Migration.shouldMigrate(oldPreferences))
+        val migrated = AppearanceDefaults1146Migration.migrate(oldPreferences)
+        val settings = AppearanceSettingsDataStore.fromPreferences(migrated)
+        assertEquals("Left", settings.lyricsTextPosition)
+        assertEquals("Slim", settings.playerSliderStyle)
+        assertTrue(settings.lightGlass)
+        val customized = migrated.toMutablePreferences().apply {
+            this[AppearanceSettingsDataStore.LYRICS_TEXT_POSITION] = "Centre"
+            this[AppearanceSettingsDataStore.PLAYER_SLIDER_STYLE] = "Wavy"
+        }
+        assertFalse(AppearanceDefaults1146Migration.shouldMigrate(customized))
+        assertEquals("Centre", AppearanceSettingsDataStore.fromPreferences(customized).lyricsTextPosition)
+        assertEquals("Wavy", AppearanceSettingsDataStore.fromPreferences(customized).playerSliderStyle)
+    }
+
+    @Test
+    fun `light glass requires an explicit saved choice`() {
+        val preferences = mutablePreferencesOf(AppearanceSettingsDataStore.LIQUID_GLASS to true)
+        assertFalse(AppearanceSettingsDataStore.fromPreferences(preferences).lightGlass)
+        preferences[AppearanceSettingsDataStore.LIGHT_GLASS] = true
+        assertTrue(AppearanceSettingsDataStore.fromPreferences(preferences).lightGlass)
+    }
+
+    @Test
+    fun `battery saver changes drawing settings without changing saved choices`() {
+        val saved = AppearanceSettings(
+            liquidGlass = true, lightGlass = true, reduceEffectsOnBatterySaver = true
+        )
+        assertFalse(saved.shouldReduceEffects(batterySaverOn = false))
+        assertTrue(saved.shouldReduceEffects(batterySaverOn = true))
+
+        val drawing = saved.withReducedEffects()
+        assertTrue(drawing.reduceEffects)
+        assertFalse(drawing.liquidGlass)
+        assertFalse(drawing.animatedCovers)
+        assertFalse(drawing.spotifyCanvas)
+        assertFalse(drawing.highRefreshRate)
+        assertEquals(saved.lyricsAnimation, drawing.lyricsAnimation)
+        assertTrue(saved.liquidGlass && saved.lightGlass && saved.highRefreshRate)
+    }
+
     @Test
     fun `fresh install matches phone appearance with liquid glass off by default`() {
         val snapshot = javaClass.getResourceAsStream("/appearance/personal-defaults.json")!!

@@ -10,6 +10,8 @@ import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -33,6 +35,7 @@ class LosslessSourceResolver(
         private const val BITCHORD_TIMEOUT_MS = 6_000L
         private const val TEST_TIMEOUT_MS = 6_000L
         private const val COOLDOWN_MS = 2 * 60 * 1000L
+        private const val MISS_CACHE_MS = 10 * 60 * 1000L
         private const val MAX_LENGTH_GAP_SEC = 3L
         private const val MIN_OPENSUBSONIC_SCORE = 40.0
         private const val MIN_BITCHORD_SCORE = 40.0
@@ -46,9 +49,11 @@ class LosslessSourceResolver(
 
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
     private val bitChordAddonCache = ConcurrentHashMap<String, Boolean>()
+    private val missCache = ConcurrentHashMap<String, Long>()
 
     fun clearCooldown(sourceId: String) {
         cooldownUntil.remove(sourceId)
+        missCache.clear()
     }
 
     fun isInCooldown(sourceId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -90,31 +95,73 @@ class LosslessSourceResolver(
     ): ResolvedLosslessStream? = withContext(Dispatchers.IO) {
         if (track.title.isBlank() || (wifiOnly && isMeteredNetwork)) return@withContext null
         val enabledSources = sources.filter {
-            it.enabled && (it.baseUrl.isNotBlank() || (it.kind == LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()))
+            it.enabled && !isInCooldown(it.id) &&
+                (it.baseUrl.isNotBlank() || (it.kind == LosslessSourceKind.MUZO_DIRECT && it.apiKey.isNotBlank()))
         }
         if (enabledSources.isEmpty()) return@withContext null
 
-        for (source in enabledSources) {
-            if (isInCooldown(source.id)) continue
-            val rawUrl = source.baseUrl.ifBlank {
-                if (source.kind == LosslessSourceKind.MUZO_DIRECT) LosslessSourceGuide.MUZO_PORTAL_URL else ""
-            }
-            val cleanBase = LosslessSourcesManager.normalizeBaseUrl(rawUrl).toHttpUrlOrNull() ?: continue
-            val resolved = try {
-                when (source.kind) {
-                    LosslessSourceKind.CUSTOM_HTTP -> resolveCustomHttp(cleanBase, source, track)
-                    LosslessSourceKind.OPENSUBSONIC -> resolveOpenSubsonic(cleanBase, source, track)
-                    LosslessSourceKind.MUZO_DIRECT -> resolveMuzoDirect(cleanBase, source, track)
+        val missKey = buildString {
+            append(track.id).append('|')
+            enabledSources.forEach { append(it.id).append(':').append(it.kind.name).append(':').append(it.baseUrl).append(';') }
+        }
+        missCache[missKey]?.let { at ->
+            if (System.currentTimeMillis() - at < MISS_CACHE_MS) return@withContext null
+            missCache.remove(missKey, at)
+        }
+
+        val preMuzo = enabledSources.takeWhile { it.kind != LosslessSourceKind.MUZO_DIRECT }
+        val rest = enabledSources.drop(preMuzo.size)
+
+        if (preMuzo.size > 1) {
+            val parallelHit = coroutineScope {
+                val jobs = preMuzo.map { source -> async { resolveSingleSource(source, track) } }
+                var hit: ResolvedLosslessStream? = null
+                for (job in jobs) {
+                    val candidate = job.await()
+                    if (candidate != null) {
+                        hit = candidate
+                        break
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                markFailed(source.id)
-                null
+                if (hit != null) {
+                    jobs.forEach { it.cancel() }
+                }
+                hit
             }
-            if (resolved != null) return@withContext resolved
+            if (parallelHit != null) return@withContext parallelHit
+        } else {
+            for (source in preMuzo) {
+                resolveSingleSource(source, track)?.let { return@withContext it }
+            }
+        }
+
+        for (source in rest) {
+            resolveSingleSource(source, track)?.let { return@withContext it }
+        }
+
+        if (enabledSources.none { isInCooldown(it.id) }) {
+            missCache[missKey] = System.currentTimeMillis()
         }
         null
+    }
+
+    private fun resolveSingleSource(source: LosslessSourceConfig, track: Track): ResolvedLosslessStream? {
+        val rawUrl = source.baseUrl.ifBlank {
+            if (source.kind == LosslessSourceKind.MUZO_DIRECT) LosslessSourceGuide.MUZO_PORTAL_URL else ""
+        }
+        val cleanBase = LosslessSourcesManager.normalizeBaseUrl(rawUrl).toHttpUrlOrNull() ?: return null
+        return try {
+            when (source.kind) {
+                LosslessSourceKind.CUSTOM_HTTP -> resolveCustomHttp(cleanBase, source, track)
+                LosslessSourceKind.OPENSUBSONIC -> resolveOpenSubsonic(cleanBase, source, track)
+                LosslessSourceKind.MUZO_DIRECT -> resolveMuzoDirect(cleanBase, source, track)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            markFailed(source.id)
+            null
+        }
     }
 
     private fun timedClient(timeoutMs: Long): OkHttpClient =
@@ -540,26 +587,56 @@ class LosslessSourceResolver(
             .header("Accept", "application/json")
             .build()
         timedClient(RESOLVE_TIMEOUT_MS).newCall(req).execute().use { res ->
+            com.auralis.music.util.Log.d("MuzoResolver", "Lookup ${track.id}: HTTP ${res.code}")
             if (res.code == 401 || res.code == 403 || res.code == 429 || res.code >= 500) {
                 markFailed(source.id)
                 return null
             }
             if (!res.isSuccessful) return null
             val json = runCatching { JSONObject(res.body?.string().orEmpty()) }.getOrNull() ?: return null
-            val streamUrl = json.optString("url").trim().ifBlank {
-                json.optJSONArray("urls")?.optString(0)?.trim().orEmpty()
-            }
-            val parsedStream = streamUrl.toHttpUrlOrNull() ?: return null
-            if (parsedStream.scheme !in setOf("http", "https")) return null
+            val exactVideoId = track.id == targetVideoId && json.optString("id") == targetVideoId
+            val urls = buildList {
+                add(json.optString("url"))
+                json.optJSONArray("urls")?.let { alternatives ->
+                    for (i in 0 until alternatives.length()) add(alternatives.optString(i))
+                }
+            }.mapNotNull { it.trim().toHttpUrlOrNull() }
+                .filter { it.isHttps || (!base.isHttps && it.host == base.host) }
+                .distinct().take(3)
 
-            return ResolvedLosslessStream(
-                url = streamUrl,
-                sourceId = source.id,
-                sourceName = source.name.ifBlank { "Muzo Data FLAC" },
-                format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
-                durationSec = track.duration.takeIf { it > 0L },
-                headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
-            )
+            // Muzo can return a different song for a valid video ID. Verify the file itself
+            // before publishing its URL to playback, preloading, downloads or the offline cache.
+            val client = timedClient(RESOLVE_TIMEOUT_MS)
+            for ((index, url) in urls.withIndex()) {
+                val probe = Request.Builder().url(url)
+                    .header("Authorization", "Bearer ${source.apiKey}")
+                    .header("Range", "bytes=0-65535")
+                    .header("Accept-Encoding", "identity")
+                    .build()
+                val duration = try {
+                    client.newCall(probe).execute().use { audio ->
+                        if (!audio.isSuccessful) return@use null
+                        val input = audio.body?.source() ?: return@use null
+                        MuzoRecording.verifiedDuration(input, track, exactVideoId)
+                    }
+                } catch (_: java.io.IOException) {
+                    null
+                }
+                if (duration == null) {
+                    com.auralis.music.util.Log.d("MuzoResolver", "Recording ${track.id}: candidate ${index + 1} could not be verified")
+                    continue
+                }
+                com.auralis.music.util.Log.d("MuzoResolver", "Recording ${track.id}: verified candidate ${index + 1} (${duration}s)")
+                return ResolvedLosslessStream(
+                    url = url.toString(),
+                    sourceId = source.id,
+                    sourceName = source.name.ifBlank { "Muzo Data FLAC" },
+                    format = json.optString("format").ifBlank { "FLAC" }.uppercase(),
+                    durationSec = duration,
+                    headers = mapOf("Authorization" to "Bearer ${source.apiKey}")
+                )
+            }
+            return null
         }
     }
 

@@ -1101,7 +1101,10 @@ fun AuralisTheme(
     }
 
     // Honour the system "remove animations" accessibility preference app-wide
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = rememberReducedMotion() || appearanceSettings.reduceEffects || appearanceSettings.motion.reduced
+    val motion = remember(appearanceSettings.motion, reducedMotion) {
+        InterfaceMotion(appearanceSettings.motion, reducedMotion)
+    }
 
     // Dynamic artwork ambient tints for LocalAuralisDynamicPalette
     val rawDynamicPalette = remember(activeArtworkPalette, isDark, artworkDominantColor, hasSongArtwork, rawTargetScheme) {
@@ -1199,14 +1202,19 @@ fun AuralisTheme(
         LocalDynamicThemeOnBackground provides colorScheme.onBackground,
         LocalDynamicThemeOnSurface provides colorScheme.onSurface,
         LocalReducedMotion provides reducedMotion,
+        LocalInterfaceMotion provides motion,
         LocalContentColor provides colorScheme.onBackground,
         androidx.compose.ui.platform.LocalDensity provides customDensity
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = scriptSafeTypography(Typography, androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
-            content = content
-        )
+        ) {
+            val indication = if (motion.touchEnabled) {
+                remember(motion, colorScheme.onSurface) { TouchIndication(motion, colorScheme.onSurface) }
+            } else androidx.compose.foundation.LocalIndication.current
+            CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication, content = content)
+        }
     }
 }
 

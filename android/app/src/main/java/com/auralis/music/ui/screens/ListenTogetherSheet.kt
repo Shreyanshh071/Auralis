@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
@@ -15,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -50,7 +52,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -176,7 +177,7 @@ fun ListenTogetherSheet(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (isPopup) Modifier else Modifier.statusBarsPadding())
+                .then(if (isPopup) Modifier else Modifier.windowInsetsPadding(playerStatusBarInsets))
                 .layerBackdrop(backdrop)
                 .scrollHeaderSource(headerBlur)
                 .verticalScroll(rememberScrollState())
@@ -227,11 +228,11 @@ fun ListenTogetherSheet(
             }
             Spacer(if (isPopup) Modifier.height(20.dp) else Modifier.padding(bottomChromePadding()))
         }
-        ScrollHeaderBlur(headerBlur, MaterialTheme.dynamicBackground, Modifier.statusBarsPadding())
+        ScrollHeaderBlur(headerBlur, MaterialTheme.dynamicBackground, Modifier.windowInsetsPadding(playerStatusBarInsets))
         com.auralis.music.ui.glass.FloatingPageButton(
             Icons.AutoMirrored.Filled.ArrowBack, str(R.string.back), backdrop,
             Modifier.align(Alignment.TopStart)
-                .then(if (isPopup) Modifier else Modifier.statusBarsPadding())
+                .then(if (isPopup) Modifier else Modifier.windowInsetsPadding(playerStatusBarInsets))
                 .padding(start = 14.dp, top = 12.dp),
             onClick = onDismiss
         )

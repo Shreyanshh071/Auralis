@@ -9,7 +9,9 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.domain.model.*
 import com.auralis.music.ui.lyrics.LyricsCredits
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +20,40 @@ import java.io.File
 import kotlin.test.*
 
 class LyricsCreditsTest {
+    @Test fun providerPickerExpandsFromSidebarAndReturnsToIt() {
+        val visible = mutableStateOf(true)
+        val scene = ImageComposeScene(1000, 640, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.Green)) {
+                    LyricsProviderPickerContent(
+                        listOf(LyricsProvider.QQMUSIC, LyricsProvider.LRCLIB),
+                        DesktopLyricsController.State(), IntOffset(920, 540),
+                        visible = visible.value, onPick = {}, onDismiss = {}
+                    )
+                }
+            }
+        }
+        try {
+            var frame = 0L
+            fun extent(frames: Int): Int {
+                repeat(frames) { scene.render(frame++ * 16_666_667L).close() }
+                return scene.render(frame++ * 16_666_667L).use { rendered ->
+                    val image = rendered.encodeToData()!!.use { javax.imageio.ImageIO.read(it.bytes.inputStream()) }
+                    val background = image.getRGB(0, 0)
+                    assertEquals(background, image.getRGB(500, 320))
+                    (0 until 540).count { y -> image.getRGB(920, y) != background }
+                }
+            }
+            val opening = List(12) { extent(1) }
+            val expanded = extent(12)
+            assertTrue(opening.any { it in 1 until expanded }, "Opening heights $opening, final height $expanded")
+            visible.value = false
+            val closing = List(12) { extent(1) }
+            assertTrue(closing.any { it in 1 until expanded }, "Closing heights $closing, final height $expanded")
+            assertEquals(0, extent(12))
+        } finally { scene.close() }
+    }
+
     @Test fun onlyMainWritersAndRealUploadersAreShown() {
         val data = LyricsData(SyncType.PLAIN, emptyList(), provider = LyricsProvider.SPICY_LYRICS, artistName = "Ravyn Lenae",
             credits = listOf(LyricsCredit("Spicy Lyrics", "https://spicylyrics.org"), LyricsCredit("Uploaded by `", ""),
@@ -26,12 +62,15 @@ class LyricsCreditsTest {
         assertTrue("Written by Ravyn Lenae, Dacoury Natche, Spencer Eugene Stewart" in labels, labels.toString())
         assertTrue(labels.none { it.startsWith("Uploaded by") })
     }
-    @Test fun spicyProviderLeadsWhilePreservingAppleSourceAttribution() {
+    @Test fun appleMusicViaSpicyUsesOneCreditInBothLayouts() {
         val data = LyricsData(SyncType.PLAIN, emptyList(), provider = LyricsProvider.SPICY_LYRICS,
             credits = listOf(LyricsCredit("Apple Music", "https://music.apple.com")))
-        val credits = com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(data, compact = true)
-        assertEquals("Lyrics from Spicy Lyrics", credits.first().label)
-        assertTrue(credits.any { it.label == "Source: Apple Music" && it.url == "https://music.apple.com" })
+        for (compact in listOf(false, true)) {
+            assertEquals(
+                LyricsCredit("Lyrics by Apple Music via Spicy Lyrics", "https://music.apple.com"),
+                com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(data, compact).single()
+            )
+        }
     }
     @Test fun sidebarOmitsSongwritersButKeepsSourceAndSyncContributors() {
         val data = LyricsData(SyncType.PLAIN, emptyList(), provider = LyricsProvider.SPICY_LYRICS, credits = listOf(
@@ -174,12 +213,13 @@ class LyricsCreditsTest {
     @Test fun cachedProvidersWithoutCreditMetadataStillIdentifyTheirSource() {
         val unison = LyricsData(SyncType.LINE_SYNC, listOf(LyricLine(0, "Test")), provider = LyricsProvider.UNISON)
         assertEquals("Lyrics from Unison", com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison).single().label)
-        val supplied = listOf(LyricsCredit("Apple Music", "https://music.apple.com"))
-        assertEquals(listOf(LyricsCredit("Lyrics from Spicy Lyrics", "https://spicylyrics.org"),
-            LyricsCredit("Source: Apple Music", "https://music.apple.com")),
-            com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison.copy(provider = LyricsProvider.SPICY_LYRICS, credits = supplied)))
+        val spicy = unison.copy(provider = LyricsProvider.SPICY_LYRICS)
+        val viaSpicy = LyricsCredit("Lyrics via Spicy Lyrics", "https://spicylyrics.org")
+        assertEquals(viaSpicy, com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(spicy).single())
+        assertEquals(viaSpicy, com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(
+            spicy.copy(credits = listOf(LyricsCredit("Unknown lyrics source", "")))
+        ).single())
         assertTrue(com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(null).isEmpty())
-        assertTrue(com.auralis.music.ui.lyrics.lyricsCreditsForDisplay(unison.copy(provider = LyricsProvider.SPICY_LYRICS)).single().label.contains("Unknown source"))
     }
     @Test fun communityCreditsKeepEverySuppliedContributorAndLink() {
         val credits = listOf(LyricsCredit("Spicy Lyrics", "https://spicylyrics.org"),

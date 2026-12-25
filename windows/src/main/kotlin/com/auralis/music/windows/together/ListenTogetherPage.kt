@@ -1,5 +1,9 @@
 package com.auralis.music.windows.together
 
+import com.auralis.music.ui.theme.DesktopDialogColors
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
@@ -9,11 +13,29 @@ import com.auralis.music.ui.components.OutlinedButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material.icons.outlined.PersonOutline
+import com.auralis.music.ui.components.DialogTabBody
+import com.auralis.music.ui.components.DesktopDialogField
+import com.auralis.music.ui.components.dialogTabIndicator
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Headphones
+import com.auralis.music.ui.components.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
@@ -22,12 +44,13 @@ import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VerifiedUser
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.windows.home.HomeArtwork
+import com.auralis.music.windows.LocalBackgroundGlassSource
+import com.auralis.music.windows.notificationPillGlass
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,9 +62,22 @@ import androidx.compose.ui.unit.dp
 import com.auralis.music.data.sync.RoomSettings
 import com.auralis.music.domain.model.Track
 
+private val RoomAccent = DesktopDialogColors.scheme.primary
+private val RoomInk = DesktopDialogColors.scheme.onPrimary
+private val RoomMuted = DesktopDialogColors.scheme.onSurfaceVariant
+private val RoomBorder = Color.White.copy(alpha = .10f)
+
 @Composable
-internal fun ListenTogetherDialog(controller: DesktopTogether, defaultName: String? = null, onDismiss: () -> Unit) {
-    com.auralis.music.windows.GlassDialog(onDismiss) { ListenTogetherPage(controller, onDismiss, defaultName) }
+internal fun ListenTogetherDialog(
+    controller: DesktopTogether,
+    defaultName: String? = null,
+    visible: Boolean = true,
+    onExitComplete: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    com.auralis.music.windows.GlassDialog(onDismiss, visible = visible, onExitComplete = onExitComplete) {
+        ListenTogetherPage(controller, onDismiss, defaultName)
+    }
 }
 
 /** Compact content is also used by the development screen renderer. */
@@ -68,91 +104,143 @@ internal fun ListenTogetherContent(
     var nameEdited by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(suggestedName) { if (!nameEdited) name = suggestedName }
     var code by rememberSaveable { mutableStateOf("") }
-    val colors = MaterialTheme.colorScheme
-    val muted = LocalContentColor.current.copy(alpha = .65f)
-    val pill = RoundedCornerShape(50)
-    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Groups, null, tint = colors.primary, modifier = Modifier.size(20.dp))
-                Text(desktopText("Listen Together"), Modifier.weight(1f).padding(start = 10.dp),
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                IconButton(onDismiss, Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.Close, desktopText("Close Listen Together"), Modifier.size(18.dp))
-                }
-            }
-            Text(desktopText("Play the same music, at the same time, with friends."),
-                style = MaterialTheme.typography.bodySmall, color = muted)
-        }
-        state.message?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
-        if (state.code.isEmpty()) {
-            Row(Modifier.fillMaxWidth().background(LocalContentColor.current.copy(alpha = .08f), pill).padding(4.dp)) {
-                listOf(false to "Join", true to "Host").forEach { (isHost, label) ->
-                    TextButton(onClick = { host = isHost }, enabled = !state.busy,
-                        modifier = Modifier.weight(1f).height(36.dp), shape = pill,
-                        colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (host == isHost) colors.primary.copy(alpha = .22f) else Color.Transparent,
-                            contentColor = if (host == isHost) LocalContentColor.current else muted)) { Text(label) }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(desktopText("Your name"), style = MaterialTheme.typography.labelMedium, color = muted)
-                OutlinedTextField(name, { name = it.take(80); nameEdited = true }, Modifier.fillMaxWidth(),
-                    enabled = !state.busy, singleLine = true, shape = pill, placeholder = { Text(desktopText("Your name")) })
-            }
-            if (!host) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(desktopText("Room code"), style = MaterialTheme.typography.labelMedium, color = muted)
-                OutlinedTextField(code, { code = it.uppercase(java.util.Locale.ROOT).filter(Char::isLetterOrDigit).take(6) },
-                    Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true, shape = pill,
-                    placeholder = { Text(desktopText("Enter the six-character code")) })
-                Text(desktopText("Ask your friend for their room code."), style = MaterialTheme.typography.bodySmall, color = muted)
-            } else {
-                Text(desktopText("Create a room and share its code with your friends."), style = MaterialTheme.typography.bodySmall, color = muted)
-                RoomRuleControls(state.settings, !state.busy, onSettings)
-            }
-            Button(onClick = { if (host) onCreate(name) else onJoin(code, name) },
-                enabled = !state.busy && (host || code.length == 6),
-                modifier = Modifier.fillMaxWidth().height(40.dp), shape = pill) {
-                if (state.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text(desktopText(if (host) "Create room" else "Join room"))
-            }
-        } else {
-            RoomStatusCard(state)
-            if (state.waitingForGuests) Text(desktopText("Waiting for listeners to load the song…"), style = MaterialTheme.typography.bodySmall)
-            if (state.poorConnection) Text(desktopText("Your connection is slow. Playback may take longer to catch up."), style = MaterialTheme.typography.bodySmall)
-            if (state.closingAtMs != null) Text(desktopText("This room will close soon because ") +
-                if (state.closingReason == "empty") "no guests are connected." else "playback has been idle.", style = MaterialTheme.typography.bodySmall)
-            if (state.host) RoomRuleControls(state.settings, !state.busy, onSettings)
-            else GuestPermissionsCard(state.settings)
-            if (state.host && state.settings.requireApproval) {
-                val recommendations = state.recommendations.filter { it.status == "pending" }
-                val requests = state.requests.filter { it.command != null }
-                if (recommendations.isNotEmpty() || requests.isNotEmpty()) RoomSection("Song requests") {
-                    recommendations.forEach { rec ->
-                        RoomRequestRow(rec.track, rec.name, { onDecide(rec, true) }, { onDecide(rec, false) })
+    val ready = !state.busy && (host || code.length == 6)
+    val submit = { if (ready) { if (host) onCreate(name) else onJoin(code, name) } }
+    MaterialTheme(colorScheme = DesktopDialogColors.scheme) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Column(
+                Modifier.fillMaxWidth().background(DesktopDialogColors.backdrop).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                TogetherHeader(onDismiss)
+                if (state.code.isEmpty()) {
+                    val tabsShape = RoundedCornerShape(14.dp)
+                    Row(Modifier.fillMaxWidth().selectableGroup().clip(tabsShape)
+                        .background(Color.Black.copy(alpha = .27f)).border(1.dp, RoomBorder, tabsShape).padding(4.dp).dialogTabIndicator(host)) {
+                        TogetherTab("Join", Icons.Outlined.Key, !host, !state.busy, Modifier.weight(1f)) { host = false }
+                        TogetherTab("Host", Icons.Outlined.Radio, host, !state.busy, Modifier.weight(1f)) { host = true }
                     }
-                    requests.forEach { request ->
-                        RoomRequestRow(request.track, request.name, { onRequest(request, true) }, { onRequest(request, false) })
+                    DesktopDialogField(desktopText("Your name"), name, {
+                        name = it.take(80)
+                        nameEdited = true
+                    }, Icons.Outlined.PersonOutline, enabled = !state.busy,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                    DialogTabBody(host) {
+                        if (host) {
+                            RoomRuleControls(state.settings, !state.busy, onSettings)
+                        } else {
+                            val clipboard = LocalClipboardManager.current
+                            val updateCode = { value: String ->
+                                code = value.uppercase(java.util.Locale.ROOT).filter(Char::isLetterOrDigit).take(6)
+                            }
+                            DesktopDialogField(
+                                desktopText("Room code"), code, updateCode, Icons.Outlined.Key,
+                                enabled = !state.busy, placeholder = desktopText("Enter the six-character code"),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = FontFamily.Monospace, letterSpacing = 4.sp, fontWeight = FontWeight.SemiBold
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { submit() })
+                            ) {
+                                IconButton({ clipboard.getText()?.text?.let(updateCode) }, Modifier.size(38.dp), enabled = !state.busy) {
+                                    Icon(Icons.Outlined.ContentPaste, desktopText("Paste"), Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    state.message?.let { RoomMessage(it) }
+                    Button(onClick = submit, enabled = ready, modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = Color.White.copy(alpha = .09f), disabledContentColor = RoomMuted)) {
+                        if (state.busy) {
+                            CircularProgressIndicator(Modifier.size(16.dp), color = RoomAccent, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(desktopText(if (host) "Create room" else "Join room"), fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    state.message?.let { RoomMessage(it) }
+                    RoomStatusCard(state)
+                    if (state.waitingForGuests) Text(desktopText("Waiting for listeners to load the song…"), style = MaterialTheme.typography.bodySmall)
+                    if (state.poorConnection) Text(desktopText("Your connection is slow. Playback may take longer to catch up."), style = MaterialTheme.typography.bodySmall)
+                    if (state.closingAtMs != null) Text(desktopText("This room will close soon because ") +
+                        if (state.closingReason == "empty") "no guests are connected." else "playback has been idle.", style = MaterialTheme.typography.bodySmall)
+                    if (state.host) RoomRuleControls(state.settings, !state.busy, onSettings)
+                    else GuestPermissionsCard(state.settings)
+                    if (state.host && state.settings.requireApproval) {
+                        val recommendations = state.recommendations.filter { it.status == "pending" }
+                        val requests = state.requests.filter { it.command != null }
+                        if (recommendations.isNotEmpty() || requests.isNotEmpty()) RoomSection("Song requests") {
+                            recommendations.forEach { rec ->
+                                RoomRequestRow(rec.track, rec.name, { onDecide(rec, true) }, { onDecide(rec, false) })
+                            }
+                            requests.forEach { request ->
+                                RoomRequestRow(request.track, request.name, { onRequest(request, true) }, { onRequest(request, false) })
+                            }
+                        }
+                    }
+                    ConnectedListenersCard(state)
+                    Text(desktopText("Use Search, Library and song menus to choose music for the room."),
+                        style = MaterialTheme.typography.bodySmall, color = RoomMuted)
+                    OutlinedButton(onLeave, Modifier.fillMaxWidth().height(48.dp), enabled = !state.busy,
+                        shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8A91).copy(alpha = .6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A91))) {
+                        Text(desktopText(if (state.host) "End broadcast session" else "Leave room"), fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-            ConnectedListenersCard(state)
-            Text(desktopText("Use Search, Library and song menus to choose music for the room."),
-                style = MaterialTheme.typography.bodySmall, color = muted)
-            OutlinedButton(onLeave, Modifier.fillMaxWidth().height(48.dp), enabled = !state.busy,
-                shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8A91).copy(alpha = .6f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A91))) {
-                Text(desktopText(if (state.host) "End broadcast session" else "Leave room"), fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
 @Composable
+private fun TogetherHeader(onDismiss: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(
+            Brush.linearGradient(listOf(RoomAccent.copy(alpha = .16f), RoomAccent.copy(alpha = .05f)))),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Headphones, null, Modifier.size(24.dp), tint = RoomAccent)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(desktopText("Listen Together"), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+            Text(desktopText("Play the same music, at the same time, with friends."),
+                style = MaterialTheme.typography.bodySmall, color = RoomMuted)
+        }
+        IconButton(onDismiss, Modifier.size(32.dp).background(Color.White.copy(alpha = .08f), CircleShape)) {
+            Icon(Icons.Outlined.Close, desktopText("Close Listen Together"), Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun TogetherTab(label: String, icon: ImageVector, selectedTab: Boolean, enabled: Boolean,
+    modifier: Modifier, onClick: () -> Unit) {
+    val color by animateColorAsState(if (selectedTab) Color.White else RoomMuted,
+        tween(if (LocalReducedMotion.current) 0 else 180), label = "togetherTabColor")
+    Row(modifier.clip(RoundedCornerShape(10.dp))
+        .semantics { selected = selectedTab }.clickable(enabled, role = Role.Tab, onClick = onClick)
+        .heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        Icon(icon, null, Modifier.size(17.dp), tint = color)
+        Spacer(Modifier.width(7.dp))
+        Text(desktopText(label), color = color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun RoomMessage(message: String) {
+    Text(message, Modifier.fillMaxWidth()
+        .notificationPillGlass(source = LocalBackgroundGlassSource.current)
+        .padding(horizontal = 14.dp, vertical = 9.dp), color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
 private fun RoomSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val foreground = LocalContentColor.current
     val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Color(0xFF202024).copy(alpha = .50f))
+    Column(Modifier.fillMaxWidth().clip(shape).background(Color(0xFF202020).copy(alpha = .50f))
         .border(1.dp, foreground.copy(alpha = .12f), shape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (title != null) Text(desktopText(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -202,36 +290,43 @@ private fun RoomStatusCard(state: DesktopTogether.State) {
 
 @Composable
 private fun RoomRuleControls(settings: RoomSettings, enabled: Boolean, onChange: (RoomSettings) -> Unit) {
-    val primary = MaterialTheme.colorScheme.primary
-    val foreground = LocalContentColor.current
-    val rules = listOf(
-        Triple("Guests can add songs", "Manage the room queue", settings.guestsCanAddSongs),
-        Triple("Guests can control playback", "Play, pause and seek for everyone", settings.guestsCanControlPlayback),
-        Triple("Guests can play songs", "Choose songs and skip next/previous", settings.guestsCanPlaySongs),
-        Triple("Require approval", "The host approves song requests", settings.requireApproval))
-    val icons = listOf(Icons.AutoMirrored.Outlined.PlaylistAdd, Icons.Outlined.TouchApp, Icons.Outlined.PlayArrow, Icons.Outlined.VerifiedUser)
-    RoomSection("Room rules") {
-        rules.forEachIndexed { index, (title, description, checked) ->
-            val change = { value: Boolean -> onChange(when (index) {
-                0 -> settings.copy(guestsCanAddSongs = value)
-                1 -> settings.copy(guestsCanControlPlayback = value)
-                2 -> settings.copy(guestsCanPlaySongs = value)
-                else -> settings.copy(requireApproval = value)
-            }) }
-            Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { change(!checked) }.padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(primary.copy(alpha = .12f)),
-                    contentAlignment = Alignment.Center) {
-                    Icon(icons[index], null, Modifier.size(20.dp), tint = primary)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(desktopText(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Text(desktopText(description), style = MaterialTheme.typography.bodySmall, color = foreground.copy(alpha = .65f))
-                }
-                Switch(checked, change, enabled = enabled, colors = SwitchDefaults.colors(
-                    checkedTrackColor = primary, checkedThumbColor = if (primary.luminance() > .5f) Color.Black else Color.White))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(desktopText("Room rules"), color = RoomMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .045f))) {
+            RoomRule(Icons.AutoMirrored.Outlined.PlaylistAdd, "Guests can add songs",
+                settings.guestsCanAddSongs, enabled) { onChange(settings.copy(guestsCanAddSongs = it)) }
+            RoomRule(Icons.Outlined.TouchApp, "Guests can control playback",
+                settings.guestsCanControlPlayback, enabled, "Play, pause and seek for everyone") {
+                onChange(settings.copy(guestsCanControlPlayback = it))
+            }
+            RoomRule(Icons.Outlined.PlayArrow, "Guests can play songs",
+                settings.guestsCanPlaySongs, enabled, "Choose songs and skip next/previous") {
+                onChange(settings.copy(guestsCanPlaySongs = it))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = RoomBorder)
+            RoomRule(Icons.Outlined.VerifiedUser, "Require approval",
+                settings.requireApproval, enabled, "The host approves song requests") {
+                onChange(settings.copy(requireApproval = it))
             }
         }
+    }
+}
+
+@Composable
+private fun RoomRule(icon: ImageVector, title: String, checked: Boolean, enabled: Boolean,
+    detail: String? = null, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+        .heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(icon, null, Modifier.size(19.dp), tint = if (checked) Color.White else RoomMuted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(desktopText(title), fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+            if (detail != null) Text(desktopText(detail), fontSize = 12.sp, lineHeight = 16.sp, color = RoomMuted)
+        }
+        Switch(checked, null, enabled = enabled, colors = SwitchDefaults.colors(
+            checkedTrackColor = RoomAccent, checkedThumbColor = RoomInk,
+            uncheckedTrackColor = Color.White.copy(alpha = .14f), uncheckedThumbColor = RoomMuted,
+            uncheckedBorderColor = Color.Transparent))
     }
 }
 

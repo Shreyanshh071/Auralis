@@ -58,5 +58,6 @@ data class PlayerSettings(
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.LEFT,
     val lyricsDepthBlur: Boolean = true,
     val cloudSyncEnabled: Boolean = true,
-    val playbackRate: Float = 1.0f
+    val playbackRate: Float = 1.0f,
+    val automixMaxBeats: Int = 16,
 )

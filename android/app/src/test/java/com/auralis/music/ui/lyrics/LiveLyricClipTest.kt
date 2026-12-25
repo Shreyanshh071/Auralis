@@ -32,6 +32,18 @@ class LiveLyricClipTest {
     }
 
     @Test
+    fun spicyHoldsLeadUntilNextLeadButReleasesTheBackingVocal() {
+        val lines = listOf(
+            LyricLine(1_000L, "Lead", endTime = 2_000L),
+            LyricLine(2_500L, "Backing", endTime = 2_800L, isBackground = true),
+            LyricLine(3_000L, "Next lead")
+        )
+        val clip = checkNotNull(liveLyricClip(lines, listOf(0, 1), true, 0L, 10_000L))
+        assertEquals(listOf(3_000L, 2_801L), clip.spicyActiveEndsMs)
+        assertEquals(listOf(2_000L, 2_800L), clip.lineEndsMs)
+    }
+
+    @Test
     fun unsupportedSelectionCannotExportLive() {
         assertNull(liveLyricClip(lyrics, listOf(0), false, 0L, 10_000L))
         assertNull(liveLyricClip(lyrics, listOf(0), true, 0L, 900L))

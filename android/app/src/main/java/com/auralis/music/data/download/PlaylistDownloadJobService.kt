@@ -44,11 +44,11 @@ class PlaylistDownloadJobService : JobService() {
         val repository = PlaylistDownloadRepository(applicationContext)
         val tracks = repository.tracks(job)
         val current = tracks.firstOrNull { it.id == job.currentTrackId }?.title
-        val currentTrackIndex = tracks.indexOfFirst { it.id == job.currentTrackId }.let { if (it >= 0) it + 1 else null }
+        val offlineIds = AuralisDownloadManager.downloadedTrackIds.value
         setNotification(
             params,
             PlaylistDownloadNotifications.id(job.jobId),
-            PlaylistDownloadNotifications.running(applicationContext, job, current, tracks.size, currentTrackIndex),
+            PlaylistDownloadNotifications.running(applicationContext, job, current, tracks.size, tracks.count { it.id in offlineIds }),
             JOB_END_NOTIFICATION_POLICY_DETACH
         )
     }

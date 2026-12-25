@@ -6,7 +6,6 @@ import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
 import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
@@ -34,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,7 +65,10 @@ internal fun HomeShortcuts(pins: List<SpeedDialItem>, candidates: List<SpeedDial
                 Icon(Icons.Outlined.GridView, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(desktopText("Shortcuts"), Modifier.weight(1f).padding(start = 8.dp), style = if (sidebar) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            TextButton(onClick = { query = ""; picking = true }) { Icon(Icons.Outlined.Add, null, Modifier.size(16.dp)); if (!collapsed) Text(desktopText("Add")) }
+            TextButton(onClick = { query = ""; picking = true }) {
+                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                if (!collapsed) Text(desktopText("Add"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
         }
         if (freshPins.isEmpty() && !collapsed) Text(desktopText("Add playlists and artists you want to reach quickly."), color = MaterialTheme.colorScheme.onSurfaceVariant)
         else {
@@ -99,18 +102,24 @@ internal fun HomeShortcuts(pins: List<SpeedDialItem>, candidates: List<SpeedDial
                             com.auralis.music.ui.library.PlaylistCoverArt(playlist, emptyList(), 8.dp)
                         } else ShortcutPhoto(item, photoSize.value.toInt())
                         if (!collapsed) Column(Modifier.weight(1f).padding(horizontal = if (sidebar) 8.dp else 12.dp)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, color = androidx.compose.ui.graphics.Color.White)
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
                             val caption = playlist?.let { "Playlist · ${it.tracks.size} songs" } ?: item.album?.author
                             Text(caption?.let { com.auralis.music.ui.i18n.desktopCollectionCaption(it) } ?: when (item.type) { SpeedDialType.ARTIST -> desktopText("Artist"); SpeedDialType.TRACK -> item.track?.artist ?: desktopText("Song"); else -> desktopText("Playlist") },
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = .72f))
                         }
                         if (!collapsed) Box {
-                            IconButton(onClick = menu, modifier = Modifier.size(28.dp)) {
+                            // Keep the two compact targets inside their own slots. An oversized
+                            // Material touch target can send a click near the dots to the card.
+                            Box(Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button, onClick = menu),
+                                contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.MoreVert, "Options for ${item.name}", Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color.White)
                             }
                             if (artistActions != null) ArtistMenu(artist, artistMenu, { artistMenu = false }, artistActions)
                         }
-                        if (!collapsed && !sidebar) IconButton(onClick = { remove(item) }, modifier = Modifier.size(24.dp)) {
+                        if (!collapsed && !sidebar) Box(
+                            Modifier.size(24.dp).clip(CircleShape).clickable(role = Role.Button) { remove(item) },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(Icons.Outlined.Close, "Remove ${item.name} from shortcuts", Modifier.size(14.dp), tint = androidx.compose.ui.graphics.Color.White.copy(alpha = .7f))
                         }
                     }
@@ -184,21 +193,10 @@ internal fun ShortcutCandidateRow(
     onAdd: () -> Unit = {}
 ) {
     val interaction = remember(item.id) { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val highlight by androidx.compose.animation.animateColorAsState(
-        androidx.compose.ui.graphics.Color.White.copy(alpha = if (hovered) .12f else 0f),
-        androidx.compose.animation.core.tween(180), label = "shortcutRowHighlight")
-
     val actionInteraction = remember(item.id, pinned) { MutableInteractionSource() }
     val actionHovered by actionInteraction.collectIsHoveredAsState()
     val actionColor = if (pinned) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val actionBackground by androidx.compose.animation.animateColorAsState(
-        if (actionHovered) actionColor.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent,
-        androidx.compose.animation.core.tween(150), label = "shortcutActionBg")
-
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-        .background(highlight)
-        .hoverable(interaction)
         .clickable(interactionSource = interaction, indication = null, onClick = if (pinned) onRemove else onAdd)
         .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val playlist = playlistCovers[item.album?.id ?: item.id.removePrefix("playlist-")]
@@ -211,12 +209,10 @@ internal fun ShortcutCandidateRow(
         } else {
             ShortcutPhoto(item, side = 48)
         }
-        Text(item.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(actionBackground)
-                .hoverable(actionInteraction)
                 .clickable(
                     interactionSource = actionInteraction,
                     indication = null,

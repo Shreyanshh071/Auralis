@@ -1,13 +1,13 @@
 package com.auralis.music.ui.screens
 
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.PageGlowTopFade
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import com.auralis.music.ui.glass.underStatusBar
 import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 
 import com.auralis.music.ui.components.contextMenuAnchor
@@ -23,6 +23,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,9 +62,11 @@ import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.Playlist
 import com.auralis.music.domain.model.PlaylistResult
 import com.auralis.music.domain.model.Track
-import com.auralis.music.ui.components.ArtworkCard
+import com.auralis.music.ui.components.rememberDetailArtworkPainter
 import com.auralis.music.ui.components.EqualizerBars
 import com.auralis.music.ui.components.SwipeableTrackContainer
+import com.auralis.music.ui.components.rememberTrackSwipeNeighborMotion
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.glass.LocalLiquidGlass
@@ -157,6 +160,8 @@ fun AlbumScreen(
     val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
     val pageBackground = MaterialTheme.dynamicBackground
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val swipeMotion = rememberTrackSwipeNeighborMotion(album.id)
+        .takeUnless { LocalReducedMotion.current }
     var metadataBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     var barBottom by remember { mutableFloatStateOf(Float.NEGATIVE_INFINITY) }
     var listTop by remember { mutableFloatStateOf(Float.NaN) }
@@ -167,24 +172,27 @@ fun AlbumScreen(
     )
     val transitionDistance = with(LocalDensity.current) { 24.dp.toPx() }
     val hasGlassHeader = LocalLiquidGlass.current != null
-    val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 66.dp
+    val statusBarInset = com.auralis.music.ui.player.playerStatusBarInsets.asPaddingValues().calculateTopPadding()
+    val headerHeight = statusBarInset + 66.dp
     // Record the list separately from the glass controls reading it.
     val headerBlur = rememberScrollHeaderBlur()
-    val listBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     val isSaved = savedAlbums.any { it.id == album.id || it.title.equals(album.title, ignoreCase = true) }
 
     com.auralis.music.ui.glass.OptionalGlassPage(
         background = pageBackground,
         accent = accent,
-        modifier = modifier.fillMaxSize().background(pageBackground),
-        glowWithoutGlass = true
+        modifier = modifier.underStatusBar().fillMaxSize().background(pageBackground),
+        glowWithoutGlass = true,
+        glowBehindStatusBar = false
     ) {
+        val listBackdrop = com.auralis.music.ui.glass.rememberDetailHeaderBackdrop(pageBackground, listState)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
                 .onGloballyPositioned { listTop = it.positionInRoot().y }
                 .layerBackdrop(listBackdrop)
-                .scrollHeaderSource(headerBlur),
+                .scrollHeaderSource(headerBlur)
+                .rubberBandOverscroll(listState),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -192,18 +200,23 @@ fun AlbumScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 20.dp, end = 20.dp, top = 68.dp, bottom = 18.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = statusBarInset + 68.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    ArtworkCard(
-                        url = album.thumbnail ?: "",
-                        modifier = Modifier.size(272.dp),
-                        cornerRadius = 26.dp,
-                        elevation = 16.dp,
-                        contentDescription = album.title,
-                        highRes = true
-                    )
+                    val photo = rememberDetailArtworkPainter(album.id.ifBlank { album.title }, album.thumbnail, 600, 600)
+                    val coverShape = RoundedCornerShape(26.dp)
+                    Box(
+                        Modifier.size(272.dp).shadow(16.dp, coverShape).clip(coverShape)
+                            .background(Color(0xFF141414)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (photo != null) {
+                            Image(photo, album.title, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                        } else if (album.thumbnail.isNullOrBlank()) {
+                            Icon(Icons.Default.MusicNote, null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f))
+                        }
+                    }
                     Spacer(modifier = Modifier.height(22.dp))
                     Column(
                         modifier = Modifier
@@ -295,7 +308,9 @@ fun AlbumScreen(
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         SwipeableTrackContainer(
                             onPlayNext = { onPlayNext(track) },
-                            onAddToQueue = { onAddToQueue(track) }
+                            onAddToQueue = { onAddToQueue(track) },
+                            neighborMotion = swipeMotion,
+                            rowIndex = index
                         ) {
                             Row(
                                 modifier = Modifier
@@ -399,6 +414,7 @@ fun AlbumScreen(
                 context.startActivity(Intent.createChooser(sendIntent, str(R.string.share_album)))
             },
             onMore = { showAlbumOptionsMenu = true },
+            topInset = statusBarInset,
             overArtwork = false,
             onBarBottomChanged = { barBottom = it }
         )

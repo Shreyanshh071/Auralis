@@ -16,6 +16,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -67,6 +69,8 @@ fun AuralisRefreshBox(
     content: @Composable BoxScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
+    val refreshingNow = rememberUpdatedState(isRefreshing)
+    val pull = remember(state) { { if (refreshingNow.value) 0f else state.distanceFraction } }
     // Only records the page while the button is out: it's a whole extra layer otherwise.
     val showing by remember { derivedStateOf { isRefreshingOrPulled(state, isRefreshing) } }
     val pageBackdrop = rememberLayerBackdrop()
@@ -86,8 +90,11 @@ fun AuralisRefreshBox(
     ) {
         Box(
             Modifier.fillMaxSize().then(if (showing) Modifier.layerBackdrop(pageBackdrop) else Modifier),
-            content = content
-        )
+        ) {
+            CompositionLocalProvider(LocalRefreshPull provides pull) {
+                content()
+            }
+        }
         if (showing) RefreshButton(
             state = state,
             isRefreshing = isRefreshing,

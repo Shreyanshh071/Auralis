@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
@@ -17,8 +18,10 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Timeline
 import androidx.media3.common.ForwardingPlayer
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -69,6 +72,19 @@ class AuralisMediaService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
 
+    private val surfaceLibrary by lazy { SurfaceLibrary(applicationContext) }
+    private val surfaceQueues = android.util.LruCache<String, List<Track>>(16)
+
+    private fun artwork(source: String?, car: Boolean): Uri? =
+        if (car) CarArtworkProvider.cover(this, source)
+        else source?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+
+    private fun surfaceItem(track: Track, section: String, car: Boolean) =
+        SurfaceLibrary.item(track, section, artwork(track.thumbnail, car))
+
+    private fun surfaceTrackId(mediaId: String) = mediaId.removePrefix(SurfaceLibrary.TRACK_PREFIX).substringAfter('/')
+    private fun surfaceSection(mediaId: String) = android.net.Uri.decode(mediaId.removePrefix(SurfaceLibrary.TRACK_PREFIX).substringBefore('/', ""))
+
     /** Keep the live session bound while playback is active; release it on idle timeout. */
     private var selfControllerFuture: ListenableFuture<MediaController>? = null
     private var inactiveSessionJob: Job? = null
@@ -102,6 +118,22 @@ class AuralisMediaService : MediaLibraryService() {
     private val sessionPlayerListeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
     private var currentArtworkBitmap: Bitmap? = null
     private var currentActiveMediaItem: androidx.media3.common.MediaItem? = null
+    private var lyricArtwork: Pair<String, ByteArray>? = null
+    private var carLyricsJob: Job? = null
+    private fun stopCarLyrics() {
+        carLyricsJob?.cancel()
+        carLyricsJob = null
+        lyricArtwork = null
+        currentActiveMetadata?.let(::announceSessionMetadata)
+    }
+
+    private fun lyricsMetadata(meta: MediaMetadata): MediaMetadata {
+        val trackId = currentActiveMediaItem?.mediaId
+        val artwork = lyricArtwork?.takeIf { it.first == trackId } ?: return meta
+        return meta.buildUpon().setArtworkUri(null)
+            .setArtworkData(artwork.second, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
+    }
+
     private var currentActiveMetadata: androidx.media3.common.MediaMetadata? = null
 
     companion object {
@@ -114,6 +146,10 @@ class AuralisMediaService : MediaLibraryService() {
         const val ACTION_SEEK_BACK = "com.auralis.music.ACTION_SEEK_BACK"
         const val ACTION_SEEK_FORWARD = "com.auralis.music.ACTION_SEEK_FORWARD"
         const val ACTION_TOGGLE_FAVORITE = "com.auralis.music.ACTION_TOGGLE_FAVORITE"
+        const val ACTION_CAR_QUICK_ADD = "com.auralis.music.CAR_QUICK_ADD"
+        const val ACTION_CAR_SHUFFLE = "com.auralis.music.CAR_SHUFFLE"
+        const val ACTION_CAR_LYRICS = "com.auralis.music.CAR_LYRICS"
+        const val ACTION_CAR_RADIO = "com.auralis.music.CAR_RADIO"
         const val ACTION_TOGGLE_REPEAT = "com.auralis.music.ACTION_TOGGLE_REPEAT"
         const val ACTION_STOP = "com.auralis.music.ACTION_STOP"
 
@@ -128,6 +164,7 @@ class AuralisMediaService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        CarMediaPreferences.load(this)
         com.auralis.music.data.service.ListeningTimeTracker.start(applicationContext)
         // Joining or leaving a room changes whether the service must stay in the foreground.
         serviceScope.launch {
@@ -160,7 +197,7 @@ class AuralisMediaService : MediaLibraryService() {
         sessionActivityPendingIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java).apply {
+            Intent(this, if (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) com.auralis.music.ui.tv.TvActivity::class.java else MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -168,7 +205,30 @@ class AuralisMediaService : MediaLibraryService() {
 
         // Wrap player in ForwardingPlayer so Android 13/14 system UI always exposes Previous/Next/Seek commands
         // and cleanly delegates to ExoPlayer without filtering or dropping Player.Listener callbacks.
+        var publishedTracks = emptyList<Track>()
+        var queueTimeline = Timeline.EMPTY
+        fun sessionQueue(): Timeline {
+            val tracks = audioPlayer.queueState.value.queue
+            if (publishedTracks !== tracks && publishedTracks != tracks) {
+                queueTimeline = if (tracks.isEmpty()) Timeline.EMPTY else SessionQueueTimeline(tracks.map { track ->
+                    MediaItem.Builder().setMediaId(track.id).setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            .setDurationMs(track.duration.takeIf { it > 0 }?.times(1000))
+                            .setArtworkUri(CarArtworkProvider.cover(this, track.thumbnail))
+                            .build()
+                    ).build()
+                })
+            }
+            publishedTracks = tracks
+            return queueTimeline
+        }
+
         val forwardingPlayer = object : ForwardingPlayer(player) {
+            private val forwardingListeners = mutableMapOf<Player.Listener, Player.Listener>()
+
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
@@ -177,6 +237,7 @@ class AuralisMediaService : MediaLibraryService() {
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_BACK)
                     .add(Player.COMMAND_SEEK_FORWARD)
+                    .add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_METADATA)
@@ -194,6 +255,7 @@ class AuralisMediaService : MediaLibraryService() {
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_BACK,
                     Player.COMMAND_SEEK_FORWARD,
+                    Player.COMMAND_SEEK_TO_MEDIA_ITEM,
                     Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_GET_METADATA,
@@ -203,6 +265,30 @@ class AuralisMediaService : MediaLibraryService() {
                     else -> super.isCommandAvailable(command)
                 }
             }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
+                if (mediaItems.isNotEmpty() && mediaItems.all { it.mediaId.startsWith(SurfaceLibrary.TRACK_PREFIX) }) {
+                    val selections = mediaItems.map { it.localConfiguration?.tag as? BrowseSelection ?: return }
+                    val selection = selections.singleOrNull() ?: BrowseSelection(
+                        selections.map { it.track }, startIndex.coerceIn(selections.indices)
+                    )
+                    selection.shuffle?.let(audioPlayer::setShuffle)
+                    audioPlayer.playTrack(
+                        selection.track, selection.queue, selection.index,
+                        initialPositionMs = startPositionMs.coerceAtLeast(0),
+                        allowAutoplay = selection.allowAutoplay
+                    )
+                    return
+                }
+                super.setMediaItems(mediaItems, startIndex, startPositionMs)
+            }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+                if (mediaItems.any { it.mediaId.startsWith(SurfaceLibrary.TRACK_PREFIX) }) setMediaItems(mediaItems, 0, 0L)
+                else super.setMediaItems(mediaItems, resetPosition)
+            }
+
+            override fun setMediaItems(mediaItems: List<MediaItem>) = setMediaItems(mediaItems, true)
 
             override fun play() {
                 audioPlayer.playFromControls(true)
@@ -266,26 +352,51 @@ class AuralisMediaService : MediaLibraryService() {
             }
 
             override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
-                audioPlayer.seekTo(positionMs)
+                val state = audioPlayer.queueState.value
+                if (state.queue.isEmpty() || mediaItemIndex == state.currentIndex) {
+                    audioPlayer.seekTo(positionMs.coerceAtLeast(0))
+                } else {
+                    playQueueItem(mediaItemIndex, positionMs)
+                }
+            }
+
+            override fun seekToDefaultPosition(mediaItemIndex: Int) {
+                if (audioPlayer.queueState.value.queue.isEmpty()) {
+                    super.seekToDefaultPosition(mediaItemIndex)
+                } else {
+                    playQueueItem(mediaItemIndex, 0)
+                }
+            }
+
+            private fun playQueueItem(index: Int, positionMs: Long) {
+                val state = audioPlayer.queueState.value
+                val track = state.queue.getOrNull(index) ?: return
+                audioPlayer.playTrack(
+                    track, state.queue, index,
+                    initialPositionMs = positionMs.coerceAtLeast(0),
+                    preserveQueueSource = true
+                )
             }
 
             override fun getCurrentTimeline(): androidx.media3.common.Timeline {
-                if (audioPlayer.isUsingExoPlayer) {
-                    val realTimeline = super.getCurrentTimeline()
-                    if (!realTimeline.isEmpty) return realTimeline
-                }
+                val queue = sessionQueue()
+                if (!queue.isEmpty) return queue
+                val engineTimeline = super.getCurrentTimeline()
+                if (!engineTimeline.isEmpty && audioPlayer.isUsingExoPlayer) return engineTimeline
                 val track = audioPlayer.currentTrack.value
                 val durMs = audioPlayer.durationMs.value.takeIf { it > 0 } ?: ((track?.duration ?: 0L) * 1000L)
                 val durationUs = durMs * 1000L
                 val currentItem = currentMediaItem
-                return if (track != null) SingleTrackTimeline(durationUs, currentItem) else super.getCurrentTimeline()
+                return if (track != null && currentItem != null) {
+                    SessionQueueTimeline(listOf(currentItem), durationUs)
+                } else Timeline.EMPTY
             }
 
             override fun getCurrentMediaItem(): androidx.media3.common.MediaItem? {
                 val active = currentActiveMediaItem
                 val track = audioPlayer.currentTrack.value
                 if (active != null && track != null && active.mediaId == track.id) {
-                    return active
+                    return active.buildUpon().setMediaMetadata(lyricsMetadata(active.mediaMetadata)).build()
                 }
                 return super.getCurrentMediaItem()
             }
@@ -294,7 +405,7 @@ class AuralisMediaService : MediaLibraryService() {
                 val active = currentActiveMetadata
                 val track = audioPlayer.currentTrack.value
                 if (active != null && track != null && (active.title?.toString().equals(track.title, ignoreCase = true))) {
-                    return active
+                    return lyricsMetadata(active)
                 }
                 val isRedundant = com.auralis.music.data.network.AlbumMetadataResolver.isRedundantOrSingle(track?.album, track?.title ?: "")
                 val displayAlbum = if (isRedundant) null else track?.album
@@ -318,20 +429,28 @@ class AuralisMediaService : MediaLibraryService() {
             // media panel on onMediaMetadataChanged / item / timeline events, never on
             // playlistMetadata. Artwork that loads after the stream starts must be announced here.
             override fun addListener(listener: Player.Listener) {
-                super.addListener(listener)
+                if (listener in forwardingListeners) return
+                val forwardingListener = SessionPlayerListener(listener) {
+                    // ExoPlayer only holds the current track and the gapless preload.
+                    if (sessionQueue().isEmpty) currentTimeline else null
+                }
+                forwardingListeners[listener] = forwardingListener
+                super.addListener(forwardingListener)
                 sessionPlayerListeners.add(listener)
             }
 
             override fun removeListener(listener: Player.Listener) {
-                super.removeListener(listener)
+                forwardingListeners.remove(listener)?.let { super.removeListener(it) }
                 sessionPlayerListeners.remove(listener)
             }
 
             override fun isCurrentMediaItemSeekable(): Boolean = true
             override fun isCurrentMediaItemDynamic(): Boolean = false
             override fun isCurrentMediaItemLive(): Boolean = false
-            override fun getCurrentMediaItemIndex(): Int = 0
-            override fun getCurrentPeriodIndex(): Int = 0
+            override fun getCurrentMediaItemIndex(): Int =
+                audioPlayer.queueState.value.currentIndex.coerceAtLeast(0)
+
+            override fun getCurrentPeriodIndex(): Int = currentMediaItemIndex
 
             override fun getDuration(): Long {
                 if (audioPlayer.isUsingExoPlayer) {
@@ -364,6 +483,13 @@ class AuralisMediaService : MediaLibraryService() {
         mediaSession = session
         addSession(session)
 
+        serviceScope.launch {
+            com.auralis.music.data.download.AuralisDownloadManager.downloadedTracks.drop(1).collect { tracks ->
+                surfaceQueues.remove(SurfaceLibrary.DOWNLOADS)
+                session.notifyChildrenChanged(SurfaceLibrary.DOWNLOADS, tracks.size, null)
+            }
+        }
+
         try {
             selfControllerFuture = MediaController.Builder(
                 this,
@@ -371,6 +497,22 @@ class AuralisMediaService : MediaLibraryService() {
             ).buildAsync()
         } catch (e: Exception) {
             Log.w("AuralisPlayback", "[AuralisMediaService] self controller notice: ${e.message}")
+        }
+
+        serviceScope.launch {
+            audioPlayer.queueState.map { it.queue }.distinctUntilChanged().collect {
+                val timeline = forwardingPlayer.currentTimeline
+                sessionPlayerListeners.forEach { listener ->
+                    listener.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+                }
+            }
+        }
+
+        serviceScope.launch {
+            CarMediaPreferences.options.collect {
+                session.setCustomLayout(buildCustomLayout(audioPlayer.isFavorite.value))
+                session.notifyChildrenChanged(SurfaceLibrary.QUICK_PICKS, Int.MAX_VALUE, null)
+            }
         }
 
         // Keep MediaSession callback synced with current audio playback states
@@ -465,6 +607,7 @@ class AuralisMediaService : MediaLibraryService() {
                         .setTitle(track.title)
                         .setArtist(track.artist)
                         .setAlbumTitle(displayAlbum)
+                        .setIsBrowsable(false).setIsPlayable(true)
                         .setArtworkUri(initialArtworkUri)
 
                     if (artworkBytes != null) {
@@ -779,7 +922,25 @@ class AuralisMediaService : MediaLibraryService() {
             .setEnabled(true)
             .build()
 
-        return listOf(favButton, repeatButton)
+        return buildList {
+            add(favButton)
+            add(repeatButton)
+            add(CommandButton.Builder()
+                .setDisplayName("Shuffle").setIconResId(R.drawable.ic_car_shuffle)
+                .setSessionCommand(SessionCommand(ACTION_CAR_SHUFFLE, Bundle.EMPTY)).build())
+            if (CarMediaPreferences.options.value.quickAddId != null) {
+                add(CommandButton.Builder().setDisplayName("Add to playlist")
+                    .setIconResId(R.drawable.ic_car_add_playlist)
+                    .setSessionCommand(SessionCommand(ACTION_CAR_QUICK_ADD, Bundle.EMPTY)).build())
+            }
+            add(CommandButton.Builder()
+                .setDisplayName("Start radio").setIconResId(R.drawable.ic_car_radio)
+                .setSessionCommand(SessionCommand(ACTION_CAR_RADIO, Bundle.EMPTY)).build())
+            add(CommandButton.Builder()
+                .setDisplayName(if (carLyricsJob?.isActive == true) "Hide lyrics" else "Lyrics")
+                .setIconResId(R.drawable.ic_car_lyrics)
+                .setSessionCommand(SessionCommand(ACTION_CAR_LYRICS, Bundle.EMPTY)).build())
+        }
     }
 
     private fun createNotificationChannel() {
@@ -807,7 +968,7 @@ class AuralisMediaService : MediaLibraryService() {
     /** Main thread only. Makes Media3 push the new title/artwork to the system media panel. */
     private fun announceSessionMetadata(meta: androidx.media3.common.MediaMetadata) {
         for (listener in sessionPlayerListeners) {
-            try { listener.onMediaMetadataChanged(meta) } catch (_: Exception) {}
+            try { listener.onMediaMetadataChanged(lyricsMetadata(meta)) } catch (_: Exception) {}
         }
     }
 
@@ -891,6 +1052,7 @@ class AuralisMediaService : MediaLibraryService() {
                             .setTitle(activeTrack.title)
                             .setArtist(activeTrack.artist)
                             .setAlbumTitle(displayAlbum)
+                            .setIsBrowsable(false).setIsPlayable(true)
                             .setArtworkUri(finalUri)
                             .setArtworkData(artworkBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                             .build()
@@ -945,7 +1107,7 @@ class AuralisMediaService : MediaLibraryService() {
             .setTitle(track.title)
             .setArtist(track.artist)
             .setArtworkUri(artworkUri)
-            .setIsPlayable(true)
+            .setIsBrowsable(false).setIsPlayable(true)
             .build()
         return androidx.media3.common.MediaItem.Builder()
             .setMediaId(track.id)
@@ -957,20 +1119,44 @@ class AuralisMediaService : MediaLibraryService() {
      * Custom MediaSession Callback handling playback commands, speeds, favorites, and navigation.
      */
     private inner class AuralisSessionCallback : MediaLibrarySession.Callback {
+        private fun icon(drawable: Int) = Uri.parse("android.resource://$packageName/$drawable")
+
+        private fun libraryFolder(id: String): MediaItem? = when (id) {
+            SurfaceLibrary.ROOT -> SurfaceLibrary.folder(id, getString(R.string.app_name))
+            SurfaceLibrary.RECENT_SEARCHES -> SurfaceLibrary.folder(id, "Recent searches", icon(R.drawable.ic_car_recent))
+            SurfaceLibrary.QUICK_PICKS -> SurfaceLibrary.folder(id, "Quick picks", icon(R.drawable.ic_car_top), playableGrid = true)
+            SurfaceLibrary.ARTISTS -> SurfaceLibrary.folder(id, "Artists", icon(R.drawable.ic_car_library))
+            SurfaceLibrary.ALBUMS -> SurfaceLibrary.folder(id, "Albums", icon(R.drawable.ic_car_playlists))
+            SurfaceLibrary.TOP_PLAYED -> SurfaceLibrary.folder(id, getString(R.string.car_top_played), icon(R.drawable.ic_car_top), playableGrid = true)
+            SurfaceLibrary.RECENT -> SurfaceLibrary.folder(id, getString(R.string.car_recents), icon(R.drawable.ic_car_recent))
+            SurfaceLibrary.FAVORITES -> SurfaceLibrary.folder(id, getString(R.string.car_liked_songs), icon(R.drawable.ic_heart_filled))
+            SurfaceLibrary.LIBRARY -> SurfaceLibrary.folder(id, getString(R.string.library), icon(R.drawable.ic_car_library), browsableList = true)
+            SurfaceLibrary.PLAYLISTS -> SurfaceLibrary.folder(id, getString(R.string.playlists), icon(R.drawable.ic_car_playlists), browsableGrid = true)
+            SurfaceLibrary.DOWNLOADS -> SurfaceLibrary.folder(id, getString(R.string.downloads), icon(R.drawable.ic_car_downloads))
+            else -> null
+        }
+
+        private fun <T> libraryRequest(block: suspend () -> T): ListenableFuture<T> {
+            val future = SettableFuture.create<T>()
+            val job = serviceScope.launch(Dispatchers.IO) {
+                try {
+                    future.set(block())
+                } catch (e: Exception) {
+                    future.setException(e)
+                }
+            }
+            job.invokeOnCompletion { if (it != null) future.cancel(false) }
+            future.addListener({ if (future.isCancelled) job.cancel() }, com.google.common.util.concurrent.MoreExecutors.directExecutor())
+            return future
+        }
 
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<androidx.media3.common.MediaItem>> {
-            val root = androidx.media3.common.MediaItem.Builder()
-                .setMediaId("auralis_root")
-                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
-                    .setTitle("Auralis")
-                    .setIsBrowsable(true)
-                    .setIsPlayable(false)
-                    .build())
-                .build()
+            if (browser.packageName == CarArtworkProvider.AUTO) CarArtworkProvider.grantRead(this@AuralisMediaService)
+            val root = SurfaceLibrary.folder(SurfaceLibrary.ROOT, getString(R.string.app_name))
             return Futures.immediateFuture(LibraryResult.ofItem(root, params))
         }
 
@@ -982,10 +1168,213 @@ class AuralisMediaService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<com.google.common.collect.ImmutableList<androidx.media3.common.MediaItem>>> {
-            val item = currentActiveMediaItem ?: AuralisAudioPlayer.getInstance(applicationContext)
-                .currentTrack.value?.let(::resumptionItem)
-            val children = if (parentId == "auralis_root" && page == 0 && item != null) listOf(item) else emptyList()
-            return Futures.immediateFuture(LibraryResult.ofItemList(children, params))
+            val car = browser.packageName == CarArtworkProvider.AUTO
+            if (parentId == SurfaceLibrary.ROOT && (browser.packageName == "com.android.systemui" || params?.isRecent == true)) {
+                val current = currentActiveMediaItem ?: AuralisAudioPlayer.getInstance(applicationContext)
+                    .currentTrack.value?.let(::resumptionItem)
+                return Futures.immediateFuture(LibraryResult.ofItemList(listOfNotNull(current).browsePage(page, pageSize), params))
+            }
+            return libraryRequest {
+                val children = when (parentId) {
+                    SurfaceLibrary.ROOT -> {
+                        val sections = if (car) {
+                            listOf(SurfaceLibrary.QUICK_PICKS, SurfaceLibrary.RECENT, SurfaceLibrary.FAVORITES, SurfaceLibrary.LIBRARY)
+                        } else {
+                            listOf(SurfaceLibrary.RECENT, SurfaceLibrary.FAVORITES, SurfaceLibrary.PLAYLISTS, SurfaceLibrary.DOWNLOADS)
+                        }
+                        sections.browsePage(page, pageSize).mapNotNull(::libraryFolder)
+                    }
+                    SurfaceLibrary.QUICK_PICKS -> {
+                        val pins = if (car) pinnedItems() else emptyList()
+                        val tracks = try {
+                            surfaceLibrary.quickPicks()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        surfaceQueues.put(parentId, tracks)
+                        (pins + tracks.map { surfaceItem(it, parentId, car) }).browsePage(page, pageSize)
+                    }
+                    SurfaceLibrary.LIBRARY -> if (car) {
+                        val playlists = surfaceLibrary.playlists()
+                        val entries = listOf(SurfaceLibrary.DOWNLOADS, SurfaceLibrary.ARTISTS, SurfaceLibrary.ALBUMS, SurfaceLibrary.TOP_PLAYED, SurfaceLibrary.RECENT_SEARCHES) +
+                            playlists.map { SurfaceLibrary.PLAYLIST_PREFIX + it.id }
+                        val playlistsById = playlists.associateBy { SurfaceLibrary.PLAYLIST_PREFIX + it.id }
+                        entries.browsePage(page, pageSize).mapNotNull { id ->
+                            playlistsById[id]?.let {
+                                SurfaceLibrary.folder(id, it.title,
+                                    artwork(it.coverUrl, car) ?: icon(R.drawable.ic_car_playlists))
+                            } ?: libraryFolder(id)
+                        }
+                    } else {
+                        listOf(SurfaceLibrary.PLAYLISTS, SurfaceLibrary.DOWNLOADS)
+                            .browsePage(page, pageSize).mapNotNull(::libraryFolder)
+                    }
+                    SurfaceLibrary.RECENT_SEARCHES -> surfaceLibrary.recentSearches().browsePage(page, pageSize).map {
+                        SurfaceLibrary.folder(SurfaceLibrary.RECENT_SEARCH_PREFIX + Uri.encode(it), it, icon(R.drawable.ic_car_recent))
+                    }
+                    SurfaceLibrary.ARTISTS, SurfaceLibrary.ALBUMS -> surfaceLibrary.collections(parentId == SurfaceLibrary.ARTISTS)
+                        .browsePage(page, pageSize).map { SurfaceLibrary.folder(it.id, it.name, artwork(it.artwork, car)) }
+                    SurfaceLibrary.PLAYLISTS -> surfaceLibrary.playlists().browsePage(page, pageSize).map {
+                        SurfaceLibrary.folder(SurfaceLibrary.PLAYLIST_PREFIX + it.id, it.title,
+                            artwork(it.coverUrl, car) ?: icon(R.drawable.ic_car_playlists))
+                    }
+                    else -> {
+                        val tracks = surfaceLibrary.tracks(parentId)
+                        surfaceQueues.put(parentId, tracks)
+                        val shuffle = car && tracks.isNotEmpty() && parentId.startsWith(SurfaceLibrary.PLAYLIST_PREFIX)
+                        val items = if (shuffle) listOf(shuffleItem(parentId)) + tracks.map { surfaceItem(it, parentId, car) }
+                            else tracks.map { surfaceItem(it, parentId, car) }
+                        items.browsePage(page, pageSize)
+                    }
+                }
+                LibraryResult.ofItemList(children, params)
+            }
+        }
+
+        private suspend fun pinnedItems(): List<MediaItem> {
+            val options = CarMediaPreferences.options.value
+            val playlists = surfaceLibrary.playlists().associateBy { SurfaceLibrary.PLAYLIST_PREFIX + it.id }
+            return options.pinnedIds.mapNotNull { id ->
+                val playlist = playlists[id]
+                val folder = if (playlist != null) SurfaceLibrary.folder(id, playlist.title,
+                    artwork(playlist.coverUrl, true) ?: icon(R.drawable.ic_car_playlists)) else libraryFolder(id)
+                folder ?: return@mapNotNull null
+                if (options.pinnedPlayback == PinnedPlayback.SHOW_TRACKS) folder
+                else folder.buildUpon().setMediaId(SurfaceLibrary.PIN_PREFIX + id)
+                    .setMediaMetadata(folder.mediaMetadata.buildUpon()
+                        .setIsBrowsable(false).setIsPlayable(true).build()).build()
+            }
+        }
+
+        private suspend fun searchSelection(selection: BrowseSelection): BrowseSelection =
+            when (CarMediaPreferences.options.value.searchPlayback) {
+                SearchPlayback.QUEUE -> selection
+                SearchPlayback.SINGLE_SONG -> BrowseSelection(listOf(selection.track), 0, allowAutoplay = false)
+                SearchPlayback.RADIO -> {
+                    val songs = try {
+                        withTimeoutOrNull(6000) { surfaceLibrary.radio(selection.track) }.orEmpty()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    BrowseSelection(songs.ifEmpty { listOf(selection.track) }, 0)
+                }
+            }
+
+        private fun shuffleItem(section: String) = MediaItem.Builder()
+            .setMediaId(SurfaceLibrary.SHUFFLE_PREFIX + section)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("Shuffle play")
+                .setArtworkUri(icon(R.drawable.ic_car_shuffle)).setIsPlayable(true).setIsBrowsable(false).build())
+            .build()
+
+        private suspend fun resolveTrack(mediaId: String): BrowseSelection? {
+            val section = surfaceSection(mediaId)
+            val id = surfaceTrackId(mediaId)
+            val queue = surfaceQueues.get(section) ?: if (section.startsWith("search:")) {
+                surfaceLibrary.carSearch(section.removePrefix("search:"))
+            } else surfaceLibrary.tracks(section)
+            val track = queue.firstOrNull { it.id == id } ?: surfaceLibrary.track(id) ?: return null
+            return selectTrack(track, queue)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> = libraryRequest {
+            val car = browser.packageName == CarArtworkProvider.AUTO
+            val item = libraryFolder(mediaId) ?: when {
+                mediaId.startsWith(SurfaceLibrary.PIN_PREFIX) -> pinnedItems().firstOrNull { it.mediaId == mediaId }
+                mediaId.startsWith(SurfaceLibrary.RECENT_SEARCH_PREFIX) -> SurfaceLibrary.folder(mediaId, Uri.decode(mediaId.removePrefix(SurfaceLibrary.RECENT_SEARCH_PREFIX)), icon(R.drawable.ic_car_recent))
+                mediaId.startsWith(SurfaceLibrary.SHUFFLE_PREFIX) -> shuffleItem(mediaId.removePrefix(SurfaceLibrary.SHUFFLE_PREFIX))
+                mediaId.startsWith(SurfaceLibrary.ARTIST_PREFIX) || mediaId.startsWith(SurfaceLibrary.ALBUM_PREFIX) ->
+                    surfaceLibrary.collections(mediaId.startsWith(SurfaceLibrary.ARTIST_PREFIX)).firstOrNull { it.id == mediaId }
+                        ?.let { SurfaceLibrary.folder(it.id, it.name, artwork(it.artwork, car)) }
+                mediaId.startsWith(SurfaceLibrary.PLAYLIST_PREFIX) -> surfaceLibrary.playlists()
+                    .firstOrNull { it.id == mediaId.removePrefix(SurfaceLibrary.PLAYLIST_PREFIX) }
+                    ?.let { SurfaceLibrary.folder(mediaId, it.title, artwork(it.coverUrl, car) ?: icon(R.drawable.ic_car_playlists)) }
+                mediaId.startsWith(SurfaceLibrary.TRACK_PREFIX) -> resolveTrack(mediaId)?.let {
+                    surfaceItem(it.track, surfaceSection(mediaId), car)
+                }
+                else -> null
+            }
+            if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            serviceScope.launch {
+                val tracks = try {
+                    withContext(Dispatchers.IO) { surfaceLibrary.carSearch(query) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("AuralisPlayback", "Media browser search failed", e)
+                    emptyList()
+                }
+                surfaceQueues.put("search:$query", tracks)
+                session.notifySearchResultChanged(browser, query, tracks.size, params)
+            }
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String,
+            page: Int, pageSize: Int, params: LibraryParams?
+        ): ListenableFuture<LibraryResult<com.google.common.collect.ImmutableList<MediaItem>>> = libraryRequest {
+            val section = "search:$query"
+            val tracks = surfaceQueues.get(section) ?: surfaceLibrary.carSearch(query).also { surfaceQueues.put(section, it) }
+            LibraryResult.ofItemList(tracks.browsePage(page, pageSize).map {
+                surfaceItem(it, section, browser.packageName == CarArtworkProvider.AUTO)
+            }, params)
+        }
+
+        // Keep the resolved queue with this request, even if the browser loads another page before play.
+        private fun playbackItem(selection: BrowseSelection, section: String): MediaItem =
+            SurfaceLibrary.item(selection.track, section, null).buildUpon()
+                .setUri(Uri.EMPTY).setTag(selection).build()
+
+        override fun onAddMediaItems(
+            session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>
+        ): ListenableFuture<List<MediaItem>> = libraryRequest {
+            mediaItems.map { item ->
+                val query = item.requestMetadata.searchQuery
+                when {
+                    query != null -> {
+                        val tracks = surfaceLibrary.voiceSearch(query, item.requestMetadata.extras)
+                        surfaceLibrary.recordSearch(query)
+                        require(tracks.isNotEmpty()) { "No matching tracks" }
+                        playbackItem(BrowseSelection(tracks, 0), "search:$query")
+                    }
+                    item.mediaId.startsWith(SurfaceLibrary.PIN_PREFIX) -> {
+                        val section = item.mediaId.removePrefix(SurfaceLibrary.PIN_PREFIX)
+                        require(section in CarMediaPreferences.options.value.pinnedIds) { "Playlist no longer pinned" }
+                        val tracks = surfaceLibrary.tracks(section)
+                        require(tracks.isNotEmpty()) { "Playlist is empty" }
+                        val shuffle = CarMediaPreferences.options.value.pinnedPlayback == PinnedPlayback.SHUFFLE
+                        val queue = if (shuffle) tracks.shuffled() else tracks
+                        playbackItem(BrowseSelection(queue, 0, shuffle = shuffle), section)
+                    }
+                    item.mediaId.startsWith(SurfaceLibrary.SHUFFLE_PREFIX) -> {
+                        val section = item.mediaId.removePrefix(SurfaceLibrary.SHUFFLE_PREFIX)
+                        val tracks = surfaceLibrary.tracks(section).shuffled()
+                        require(tracks.isNotEmpty()) { "Nothing to shuffle" }
+                        playbackItem(BrowseSelection(tracks, 0), section)
+                    }
+                    item.mediaId.startsWith(SurfaceLibrary.TRACK_PREFIX) -> {
+                        val section = surfaceSection(item.mediaId)
+                        if (section.startsWith("search:")) surfaceLibrary.recordSearch(section.removePrefix("search:"))
+                        val selection = requireNotNull(resolveTrack(item.mediaId)) { "Track no longer available" }
+                        val selected = if (controller.packageName == CarArtworkProvider.AUTO &&
+                            (section.startsWith("search:") || section.startsWith(SurfaceLibrary.RECENT_SEARCH_PREFIX))) searchSelection(selection)
+                            else selection
+                        playbackItem(selected, section)
+                    }
+                    else -> item
+                }
+            }
         }
 
         override fun onPlaybackResumption(
@@ -1013,9 +1402,13 @@ class AuralisMediaService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_TOGGLE_REPEAT, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CAR_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CAR_RADIO, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CAR_LYRICS, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CAR_QUICK_ADD, Bundle.EMPTY))
                 .add(SessionCommand(CUSTOM_COMMAND_SET_SPEED, Bundle.EMPTY))
                 .build()
 
@@ -1050,6 +1443,11 @@ class AuralisMediaService : MediaLibraryService() {
             return super.onPlayerCommandRequest(session, controller, playerCommand)
         }
 
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (controller.packageName == CarArtworkProvider.AUTO) stopCarLyrics()
+            super.onDisconnected(session, controller)
+        }
+
         override fun onCustomCommand(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -1075,9 +1473,69 @@ class AuralisMediaService : MediaLibraryService() {
                     audioPlayer.toggleRepeat()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                ACTION_CAR_QUICK_ADD -> {
+                    val id = CarMediaPreferences.options.value.quickAddId
+                    val track = audioPlayer.currentTrack.value
+                    if (id == null || track == null) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+                    return libraryRequest {
+                        val added = surfaceLibrary.quickAdd(id, track)
+                        withContext(Dispatchers.Main) {
+                            val section = SurfaceLibrary.PLAYLIST_PREFIX + id
+                            surfaceQueues.remove(section)
+                            mediaSession?.notifyChildrenChanged(section, Int.MAX_VALUE, null)
+                        }
+                        SessionResult(if (added) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_BAD_VALUE)
+                    }
+                }
+                ACTION_CAR_LYRICS -> {
+                    if (controller.packageName != CarArtworkProvider.AUTO)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    if (carLyricsJob?.isActive == true) stopCarLyrics() else {
+                        carLyricsJob = serviceScope.launch {
+                            val renderer = CarLyricArtwork(applicationContext, audioPlayer)
+                            audioPlayer.currentTrack.map { it?.id }.distinctUntilChanged().collectLatest {
+                                lyricArtwork = null
+                                currentActiveMetadata?.let(::announceSessionMetadata)
+                                val track = audioPlayer.currentTrack.value ?: return@collectLatest
+                                val lyrics = renderer.load(track) ?: return@collectLatest
+                                var lastFrame: String? = null
+                                while (true) {
+                                    val position = audioPlayer.playbackPositionMs.value
+                                    val frame = withContext(Dispatchers.Default) { renderer.render(lyrics, position) }
+                                    if (frame != null && frame.first != lastFrame) {
+                                        lastFrame = frame.first
+                                        lyricArtwork = track.id to frame.second
+                                        currentActiveMetadata?.let(::announceSessionMetadata)
+                                    }
+                                    kotlinx.coroutines.delay(450)
+                                }
+                            }
+                        }
+                    }
+                    session.setCustomLayout(buildCustomLayout(audioPlayer.isFavorite.value))
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_CAR_SHUFFLE -> {
+                    audioPlayer.toggleShuffle()
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_CAR_RADIO -> {
+                    val seed = audioPlayer.currentTrack.value
+                        ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+                    serviceScope.launch {
+                        try {
+                            val tracks = withContext(Dispatchers.IO) { surfaceLibrary.radio(seed) }
+                            if (audioPlayer.currentTrack.value?.id == seed.id && tracks.size > 1) {
+                                audioPlayer.playTrack(seed, tracks, 0, initialPositionMs = audioPlayer.playbackPositionMs.value)
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { Log.w("AuralisPlayback", "Car radio failed", e) }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 CUSTOM_COMMAND_SET_SPEED -> {
                     val speed = args.getFloat(EXTRA_SPEED_VALUE, 1.0f)
-                    session.player.playbackParameters = PlaybackParameters(speed)
+                    audioPlayer.setPlaybackSpeed(speed)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -1167,54 +1625,4 @@ class AuralisMediaService : MediaLibraryService() {
         } catch (_: Exception) {}
         super.onDestroy()
     }
-}
-
-/**
- * Custom Media3 Timeline providing 1-window seekable timeline for the current active track,
- * allowing Android 13/14 Quick Settings & Lockscreen controls to render the interactive squiggly seekbar.
- */
-private class SingleTrackTimeline(
-    private val durationUs: Long,
-    private val currentMediaItem: androidx.media3.common.MediaItem?
-) : androidx.media3.common.Timeline() {
-    override fun getWindowCount(): Int = 1
-    override fun getPeriodCount(): Int = 1
-
-    override fun getWindow(
-        windowIndex: Int,
-        window: Window,
-        defaultPositionProjectionUs: Long
-    ): Window {
-        window.set(
-            Window.SINGLE_WINDOW_UID,
-            currentMediaItem,
-            null,
-            0L,
-            0L,
-            0L,
-            true, // isSeekable
-            false, // isDynamic
-            null, // liveConfiguration
-            0L,
-            if (durationUs > 0) durationUs else androidx.media3.common.C.TIME_UNSET,
-            0,
-            0,
-            0L
-        )
-        return window
-    }
-
-    override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period {
-        period.set(
-            if (setIds) 0 else null,
-            if (setIds) Window.SINGLE_WINDOW_UID else null,
-            0,
-            if (durationUs > 0) durationUs else androidx.media3.common.C.TIME_UNSET,
-            0L
-        )
-        return period
-    }
-
-    override fun getIndexOfPeriod(uid: Any): Int = if (uid == 0 || uid == Window.SINGLE_WINDOW_UID) 0 else androidx.media3.common.C.INDEX_UNSET
-    override fun getUidOfPeriod(periodIndex: Int): Any = 0
 }

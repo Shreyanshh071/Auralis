@@ -16,14 +16,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import com.auralis.music.ui.player.PlaybackQualityBadge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,7 +72,7 @@ fun AuralisPlayerSlider(
     currentPosMs: Long,
     totalDurationMs: Long,
     modifier: Modifier = Modifier,
-    sliderStyle: String = "Wavy",
+    sliderStyle: String = "Slim",
     activeTrackColor: Color = Color.White,
     inactiveTrackColor: Color = Color.White.copy(alpha = 0.28f),
     thumbColor: Color = Color.White,
@@ -490,20 +490,22 @@ fun AuralisPlayerSlider(
         Spacer(modifier = Modifier.height(2.dp))
 
         // ── TIMESTAMPS ROW ──
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 4.dp)
         ) {
             Text(
+                modifier = Modifier.align(Alignment.CenterStart),
                 text = formatDuration(currentPosMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
+            PlaybackQualityBadge(textColor, Modifier.align(Alignment.Center).fillMaxWidth(.6f))
             Text(
+                modifier = Modifier.align(Alignment.CenterEnd),
                 text = formatDuration(totalDurationMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor,

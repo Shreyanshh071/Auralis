@@ -36,7 +36,7 @@ class DiscordPopupTest {
                     scene.sendPointerEvent(PointerEventType.Press,Offset(x,y),type=PointerType.Mouse)
                     scene.sendPointerEvent(PointerEventType.Release,Offset(x,y),type=PointerType.Mouse)
                 }
-                click(100f,130f)
+                click(100f,172f) // Rich Presence, below the section heading
                 render(70_000_000L).close()
                 assertFalse(cfg.enabled,"Enable switch changes the saved setting callback")
                 click(width-44f,44f)

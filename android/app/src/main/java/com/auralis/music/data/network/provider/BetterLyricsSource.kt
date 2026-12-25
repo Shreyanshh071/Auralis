@@ -4,6 +4,7 @@ import com.auralis.music.data.network.NetworkClientProvider
 import com.auralis.music.data.network.TitleCleaner
 import com.auralis.music.data.parser.BetterLyricsParser
 import com.auralis.music.data.parser.LyricsMatcher
+import com.auralis.music.data.parser.WordTiming
 import com.auralis.music.domain.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -47,23 +48,34 @@ class BetterLyricsSource(
 
         if (cleanTitle.isBlank()) return@withContext null
 
-        val targetDurSec = query.durationSec?.takeIf { it > 0 }
-            ?: query.durationMs?.let { it / 1000L }?.takeIf { it > 0 }
-        val effectiveQuery = if (query.durationSec == null && targetDurSec != null) {
-            query.copy(durationSec = targetDurSec)
-        } else query
+        val targetDurSec = query.durationMs?.takeIf { it > 0L }
+            ?.let { (it + 500L) / 1000L }?.takeIf { it > 0L }
+            ?: query.durationSec?.takeIf { it > 0L }
+        val effectiveQuery = query.copy(durationSec = targetDurSec)
 
         val artistToUse = primaryArtist.ifBlank { cleanArtist }
 
         coroutineScope {
             val boiduDeferred = async {
-                var cand = fetchFromBetterLyrics(cleanTitle, artistToUse, effectiveQuery, useAlbum = true)
-                    ?: (if (artistToUse != cleanArtist) fetchFromBetterLyrics(cleanTitle, cleanArtist, effectiveQuery, useAlbum = true) else null)
-                if (cand == null && !effectiveQuery.album.isNullOrBlank()) {
-                    cand = fetchFromBetterLyrics(cleanTitle, artistToUse, effectiveQuery, useAlbum = false)
-                        ?: (if (artistToUse != cleanArtist) fetchFromBetterLyrics(cleanTitle, cleanArtist, effectiveQuery, useAlbum = false) else null)
+                fun fetch(useAlbum: Boolean, useDuration: Boolean): LyricsCandidate? =
+                    fetchFromBetterLyrics(cleanTitle, artistToUse, effectiveQuery, useAlbum, useDuration)
+                        ?: if (artistToUse != cleanArtist) {
+                            fetchFromBetterLyrics(cleanTitle, cleanArtist, effectiveQuery, useAlbum, useDuration)
+                        } else null
+
+                val hasAlbum = !effectiveQuery.album.isNullOrBlank()
+                val first = fetch(useAlbum = hasAlbum, useDuration = true)
+                if (first.hasWordStarts()) return@async first
+                // The album-filtered result can be a miss or line-only. Keep the duration
+                // when dropping the filter so we can still match the actual recording.
+                val withoutAlbum = if (hasAlbum) fetch(useAlbum = false, useDuration = true) else null
+                when {
+                    withoutAlbum.hasWordStarts() -> withoutAlbum
+                    first != null -> first
+                    withoutAlbum != null -> withoutAlbum
+                    targetDurSec != null -> fetch(useAlbum = false, useDuration = false)
+                    else -> null
                 }
-                cand
             }
 
             val binimumDeferred = async {
@@ -73,23 +85,23 @@ class BetterLyricsSource(
 
             select<LyricsCandidate?> {
                 boiduDeferred.onAwait { cand: LyricsCandidate? ->
-                    if (cand != null && com.auralis.music.data.parser.WordTiming.hasGenuineWordStarts(cand.lyricsData.lines)) {
+                    if (cand.hasWordStarts()) {
                         binimumDeferred.cancel()
                         cand
                     } else {
                         val bini = binimumDeferred.await()
-                        if (bini != null && com.auralis.music.data.parser.WordTiming.hasGenuineWordStarts(bini.lyricsData.lines)) {
+                        if (bini.hasWordStarts()) {
                             bini
                         } else cand ?: bini
                     }
                 }
                 binimumDeferred.onAwait { cand: LyricsCandidate? ->
-                    if (cand != null && com.auralis.music.data.parser.WordTiming.hasGenuineWordStarts(cand.lyricsData.lines)) {
+                    if (cand.hasWordStarts()) {
                         boiduDeferred.cancel()
                         cand
                     } else {
                         val boidu = boiduDeferred.await()
-                        if (boidu != null && com.auralis.music.data.parser.WordTiming.hasGenuineWordStarts(boidu.lyricsData.lines)) {
+                        if (boidu.hasWordStarts()) {
                             boidu
                         } else boidu ?: cand
                     }
@@ -97,6 +109,9 @@ class BetterLyricsSource(
             }
         }
     }
+
+    private fun LyricsCandidate?.hasWordStarts(): Boolean =
+        this != null && WordTiming.hasGenuineWordStarts(lyricsData.lines)
 
     private fun fetchFromBetterLyrics(
         cleanTitle: String,
@@ -125,24 +140,9 @@ class BetterLyricsSource(
                 .header("Accept", "application/json")
                 .build()
 
-            val (isSuccess, code, body) = client.newCall(req).execute().use { resp ->
-                Triple(resp.isSuccessful, resp.code, if (resp.isSuccessful) resp.body?.string() else null)
-            }
-            if (!isSuccess) {
-                // If query with duration fails with 401 or 404, retry immediately without duration
-                if (useDuration && (code == 401 || code == 404)) {
-                    return fetchFromBetterLyrics(
-                        cleanTitle = cleanTitle,
-                        artistToUse = artistToUse,
-                        query = query,
-                        useAlbum = useAlbum,
-                        useDuration = false
-                    )
-                }
-                return null
-            }
-
-            val bodyStr = body ?: return null
+            val bodyStr = client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return null
             val json = JSONObject(bodyStr)
 
             val ttml = json.optString("ttml")

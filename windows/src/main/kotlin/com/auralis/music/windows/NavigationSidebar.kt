@@ -1,12 +1,15 @@
 package com.auralis.music.windows
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.IconButton
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
@@ -22,9 +25,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.auralis.music.windows.player.FrostCorner
+import com.auralis.music.windows.player.winterDockFrost
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 internal enum class SidebarPage(private val englishLabel: String, val icon: ImageVector) {
     HOME("Home", Icons.Outlined.Home), LIBRARY("Library", Icons.Outlined.LibraryMusic),
@@ -38,10 +46,18 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
     shortcutScrollState: androidx.compose.foundation.ScrollState = rememberScrollState(), shortcuts: @Composable () -> Unit = {},
     modifier: Modifier = Modifier, contentBottomInset: androidx.compose.ui.unit.Dp = 0.dp) {
     val colours = MaterialTheme.colorScheme
+    val isDark = colours.surface.luminance() < 0.5f
     // The tint fills the whole panel (it wraps the Up Next card); only the content stops above the card.
-    Column(modifier.fillMaxSize().background(colours.surface).padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
+    Column(modifier.fillMaxSize().background(colours.surface)
+        .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_LEFT, strength = 0.85f, cornerRadius = 12.dp)
+        .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 12.dp + contentBottomInset)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (!collapsed) Text(desktopText("Auralis"), Modifier.weight(1f).padding(start = 12.dp), fontSize = 18.sp)
+            if (!collapsed) {
+                AuralisThemedWordmark(
+                    text = desktopText("Auralis"),
+                    modifier = Modifier.weight(1f).padding(start = 12.dp)
+                )
+            }
             IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
                 Icon(if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ChevronLeft,
                     if (collapsed) "Expand navigation" else "Collapse navigation")
@@ -59,7 +75,7 @@ internal fun NavigationSidebar(selected: SidebarPage?, collapsed: Boolean, onTog
             Spacer(Modifier.height(4.dp))
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(shortcutScrollState)) { shortcuts() }
+        Box(Modifier.weight(1f).fillMaxWidth().desktopVerticalScroll(shortcutScrollState)) { shortcuts() }
     }
 }
 
@@ -86,11 +102,25 @@ private fun NavigationSidebarItem(
         label = "navItemBg"
     )
 
-    val contentColor = when {
-        isSelected -> colours.onSurface
-        isHovered -> colours.onSurface
-        else -> colours.onSurfaceVariant
-    }
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> colours.onSurface
+            isHovered -> colours.onSurface
+            else -> colours.onSurfaceVariant
+        },
+        animationSpec = tween(150),
+        label = "navItemContent"
+    )
+    val accentHeight by animateDpAsState(
+        targetValue = if (isSelected) 16.dp else 0.dp,
+        animationSpec = tween(220, easing = DesktopDecelerateEasing),
+        label = "navItemIndicator"
+    )
+    val accentAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(160),
+        label = "navItemIndicatorAlpha"
+    )
 
     Row(
         modifier = modifier
@@ -100,10 +130,18 @@ private fun NavigationSidebarItem(
             .background(bgColor)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(accentHeight)
+                .graphicsLayer { alpha = accentAlpha }
+                .clip(RoundedCornerShape(50))
+                .background(colours.primary)
+        )
         Icon(
             imageVector = page.icon,
             contentDescription = page.label,
@@ -114,7 +152,10 @@ private fun NavigationSidebarItem(
             Text(
                 text = page.label,
                 color = contentColor,
-                fontSize = 14.sp
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

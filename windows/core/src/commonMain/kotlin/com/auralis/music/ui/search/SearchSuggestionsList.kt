@@ -1,8 +1,16 @@
 package com.auralis.music.ui.search
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,13 +32,18 @@ import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.i18n.Strings
 import com.auralis.music.ui.i18n.str
@@ -38,7 +51,7 @@ import com.auralis.music.ui.theme.LocalReducedMotion
 
 /**
  * What search shows before a search is submitted: while typing, up to three text suggestions
- * and the songs that already match; with an empty field, recent searches. Rows use [LocalSearchUi].
+ * and matching artists and songs; with an empty field, recent searches. Rows use [LocalSearchUi].
  */
 @Composable
 fun SearchSuggestionsList(
@@ -60,7 +73,9 @@ fun SearchSuggestionsList(
     onMenuClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
     /** Popups wrap their rows; the full search page still fills its viewport. */
-    fillAvailableHeight: Boolean = true
+    fillAvailableHeight: Boolean = true,
+    liveArtists: List<Artist> = emptyList(),
+    onOpenArtist: ((Artist) -> Unit)? = null
 ) {
     // The compact popup already animates its enclosing surface. A second placement
     // spring makes rows chase the resizing panel and feels like input lag.
@@ -76,14 +91,15 @@ fun SearchSuggestionsList(
                 items = suggestions.take(3),
                 key = { "sug_$it" }
             ) { suggestion ->
+                val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (animateItems) Modifier.animateItem() else Modifier)
-                        .clickable {
-                            onSearch(suggestion)
-                        }
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                        .suggestionHighlight(interaction)
+                        .hoverable(interaction)
+                        .clickable(interactionSource = interaction, indication = null) { onSearch(suggestion) }
+                        .padding(vertical = 6.dp, horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -100,6 +116,8 @@ fun SearchSuggestionsList(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -113,7 +131,28 @@ fun SearchSuggestionsList(
             }
         }
 
-        // 2. Direct Live Song Recommendations (Top Songs section right below text suggestions)
+        if (query.isNotBlank() && onOpenArtist != null) {
+            items(liveArtists, key = { "live_artist_${it.id}" }) { artist ->
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    Modifier.fillMaxWidth().suggestionHighlight(interaction).hoverable(interaction)
+                        .clickable(interactionSource = interaction, indication = null) { onOpenArtist(artist) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LocalSearchUi.current.artwork(artist.thumbnail, Modifier.size(40.dp), 20.dp, null)
+                    Column(Modifier.weight(1f)) {
+                        Text(artist.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(LocalSearchUi.current.strings.artist(), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        // Direct live song recommendations follow text and artist matches.
         if (query.isNotBlank() && liveSongs.isNotEmpty()) {
             item(key = "header_top_songs") {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -141,6 +180,7 @@ fun SearchSuggestionsList(
                         onTrackClick = onTrackClick,
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
+                        suggestionRow = true,
                         onMenuClick = { onMenuClick(track) }
                     )
                 }
@@ -206,6 +246,16 @@ fun SearchSuggestionsList(
             }
         }
     }
+}
+
+@Composable
+internal fun Modifier.suggestionHighlight(interaction: MutableInteractionSource): Modifier {
+    val hovered by interaction.collectIsHoveredAsState()
+    val fill by animateColorAsState(
+        MaterialTheme.colorScheme.onBackground.copy(alpha = if (hovered) .10f else 0f),
+        animationSpec = tween(if (LocalReducedMotion.current) 0 else 100)
+    )
+    return clip(RoundedCornerShape(10.dp)).background(fill)
 }
 
 /**

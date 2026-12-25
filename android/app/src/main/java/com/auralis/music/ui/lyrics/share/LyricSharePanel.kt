@@ -28,13 +28,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,9 +75,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.resolveAsTypeface
 import androidx.compose.ui.unit.IntOffset
@@ -92,9 +97,13 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.auralis.music.R
+import com.auralis.music.domain.model.LyricLine
+import com.auralis.music.domain.model.LyricsAnimationMode
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.i18n.str
+import com.auralis.music.ui.lyrics.renderers.SpicyBackingText
+import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.auralis.music.ui.theme.OutfitFontFamily
 import com.auralis.music.ui.theme.PlusJakartaSansFontFamily
 import kotlinx.coroutines.CancellationException
@@ -118,8 +127,9 @@ private val PanelColor = Color(0xFF1A1416)
 internal fun LyricSharePanel(
     visible: Boolean,
     track: Track?,
-    lines: List<String>,
+    lines: List<LyricLine>,
     liveClip: LiveLyricClip?,
+    spotifyId: String?,
     onDismiss: () -> Unit,
     onHeightChanged: (Int) -> Unit = {}
 ) {
@@ -130,10 +140,12 @@ internal fun LyricSharePanel(
     var shownTrack by remember { mutableStateOf(track) }
     var shownLines by remember { mutableStateOf(lines) }
     var shownClip by remember { mutableStateOf(liveClip) }
+    var shownSpotifyId by remember { mutableStateOf(spotifyId) }
     if (track != null && lines.isNotEmpty()) {
         shownTrack = track
         shownLines = lines
         shownClip = liveClip
+        shownSpotifyId = spotifyId
     }
 
     val latestOnHeightChanged by rememberUpdatedState(onHeightChanged)
@@ -169,6 +181,7 @@ internal fun LyricSharePanel(
                 track = sheetTrack,
                 lines = shownLines,
                 liveClip = shownClip,
+                spotifyId = shownSpotifyId,
                 bottomInset = navBottom,
                 onDismiss = onDismiss,
                 modifier = Modifier
@@ -179,11 +192,14 @@ internal fun LyricSharePanel(
     }
 }
 
+private enum class ExportAction { SAVE, SHARE }
+
 @Composable
 private fun SharePanelContent(
     track: Track,
-    lines: List<String>,
+    lines: List<LyricLine>,
     liveClip: LiveLyricClip?,
+    spotifyId: String?,
     bottomInset: androidx.compose.ui.unit.Dp,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -193,9 +209,17 @@ private fun SharePanelContent(
     val density = LocalDensity.current
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
+    val lyricAnimation = LyricsAnimationMode.fromDisplayName(LocalAppearanceSettings.current.lyricsAnimation)
+    val description = remember(lines) {
+        lines.joinToString("\n") { SpicyBackingText.displayText(it.text, it.isBackground) }
+    }
 
     val fontResolver = LocalFontFamilyResolver.current
     val lyricTypeface by remember(fontResolver) { fontResolver.resolveAsTypeface(OutfitFontFamily, FontWeight.SemiBold) }
+    val playerFont = MaterialTheme.typography.bodyLarge.fontFamily
+    val liveTypeface by remember(fontResolver, playerFont) {
+        fontResolver.resolveAsTypeface(playerFont, FontWeight.Bold)
+    }
     val titleTypeface by remember(fontResolver) { fontResolver.resolveAsTypeface(OutfitFontFamily, FontWeight.Bold) }
     val bodyTypeface by remember(fontResolver) { fontResolver.resolveAsTypeface(PlusJakartaSansFontFamily, FontWeight.Medium) }
 
@@ -219,6 +243,8 @@ private fun SharePanelContent(
         }
     }
 
+    var story by remember(track.id) { mutableStateOf(true) }
+
     fun render(): Bitmap = LyricCardRenderer.renderCard(
         context = context,
         trackTitle = track.title,
@@ -228,52 +254,107 @@ private fun SharePanelContent(
         blurredBackground = blurredArtwork,
         lyricTypeface = lyricTypeface,
         titleTypeface = titleTypeface,
-        bodyTypeface = bodyTypeface
+        bodyTypeface = bodyTypeface,
+        story = story
     )
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(lines, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) {
+    LaunchedEffect(lines, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface, story) {
         preview = withContext(Dispatchers.Default) { render() }
     }
 
-    var busy by remember { mutableStateOf(false) }
+    var activeAction by remember { mutableStateOf<ExportAction?>(null) }
+    val exporting = activeAction != null
     var useLive by remember(track.id) { mutableStateOf(false) }
-    val liveCard = remember(useLive, liveClip, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) {
-        liveClip?.takeIf { useLive }?.let { LiveLyricCard(it, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface) }
+    // Keep discovered options when switching back to Photo within the open sheet.
+    var openedLive by remember(track.id) { mutableStateOf(false) }
+    val backgrounds = if (openedLive && liveClip != null) rememberLiveLyricBackgrounds(track, spotifyId)
+        else LiveLyricBackgrounds()
+    var failedBackgrounds by remember(track.id) { mutableStateOf(emptySet<String>()) }
+    var chosenBackground by remember(track.id) { mutableStateOf<String?>(null) }
+    val coverBackground = backgrounds.cover?.takeUnless { it in failedBackgrounds }
+    val canvasBackground = backgrounds.canvas?.takeUnless { it in failedBackgrounds }
+    val selectedBackground = chosenBackground?.takeIf { it == coverBackground || it == canvasBackground }
+    val motionBackground = selectedBackground?.let { LiveLyricMotionBackground(it, it == coverBackground) }
+    val measurer = rememberTextMeasurer()
+    val lineSpacing = LocalAppearanceSettings.current.lyricsLineSpacing.coerceIn(1.1f, 1.6f)
+    fun liveRenderer(clip: LiveLyricClip) = LiveLyricCard(
+        clip, track, artwork, blurredArtwork, liveTypeface, titleTypeface, bodyTypeface, lyricAnimation, measurer, playerFont, lineSpacing,
+        androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_auralis_tour_logo)?.mutate(),
+        story = story
+    )
+    val liveCard = remember(useLive, story, liveClip, track, artwork, blurredArtwork, liveTypeface, titleTypeface, bodyTypeface, lyricAnimation, measurer, playerFont, lineSpacing) {
+        liveClip?.takeIf { useLive }?.let { liveRenderer(it) }
     }
 
-    fun exportLive(share: Boolean) {
-        val clip = liveClip ?: return
-        // A separate renderer owns the video thread's canvas and text layouts.
-        val exportCard = LiveLyricCard(clip, track, artwork, blurredArtwork, lyricTypeface, titleTypeface, bodyTypeface)
-        busy = true
+    fun launchExport(action: ExportAction, errorMessage: Int, export: suspend () -> Unit) {
+        if (activeAction != null) return
+        activeAction = action
         scope.launch {
+            try {
+                export()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("LyricSharePanel", "Could not export lyric card: ${e.javaClass.simpleName}")
+                Toast.makeText(context, str(errorMessage), Toast.LENGTH_SHORT).show()
+            } finally {
+                activeAction = null
+            }
+        }
+    }
+
+    fun exportLive(action: ExportAction) {
+        val clip = liveClip ?: return
+        launchExport(action, R.string.live_lyrics_export_failed) {
+            // A separate renderer owns the video thread's canvas and text layouts.
+            val exportCard = liveRenderer(clip)
             var video: java.io.File? = null
             var retainForShare = false
             try {
-                val file = LiveLyricVideo.export(context, track, exportCard)
+                val file = LiveLyricVideo.export(context, track, exportCard, motionBackground)
                 video = file
-                if (share) {
+                if (action == ExportAction.SHARE) {
                     LiveLyricVideo.share(context, file, track)
                     retainForShare = true
                 } else {
                     withContext(Dispatchers.IO) { LiveLyricVideo.saveToGallery(context, file) }
                     Toast.makeText(context, str(R.string.saved_to_gallery), Toast.LENGTH_SHORT).show()
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.w("LiveLyricVideo", "Could not export lyric video: ${e.javaClass.simpleName}")
-                Toast.makeText(context, str(R.string.live_lyrics_export_failed), Toast.LENGTH_SHORT).show()
             } finally {
                 if (!retainForShare) video?.delete()
-                busy = false
             }
         }
     }
-    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && !busy) exportLive(share = false)
+
+    fun exportPhoto(action: ExportAction) {
+        launchExport(action, R.string.failed_to_save_image) {
+            val card = withContext(Dispatchers.Default) { render() }
+            try {
+                if (action == ExportAction.SHARE) {
+                    withContext(Dispatchers.IO) {
+                        LyricCardRenderer.shareImage(context, card, track.title, track.artist)
+                    }
+                } else {
+                    val uri = withContext(Dispatchers.IO) {
+                        LyricCardRenderer.saveToGallery(context, card, track.title)
+                    }
+                    Toast.makeText(
+                        context,
+                        str(if (uri != null) R.string.saved_to_gallery else R.string.failed_to_save_image),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } finally {
+                card.recycle()
+            }
+        }
     }
+
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) exportLive(ExportAction.SAVE)
+    }
+    val exportEnabled = !exporting && (!useLive || liveCard != null)
 
     val dragOffset = remember { Animatable(0f) }
     val dismissThreshold = with(density) { 96.dp.toPx() }
@@ -322,8 +403,11 @@ private fun SharePanelContent(
             modifier = Modifier.fillMaxWidth().selectableGroup().padding(bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
-            ShareFormatTab(str(R.string.lyrics_share_photo), !useLive, !busy) { useLive = false }
-            ShareFormatTab(str(R.string.lyrics_share_live), useLive, !busy) { useLive = true }
+            ShareFormatTab(str(R.string.lyrics_share_photo), !useLive, !exporting) { useLive = false }
+            ShareFormatTab(str(R.string.lyrics_share_live), useLive, !exporting) {
+                useLive = true
+                openedLive = true
+            }
         }
 
         Box(
@@ -335,7 +419,10 @@ private fun SharePanelContent(
             val bmp = preview
             if (useLive) {
                 if (liveCard != null) {
-                    LiveCardPreview(liveCard, lines.joinToString("\n"))
+                    LiveCardPreview(liveCard, description, motionBackground) { failedUrl ->
+                        failedBackgrounds = failedBackgrounds + failedUrl
+                        if (chosenBackground == failedUrl) chosenBackground = null
+                    }
                 } else {
                     Text(
                         str(R.string.live_lyrics_needs_timing),
@@ -344,14 +431,23 @@ private fun SharePanelContent(
                     )
                 }
             } else if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = lines.joinToString("\n"),
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(bmp.width.toFloat() / bmp.height)
-                )
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val ratio = bmp.width.toFloat() / bmp.height
+                    val maxH = if (story) 244.dp else 280.dp
+                    val targetW = minOf(maxWidth, maxH * ratio)
+                    val targetH = targetW / ratio
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = description,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .size(width = targetW, height = targetH)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -363,7 +459,67 @@ private fun SharePanelContent(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        if (useLive && liveCard != null && (coverBackground != null || canvasBackground != null)) {
+            Row(
+                Modifier.fillMaxWidth().selectableGroup().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            ) {
+                ShareFormatTab(str(R.string.live_lyrics_static_cover), selectedBackground == null, !exporting, 10) {
+                    chosenBackground = null
+                }
+                coverBackground?.let { url ->
+                    ShareFormatTab(str(R.string.live_lyrics_animated_cover), selectedBackground == url, !exporting, 10) {
+                        chosenBackground = url
+                    }
+                }
+                canvasBackground?.let { url ->
+                    ShareFormatTab(str(R.string.live_lyrics_canvas), selectedBackground == url, !exporting, 10) {
+                        chosenBackground = url
+                    }
+                }
+            }
+        }
+
+        if (!useLive || liveCard != null) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White.copy(alpha = 0.09f))
+                    .clickable(enabled = !exporting && (useLive || preview != null)) {
+                        story = !story
+                    },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (story) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_instagram),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = str(if (story) R.string.lyrics_share_convert_to_card else R.string.lyrics_share_convert_to_story),
+                    color = Color.White,
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -374,34 +530,22 @@ private fun SharePanelContent(
                 icon = Icons.Outlined.FileDownload,
                 container = Color.White.copy(alpha = 0.09f),
                 content = accent,
-                busy = busy && useLive,
-                enabled = !busy && (!useLive || liveCard != null),
+                busy = activeAction == ExportAction.SAVE,
+                enabled = exportEnabled,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (busy) return@PanelButton
+                    if (activeAction != null) return@PanelButton
                     if (useLive) {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
                         ) {
                             storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         } else {
-                            exportLive(share = false)
+                            exportLive(ExportAction.SAVE)
                         }
                         return@PanelButton
                     }
-                    busy = true
-                    scope.launch {
-                        val uri = withContext(Dispatchers.IO) {
-                            val card = render()
-                            LyricCardRenderer.saveToGallery(context, card, track.title).also { card.recycle() }
-                        }
-                        busy = false
-                        Toast.makeText(
-                            context,
-                            str(if (uri != null) R.string.saved_to_gallery else R.string.failed_to_save_image),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    exportPhoto(ExportAction.SAVE)
                 }
             )
             PanelButton(
@@ -409,28 +553,14 @@ private fun SharePanelContent(
                 icon = Icons.Outlined.Share,
                 container = accent,
                 content = onAccent,
-                busy = busy,
-                enabled = !busy && (!useLive || liveCard != null),
+                busy = activeAction == ExportAction.SHARE,
+                enabled = exportEnabled,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (busy) return@PanelButton
                     if (useLive) {
-                        exportLive(share = true)
-                        return@PanelButton
-                    }
-                    busy = true
-                    scope.launch {
-                        val card = withContext(Dispatchers.Default) { render() }
-                        try {
-                            withContext(Dispatchers.IO) {
-                                LyricCardRenderer.shareImage(context, card, track.title, track.artist)
-                            }
-                        } catch (_: Exception) {
-                            Toast.makeText(context, str(R.string.failed_to_save_image), Toast.LENGTH_SHORT).show()
-                        } finally {
-                            card.recycle()
-                            busy = false
-                        }
+                        exportLive(ExportAction.SHARE)
+                    } else {
+                        exportPhoto(ExportAction.SHARE)
                     }
                 }
             )
@@ -439,7 +569,7 @@ private fun SharePanelContent(
 }
 
 @Composable
-private fun ShareFormatTab(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ShareFormatTab(label: String, selected: Boolean, enabled: Boolean, padding: Int = 22, onClick: () -> Unit) {
     Text(
         text = label,
         color = Color.White.copy(alpha = if (selected) 1f else .68f),
@@ -450,25 +580,43 @@ private fun ShareFormatTab(label: String, selected: Boolean, enabled: Boolean, o
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = if (selected) .15f else .06f))
             .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 8.dp)
+            .padding(horizontal = padding.dp, vertical = 8.dp)
     )
 }
 
 @Composable
-private fun LiveCardPreview(card: LiveLyricCard, description: String) {
-    val elapsed = remember(card) { mutableLongStateOf(0L) }
-    LaunchedEffect(card) {
+private fun LiveCardPreview(card: LiveLyricCard, description: String, background: LiveLyricMotionBackground?, onError: (String) -> Unit) {
+    var backgroundReady by remember(background) { mutableStateOf(false) }
+    val elapsed = remember(card, background, backgroundReady) { mutableLongStateOf(0L) }
+    LaunchedEffect(card, background, backgroundReady) {
         val startNs = withFrameNanos { it }
         while (true) {
             withFrameNanos { frameNs -> elapsed.longValue = ((frameNs - startNs) / 1_000_000L) % card.clip.durationMs }
         }
     }
-    Canvas(
-        Modifier.height(244.dp).aspectRatio(LiveLyricCard.WIDTH.toFloat() / LiveLyricCard.HEIGHT, matchHeightConstraintsFirst = true)
-            .clip(RoundedCornerShape(18.dp))
-            .semantics { contentDescription = description }
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
     ) {
-        card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height)
+        val ratio = card.width.toFloat() / card.height
+        val maxH = if (card.story) 244.dp else 280.dp
+        val targetW = minOf(maxWidth, maxH * ratio)
+        val targetH = targetW / ratio
+        Box(
+            Modifier
+                .size(width = targetW, height = targetH)
+                .clip(RoundedCornerShape(18.dp))
+                .semantics { contentDescription = description }
+        ) {
+            if (background != null) key(background) {
+                LiveLyricBackgroundPreview(background, Modifier.matchParentSize(),
+                    onReady = { backgroundReady = true }, onError = { onError(background.url) })
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                card.draw(drawContext.canvas.nativeCanvas, elapsed.longValue, size.width, size.height,
+                    background = background.takeIf { backgroundReady })
+            }
+        }
     }
 }
 

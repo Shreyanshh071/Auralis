@@ -36,7 +36,6 @@ fun ProfileSettingsView(
     onAudioQualityChange: (AudioQuality) -> Unit,
     onToggleGaplessPlayback: (Boolean) -> Unit,
     onToggleSkipSilence: (Boolean) -> Unit,
-    onToggleSpatialAudio: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onNavigateToAccount: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -70,17 +69,6 @@ fun ProfileSettingsView(
             subtitle = "${com.auralis.music.ui.i18n.UiLabels.of(settings.audioQuality.displayName)} • ${com.auralis.music.ui.i18n.UiLabels.of(settings.audioQuality.description)}",
             icon = Icons.Default.HighQuality,
             onClick = { showQualityDialog = true }
-        )
-
-        // ── 3. SPATIAL AUDIO SECTION ──
-        SettingsSectionHeader(title = str(R.string.spatial_audio), icon = Icons.Default.Headphones)
-
-        SettingsSwitchCard(
-            title = str(R.string.t_3d_spatial_soundstage),
-            subtitle = str(R.string.android_audio_virtualization_when_suppor),
-            icon = Icons.Default.SurroundSound,
-            isChecked = settings.spatialAudio,
-            onCheckedChange = onToggleSpatialAudio
         )
 
         // ── 4. PLAYBACK SECTION ──

@@ -2,6 +2,7 @@ package com.auralis.music
 
 import com.auralis.music.data.network.provider.BetterLyricsSource
 import com.auralis.music.data.network.provider.LyricsSearchQuery
+import com.auralis.music.data.parser.WordTiming
 import com.auralis.music.domain.lyrics.LyricsAlignmentEngine
 import com.auralis.music.domain.lyrics.MasterMatchStatus
 import com.auralis.music.domain.model.LyricLine
@@ -15,6 +16,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BetterLyricsVocalWindowTest {
@@ -81,6 +83,31 @@ class BetterLyricsVocalWindowTest {
             appliedOffsetMs = 980L
         )
         assertEquals(11_040L, LyricsAlignmentEngine.alignToPlayback(previouslyShifted, 227_000L).lines.first().time)
+    }
+
+    @Test
+    fun measuredDurationSurvivesAnAlbumMissOrLineOnlyResult() = runBlocking {
+        val wordTtml = """<tt><body><div><p begin="21.715s" end="31.134s"><span begin="21.715s" end="23.472s">First</span> <span begin="23.472s" end="31.134s">line</span></p></div></body></tt>"""
+        for (albumResponse in listOf(401 to "{}", 200 to org.json.JSONObject().put("ttml", ttml).toString())) {
+            val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val source = sourceWithResponses { url ->
+                if (url.contains("boidu.dev")) requests.add(url)
+                when {
+                    !url.contains("boidu.dev") -> 404 to "{}"
+                    url.contains("&al=") -> albumResponse
+                    url.contains("&d=293") -> 200 to org.json.JSONObject().put("ttml", wordTtml).toString()
+                    else -> 401 to "{}"
+                }
+            }
+            val found = source.search(LyricsSearchQuery(
+                title = "Remember Summer Days", artist = "Anri", album = "Timely!!",
+                durationSec = 0L, durationMs = 292_950L
+            ))
+            assertNotNull(found)
+            assertTrue(WordTiming.hasGenuineWordStarts(found!!.lyricsData.lines))
+            assertEquals(2, requests.size)
+            assertTrue(requests.all { it.contains("&d=293") })
+        }
     }
 
     private fun sourceWithResponses(response: (String) -> Pair<Int, String>): BetterLyricsSource {

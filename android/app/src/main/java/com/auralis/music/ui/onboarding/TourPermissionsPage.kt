@@ -45,7 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 internal enum class TourPermission(val title: String, val explanation: String) {
     NOTIFICATIONS("Stay in the loop", "Download progress and Auralis alerts in your notification shade."),
     MICROPHONE("Search with your voice", "For voice search and identifying songs. Not needed to play music."),
-    STORAGE("Save your downloads", "Allow saving songs and playlists to Downloads on this Android version.");
+    STORAGE("Save lyric cards", "Allow saving lyric cards to your gallery on this Android version.");
 
     fun runtimePermission(api: Int): String? = when (this) {
         NOTIFICATIONS -> if (api >= 33) Manifest.permission.POST_NOTIFICATIONS else null

@@ -10,7 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Queue saving and playlist ownership never decide whether autoplay can refill. */
 object AutoQueuePolicy {
     fun canExtend(settings: PlayerSettings, state: QueueState, guest: Boolean): Boolean =
-        settings.autoLoadMore && state.queue.isNotEmpty() && !guest
+        settings.autoLoadMore && state.allowAutoplay && state.queue.isNotEmpty() && !guest
 
     fun needsRefill(state: QueueState): Boolean = state.queue.size - state.currentIndex - 1 < 4
 }

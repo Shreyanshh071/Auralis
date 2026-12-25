@@ -1,5 +1,6 @@
 package com.auralis.music.windows.player
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.TextButton
@@ -32,7 +33,7 @@ val DesktopLyricsUi = LyricsUiPlatform(
     },
     shareSheet = { track, text, dismiss ->
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-        AlertDialog(onDismissRequest = dismiss, title = { Text(desktopText("Share lyrics")) },
+        DesktopAlertDialog(onDismissRequest = dismiss, title = { Text(desktopText("Share lyrics")) },
             text = { Text("$text\n\n${track.title} — ${track.artist}") },
             confirmButton = { TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString("$text\n\n${track.title} — ${track.artist}")); dismiss() }) { Text(desktopText("Copy text")) } },
             dismissButton = { TextButton(onClick = dismiss) { Text(desktopText("Cancel")) } })

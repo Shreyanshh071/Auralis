@@ -254,7 +254,7 @@ private data class SpicyGlow(val image: ImageBitmap, val topLeft: Offset)
 
 /** Recorded native layers can outlive the active-text branch by a frame. Keep the
  * latest image generations alive when a row switches between active and static. */
-private class SpicyImageLifetime {
+internal class SpicyImageLifetime {
     private val generations = ArrayDeque<List<ImageBitmap>>()
     fun retain(images: List<ImageBitmap>) {
         if (images.isEmpty()) return
@@ -263,10 +263,14 @@ private class SpicyImageLifetime {
     }
 }
 
-private class SpicySprings {
-    val scale = SpicySpring(.88f, .64f)
-    val lift = SpicySpring(1.45f, .4f)
-    val glow = SpicySpring(1.18f, .56f)
+internal class SpicySprings {
+    private val scale = SpicySpring(.88f, .64f)
+    private val lift = SpicySpring(1.45f, .4f)
+    private val glow = SpicySpring(1.18f, .56f)
+
+    fun sample(goal: SpicyWordPose, dt: Float, snap: Boolean = false): SpicyWordPose =
+        SpicyWordPose(scale.drive(goal.scale, dt, snap), lift.drive(goal.liftEm, dt, snap),
+            glow.drive(goal.glow, dt, snap))
 }
 
 private class SpicyClock {
@@ -300,7 +304,29 @@ fun SpicyLyricsLine(
     LaunchedEffect(motionActive) {
         if (motionActive) while (true) withFrameNanos { frameNanos = it }
     }
-    val groups = remember(line.text, words) {
+    val renderer = remember(layout, words, line.isBackground, density, direction) {
+        layout?.let { SpicyLineRenderer(line, words, it, imageLifetime) }
+    }
+    Text(line.text, style = style, color = Color.White.copy(alpha = SpicyLyricsMotion.UNSUNG_ALPHA),
+        overflow = TextOverflow.Visible, onTextLayout = { layout = it },
+        modifier = modifier.fillMaxWidth().drawWithContent {
+            // Read the clocks during drawing only. Keep the first layout frame dim.
+            if (renderer == null) drawContent()
+            else renderer.draw(this, positionMs.value, frameNanos)
+        })
+}
+
+/** One measured line and its spring state. Each playback or export owns its own instance. */
+internal class SpicyLineRenderer(
+    private val line: LyricLine,
+    words: List<LyricWord>?,
+    layout: TextLayoutResult,
+    imageLifetime: SpicyImageLifetime? = null
+) {
+    private val density = layout.layoutInput.density
+    private val direction = layout.layoutInput.layoutDirection
+    private val style = layout.layoutInput.style
+    private val groups = run {
         val displayed = SpicyBackingText.displayWords(line.text, words, line.isBackground)
         val spans = LyricsEngine.mapWordsToLineSpans(line.text, displayed?.flatMap { it.syllables ?: listOf(it) })
         // A source syllable is an animation unit, even inside a written word.
@@ -313,69 +339,64 @@ fun SpicyLyricsLine(
             if (start >= end) null else SpicyWord(start, end, listOf(TimedPart(span, start, end)))
         }
     }
-    val geometry = remember(layout, groups) {
-        layout?.let { measured ->
-            groups.flatMapIndexed { wordIndex, word ->
-                val first = measured.getLineForOffset(word.start)
-                val last = measured.getLineForOffset(word.end - 1)
-                (first..last).flatMap { row ->
-                    val from = maxOf(word.start, measured.getLineStart(row))
-                    val to = minOf(word.end, measured.getLineEnd(row, visibleEnd = true))
-                    if (from >= to) return@flatMap emptyList()
-                    val bounds = spicyRowBounds(measured, from, to, row)
-                    val rtl = measured.getBidiRunDirection(from) == ResolvedTextDirection.Rtl
-                    // Shape complex scripts as a complete word; splitting their glyphs breaks
-                    // conjuncts and joining. Letter emphasis is confined to simple Latin runs.
-                    val letters = line.text.substring(word.start, word.end)
-                    val emphasize = word.letters != null && first == last && !rtl &&
-                        style.fontStyle != androidx.compose.ui.text.font.FontStyle.Italic &&
-                        letters.all { it in ' '..'~' }
-                    if (emphasize) (from until to).map { offset ->
-                        SpicySlice(measured.getBoundingBox(offset), wordIndex, bounds, false,
-                            offset, offset + 1, row, offset - word.start)
-                    } else listOf(SpicySlice(bounds, wordIndex, bounds, rtl, from, to, row))
-                }
+    private val geometry = layout.let { measured ->
+        groups.flatMapIndexed { wordIndex, word ->
+            val first = measured.getLineForOffset(word.start)
+            val last = measured.getLineForOffset(word.end - 1)
+            (first..last).flatMap { row ->
+                val from = maxOf(word.start, measured.getLineStart(row))
+                val to = minOf(word.end, measured.getLineEnd(row, visibleEnd = true))
+                if (from >= to) return@flatMap emptyList()
+                val bounds = spicyRowBounds(measured, from, to, row)
+                val rtl = measured.getBidiRunDirection(from) == ResolvedTextDirection.Rtl
+                // Shape complex scripts as a complete word; splitting their glyphs breaks
+                // conjuncts and joining. Letter emphasis is confined to simple Latin runs.
+                val letters = line.text.substring(word.start, word.end)
+                val emphasize = word.letters != null && first == last && !rtl &&
+                    style.fontStyle != androidx.compose.ui.text.font.FontStyle.Italic &&
+                    letters.all { it in ' '..'~' }
+                if (emphasize) (from until to).map { offset ->
+                    SpicySlice(measured.getBoundingBox(offset), wordIndex, bounds, false,
+                        offset, offset + 1, row, offset - word.start)
+                } else listOf(SpicySlice(bounds, wordIndex, bounds, rtl, from, to, row))
             }
-        }.orEmpty()
+        }
     }
-    val inkMasks = remember(layout, geometry, style, density) {
+    private val inkMasks = run {
         val fontPx = with(density) { style.fontSize.toPx() }
         geometry.map { slice ->
             if (slice.letter >= 0) slice.bounds else {
-                        // Neighbours by position, not by strict separation: joined syllables'
-                        // glyph boxes overlap slightly, and skipping them let this mask reach
-                        // into the neighbour so its letters were drawn twice.
-                        val previous = geometry.filter { it !== slice && it.row == slice.row && it.bounds.center.x < slice.bounds.center.x }
-                            .maxOfOrNull { it.bounds.right }
-                        val next = geometry.filter { it !== slice && it.row == slice.row && it.bounds.center.x > slice.bounds.center.x }
-                            .minOfOrNull { it.bounds.left }
-                        Rect(previous?.let { (it + slice.bounds.left) / 2 } ?: (slice.bounds.left - fontPx * .2f),
-                            layout!!.getLineTop(slice.row),
-                            next?.let { (it + slice.bounds.right) / 2 } ?: (slice.bounds.right + fontPx * .2f),
-                            layout!!.getLineBottom(slice.row))
+                // Neighbours by position, not by strict separation: joined syllables'
+                // glyph boxes overlap slightly, and skipping them let this mask reach
+                // into the neighbour so its letters were drawn twice.
+                val previous = geometry.filter { it !== slice && it.row == slice.row && it.bounds.center.x < slice.bounds.center.x }
+                    .maxOfOrNull { it.bounds.right }
+                val next = geometry.filter { it !== slice && it.row == slice.row && it.bounds.center.x > slice.bounds.center.x }
+                    .minOfOrNull { it.bounds.left }
+                Rect(previous?.let { (it + slice.bounds.left) / 2 } ?: (slice.bounds.left - fontPx * .2f),
+                    layout.getLineTop(slice.row),
+                    next?.let { (it + slice.bounds.right) / 2 } ?: (slice.bounds.right + fontPx * .2f),
+                    layout.getLineBottom(slice.row))
             }
         }
     }
-    val raster = remember(layout, density, direction, groups) {
-        layout?.let { measured ->
-            val fontPx = with(density) { style.fontSize.toPx() }
-            val pad = (fontPx * .8f).toInt().coerceAtLeast(4)
-            val size = Size((measured.size.width + pad * 2).toFloat(), (measured.size.height + pad * 2).toFloat())
-            val bitmap = ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
-            CanvasDrawScope().draw(density, direction, Canvas(bitmap), size) {
-                drawText(measured, color = Color.White, topLeft = Offset(pad.toFloat(), pad.toFloat()))
-            }
-            imageLifetime.retain(listOf(bitmap))
-            bitmap to pad.toFloat()
+    private val raster = layout.let { measured ->
+        val fontPx = with(density) { style.fontSize.toPx() }
+        val pad = (fontPx * .8f).toInt().coerceAtLeast(4)
+        val size = Size((measured.size.width + pad * 2).toFloat(), (measured.size.height + pad * 2).toFloat())
+        val bitmap = ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+        CanvasDrawScope().draw(density, direction, Canvas(bitmap), size) {
+            drawText(measured, color = Color.White, topLeft = Offset(pad.toFloat(), pad.toFloat()))
         }
+        imageLifetime?.retain(listOf(bitmap))
+        bitmap to pad.toFloat()
     }
     // Spicy's text-shadow is 4 + 12 x glow px for letters and 4 + 2 x glow px for words at its
     // 56 px lyric size. Each glow is cut from the paragraph raster itself (as on desktop) and
     // blurred, so it always sits exactly on the drawn glyphs. Re-measuring a syllable on its own
     // misplaced it for complex scripts (a Devanagari syllable ghosted a row below its word).
-    val glows = remember(raster, geometry, inkMasks, density) {
-        val source = raster ?: return@remember emptyList<SpicyGlow?>()
-        val (paragraph, rasterPad) = source
+    private val glows = run {
+        val (paragraph, rasterPad) = raster
         val pixels = paragraph.asAndroidBitmap()
         val fontPx = with(density) { style.fontSize.toPx() }
         geometry.mapIndexed { index, slice ->
@@ -400,76 +421,77 @@ fun SpicyLyricsLine(
             if (crop !== pixels) crop.recycle()
             alpha.recycle()
             SpicyGlow(image.asImageBitmap(), Offset(left - rasterPad + shift[0], top - rasterPad + shift[1]))
-        }.also { values -> imageLifetime.retain(values.mapNotNull { it?.image }) }
+        }.also { values -> imageLifetime?.retain(values.mapNotNull { it?.image }) }
     }
-    val wordSprings = remember(groups) { groups.map { SpicySprings() } }
-    val letterSprings = remember(geometry) { geometry.map { SpicySprings() } }
-    val clock = remember(geometry) { SpicyClock() }
-    // onTextLayout supplies the mask for the following draw. Until it is available,
-    // drawContent must stay unsung: white text here flashed the entire new line.
-    // The cached raster above is explicitly white; its timed fills are unaffected.
-    Text(line.text, style = style, color = Color.White.copy(alpha = SpicyLyricsMotion.UNSUNG_ALPHA), overflow = TextOverflow.Visible,
-        onTextLayout = { layout = it }, modifier = modifier.fillMaxWidth().drawWithContent {
-            val images = raster
-            if (images == null || geometry.isEmpty()) { drawContent(); return@drawWithContent }
-            val (text, pad) = images
-            // The clock is read only in drawing: paragraph measurement and rasterization stay cached.
-            val now = positionMs.value
-            val frame = frameNanos
-            val step = SpicyFrameTiming.sample(clock.lastFrame, frame, clock.lastPosition, now)
-            val dt = step.seconds
-            val snap = step.reset
-            clock.lastFrame = frame
-            clock.lastPosition = now
-            val fontPx = style.fontSize.toPx()
-            val origin = Offset(-pad, -pad)
+    private val wordSprings = groups.map { SpicySprings() }
+    private val letterSprings = geometry.map { SpicySprings() }
+    private val clock = SpicyClock()
 
-            val wordPoses = groups.mapIndexed { index, word ->
-                val end = word.letters?.last()?.endMs ?: word.endMs
-                val goal = SpicyLyricsMotion.pose(word.startMs, end, now)
-                val springs = wordSprings[index]
-                SpicyWordPose(springs.scale.drive(goal.scale, dt, snap), springs.lift.drive(goal.liftEm, dt, snap),
-                    springs.glow.drive(if (word.letters != null) 0f else goal.glow, dt, snap))
+    fun draw(scope: DrawScope, now: Long, frame: Long, inactiveAlpha: Float? = null) = with(scope) {
+        val (text, pad) = raster
+        if (inactiveAlpha != null || geometry.isEmpty()) {
+            clock.lastFrame = -1L
+            val alpha = inactiveAlpha ?: if (line.words.isNullOrEmpty()) {
+                if (line.isBackground) 1f else .85f
+            } else SpicyLyricsMotion.UNSUNG_ALPHA
+            drawImage(text, Offset(-pad, -pad), alpha = alpha)
+            return@with
+        }
+        // The card's presentation clock wraps at the clip boundary, even for
+        // selections shorter than the player's threshold for detecting seeks.
+        if (frame < clock.lastFrame) clock.lastFrame = -1L
+        val step = SpicyFrameTiming.sample(clock.lastFrame, frame, clock.lastPosition, now)
+        val dt = step.seconds
+        val snap = step.reset
+        clock.lastFrame = frame
+        clock.lastPosition = now
+        val fontPx = style.fontSize.toPx()
+        val origin = Offset(-pad, -pad)
+
+        val wordPoses = groups.mapIndexed { index, word ->
+            val end = word.letters?.last()?.endMs ?: word.endMs
+            val goal = SpicyLyricsMotion.pose(word.startMs, end, now)
+            val springs = wordSprings[index]
+            springs.sample(if (word.letters != null) goal.copy(glow = 0f) else goal, dt, snap)
+        }
+        geometry.forEachIndexed { index, slice ->
+            val word = groups[slice.wordIndex]
+            val wordPose = wordPoses[slice.wordIndex]
+            val whole = slice.wordBounds
+            // Adjacent syllables scale from their shared written boundary, keeping
+            // the spelling joined while their own source intervals animate.
+            val joinedBefore = groups.getOrNull(slice.wordIndex - 1)?.end == word.start
+            val joinedAfter = groups.getOrNull(slice.wordIndex + 1)?.start == word.end
+            val pivot = when {
+                joinedBefore -> Offset(if (slice.rtl) whole.right else whole.left, whole.center.y)
+                joinedAfter -> Offset(if (slice.rtl) whole.left else whole.right, whole.center.y)
+                else -> whole.center
             }
-            geometry.forEachIndexed { index, slice ->
-                val word = groups[slice.wordIndex]
-                val wordPose = wordPoses[slice.wordIndex]
-                val whole = slice.wordBounds
-                // Adjacent syllables scale from their shared written boundary, keeping
-                // the spelling joined while their own source intervals animate.
-                val joinedBefore = groups.getOrNull(slice.wordIndex - 1)?.end == word.start
-                val joinedAfter = groups.getOrNull(slice.wordIndex + 1)?.start == word.end
-                val pivot = when {
-                    joinedBefore -> Offset(if (slice.rtl) whole.right else whole.left, whole.center.y)
-                    joinedAfter -> Offset(if (slice.rtl) whole.left else whole.right, whole.center.y)
-                    else -> whole.center
+            val letters = word.letters
+            val letterPose = if (slice.letter >= 0 && letters != null) {
+                val goal = SpicyLyricsMotion.letterPose(letters, slice.letter, now)
+                val springs = letterSprings[index]
+                springs.sample(goal, dt, snap)
+            } else null
+            val fill = if (letterPose != null && letters != null) SpicyLyricsMotion.letterFill(letters[slice.letter], now)
+                else -.2f + 1.2f * word.progress(now)
+            withTransform({
+                translate(top = wordPose.liftEm * fontPx)
+                scale(wordPose.scale, wordPose.scale, pivot = pivot)
+                if (letterPose != null) {
+                    translate(top = letterPose.liftEm * 2f * fontPx)
+                    scale(letterPose.scale, letterPose.scale, pivot = slice.bounds.center)
                 }
-                val letters = word.letters
-                val letterPose = if (slice.letter >= 0 && letters != null) {
-                    val goal = SpicyLyricsMotion.letterPose(letters, slice.letter, now)
-                    val springs = letterSprings[index]
-                    SpicyWordPose(springs.scale.drive(goal.scale, dt, snap), springs.lift.drive(goal.liftEm, dt, snap),
-                        springs.glow.drive(goal.glow, dt, snap))
-                } else null
-                val fill = if (letterPose != null && letters != null) SpicyLyricsMotion.letterFill(letters[slice.letter], now)
-                    else -.2f + 1.2f * word.progress(now)
-                withTransform({
-                    translate(top = wordPose.liftEm * fontPx)
-                    scale(wordPose.scale, wordPose.scale, pivot = pivot)
-                    if (letterPose != null) {
-                        translate(top = letterPose.liftEm * 2f * fontPx)
-                        scale(letterPose.scale, letterPose.scale, pivot = slice.bounds.center)
-                    }
-                }) {
-                    val glow = glows.getOrNull(index)
-                    val strength = if (letterPose != null) (letterPose.glow * 1.85f) else (wordPose.glow * .35f)
-                    if (glow != null && strength > .01f) drawImage(glow.image, glow.topLeft, alpha = strength.coerceAtMost(1f))
-                    val inkBounds = inkMasks[index]
-                    drawFill(text, origin, slice.bounds, fill, slice.rtl, fontPx, inkBounds,
-                        if (line.isBackground) 1f else .85f)
-                }
+            }) {
+                val glow = glows.getOrNull(index)
+                val strength = if (letterPose != null) (letterPose.glow * 1.85f) else (wordPose.glow * .35f)
+                if (glow != null && strength > .01f) drawImage(glow.image, glow.topLeft, alpha = strength.coerceAtMost(1f))
+                val inkBounds = inkMasks[index]
+                drawFill(text, origin, slice.bounds, fill, slice.rtl, fontPx, inkBounds,
+                    if (line.isBackground) 1f else .85f)
             }
-        })
+        }
+    }
 }
 
 /** Spicy's gradient: lit up to [fill] of the slice, then a fade over the next fifth of it. */

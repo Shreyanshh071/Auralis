@@ -2,11 +2,8 @@ package com.auralis.music.data.download
 
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
-import android.app.Activity
-import android.Manifest
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.work.*
@@ -18,7 +15,6 @@ import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 
 object PlaylistDownloadCoordinator {
-    const val LEGACY_STORAGE_PERMISSION_REQUEST = 104
     const val BACKEND_UIDT = "UIDT"
     const val BACKEND_WORK_MANAGER = "WORK_MANAGER"
     /** Stored status of a download the user paused. Not in the shared status enum, which Windows also uses. */
@@ -29,14 +25,10 @@ object PlaylistDownloadCoordinator {
     val jobs: StateFlow<Map<String, PlaylistDownloadJobEntity>> = _jobs.asStateFlow()
     @Volatile private var appContext: Context? = null
     private var observer: Job? = null
-    @Volatile private var pendingLegacyEnqueue: PendingEnqueue? = null
-    @Volatile private var pendingLegacyRetry: String? = null
     /** Jobs paused in this process: a stopping download's last write must not turn them back to downloading. */
     private val pausing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     internal fun isPausing(jobId: String) = jobId in pausing
-
-    private data class PendingEnqueue(val playlistId: String, val playlistName: String, val tracks: List<Track>)
 
     @Synchronized fun init(context: Context) {
         if (appContext != null) return
@@ -73,30 +65,21 @@ object PlaylistDownloadCoordinator {
         when {
             inProgress || alreadyDone -> {
                 onStarted()
-                startEnqueue(context, playlistId, playlistName, tracks)
+                enqueuePersisted(context, playlistId, playlistName, tracks)
             }
             askFirst -> DownloadMetadataPrompt.ask(context) { metadata ->
                 PlaylistDownloadMetadata.save(context, playlistId, metadata)
                 onStarted()
-                startEnqueue(context, playlistId, playlistName, tracks)
+                enqueuePersisted(context, playlistId, playlistName, tracks)
             }
             else -> scope.launch {
                 if (!PlaylistDownloadMetadata.contains(context, playlistId)) {
                     PlaylistDownloadMetadata.save(context, playlistId, DownloadMetadataDataStore(context).settingsFlow.first().choice)
                 }
-                startEnqueue(context, playlistId, playlistName, tracks)
+                enqueuePersisted(context, playlistId, playlistName, tracks)
                 withContext(Dispatchers.Main) { onStarted() }
             }
         }
-    }
-
-    private fun startEnqueue(context: Context, playlistId: String, playlistName: String, tracks: List<Track>) {
-        if (!hasLegacyStoragePermission(context)) {
-            pendingLegacyEnqueue = PendingEnqueue(playlistId, playlistName, tracks)
-            requestLegacyStoragePermission(context)
-            return
-        }
-        enqueuePersisted(context, playlistId, playlistName, tracks)
     }
 
     private fun enqueuePersisted(context: Context, playlistId: String, playlistName: String, tracks: List<Track>) {
@@ -127,11 +110,6 @@ object PlaylistDownloadCoordinator {
     fun retry(context: Context, jobId: String) {
         init(context)
         pausing.remove(jobId)
-        if (!hasLegacyStoragePermission(context)) {
-            pendingLegacyRetry = jobId
-            requestLegacyStoragePermission(context)
-            return
-        }
         scope.launch {
             val repository = PlaylistDownloadRepository(context)
             val old = repository.get(jobId) ?: return@launch
@@ -139,34 +117,6 @@ object PlaylistDownloadCoordinator {
                 backendForApi(Build.VERSION.SDK_INT))
             scheduleOrPersistFailure(context.applicationContext, repository, job)
         }
-    }
-
-    fun onLegacyStoragePermissionResult(activity: Activity, granted: Boolean) {
-        val enqueue = pendingLegacyEnqueue.also { pendingLegacyEnqueue = null }
-        val retryJobId = pendingLegacyRetry.also { pendingLegacyRetry = null }
-        if (!granted) {
-            android.widget.Toast.makeText(activity, "Storage permission is required to save playlists to Downloads", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
-        if (enqueue != null) enqueuePersisted(activity, enqueue.playlistId, enqueue.playlistName, enqueue.tracks)
-        if (retryJobId != null) retry(activity, retryJobId)
-    }
-
-    private fun hasLegacyStoragePermission(context: Context): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
-            androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-
-    private fun requestLegacyStoragePermission(context: Context) {
-        val activity = context as? Activity
-        if (activity == null) {
-            android.widget.Toast.makeText(context, "Open Auralis to allow saving playlists to Downloads", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
-        androidx.core.app.ActivityCompat.requestPermissions(
-            activity,
-            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            LEGACY_STORAGE_PERMISSION_REQUEST
-        )
     }
 
     fun cancel(context: Context, jobId: String) {
@@ -230,7 +180,10 @@ object PlaylistDownloadCoordinator {
             val paused = if (latest.status == PAUSED) latest else repository.markPaused(latest, repository.results(latest))
             context.getSystemService(android.app.NotificationManager::class.java).notify(
                 PlaylistDownloadNotifications.id(jobId),
-                PlaylistDownloadNotifications.paused(context, paused, repository.tracks(paused).size)
+                repository.tracks(paused).let { tracks ->
+                    val offlineIds = AuralisDownloadManager.downloadedTrackIds.value
+                    PlaylistDownloadNotifications.paused(context, paused, tracks.size, tracks.count { it.id in offlineIds })
+                }
             )
         }
     }
@@ -311,10 +264,10 @@ object PlaylistDownloadCoordinator {
         val files = PlaylistDownloadFiles(context)
         val jobs = repository.getAll()
         // No jobs at all can mean a wiped database, which is no reason to delete anyone's music.
-        if (jobs.isNotEmpty()) files.deleteAbandonedFolders(jobs.map { it.folderName })
+        if (jobs.isNotEmpty()) files.deleteAbandonedFolders(jobs.map { it.jobId })
         jobs.forEach { job ->
             if (job.status == PlaylistDownloadStatus.COMPLETE.name || job.status == PlaylistDownloadStatus.PARTIAL_FAILURE.name) {
-                files.pruneFolder(job.folderName, repository.results(job).mapNotNull { it.contentUri })
+                files.pruneFolder(job.jobId, repository.results(job).mapNotNull { it.contentUri })
             }
             if (job.status !in setOf(
                     PlaylistDownloadStatus.COMPLETE.name,
@@ -346,7 +299,7 @@ object PlaylistDownloadCoordinator {
             delay(250)
             val files = PlaylistDownloadFiles(context)
             repository.results(job).forEach { files.delete(it.contentUri) }
-            files.deleteFolder(job.folderName)
+            files.deletePlaylistCopies(job.jobId, job.folderName)
             // Also remove each track from the main DownloadStore only if no other
             // playlist job still has that track downloaded.
             val otherJobs = repository.getAll().filter { it.jobId != jobId }

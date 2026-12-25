@@ -65,3 +65,7 @@
 -keepattributes JavascriptInterface
 # Kuromoji dictionaries are loaded from resources under their original package paths.
 -keep class com.atilika.kuromoji.** { *; }
+
+# Sound Studio uses name-based JNI symbols for both native audio engines.
+-keep class com.auralis.music.studio.stage.StageNative { *; }
+-keep class com.auralis.music.studio.mixer.MixerNative { *; }

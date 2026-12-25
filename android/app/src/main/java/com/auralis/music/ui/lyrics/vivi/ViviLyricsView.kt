@@ -23,8 +23,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -107,8 +107,12 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -130,8 +134,11 @@ import com.auralis.music.domain.model.SyncType
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.i18n.str
 import com.auralis.music.ui.lyrics.LocalJapaneseRomanizationContext
+import com.auralis.music.ui.lyrics.LocalLyricsContainTranscription
+import com.auralis.music.ui.lyrics.showLyricSubtitle
 import com.auralis.music.ui.lyrics.LyricsCredits
 import com.auralis.music.ui.lyrics.LyricsIntervalIndicator
+import com.auralis.music.ui.lyrics.lyricsDotsAlignment
 import com.auralis.music.ui.lyrics.LyricsResyncButton
 import com.auralis.music.ui.theme.LocalAppearanceSettings
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -536,8 +543,9 @@ internal fun ViviLyricsView(
                             visible = isSynced && nearCurrent && effectivePlaybackPosition in (listItem.gapStartMs - 300L)..listItem.gapEndMs,
                             color = expressiveAccent,
                             isMetroLyrics = isMetro,
+                            horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
                             onSkip = { onSeekTo(listItem.gapEndMs) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                             )
                         }
                         is LyricsListItem.Line -> {
@@ -633,12 +641,14 @@ internal fun ViviLyricsView(
     }
 
     // Long-pressed lines open the docked share panel at once, as in the rest of the app.
+    val selectedSourceIndices = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.sourceIndex }
     com.auralis.music.ui.lyrics.share.LyricSharePanel(
+        spotifyId = lyrics.spotifyTrackId,
         visible = isSelectionModeActive,
         track = track,
-        lines = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        lines = selectedSourceIndices.mapNotNull { sourceLines.getOrNull(it)?.takeIf { line -> !line.isInstrumental && line.text.isNotBlank() } },
         liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
-            sourceLines, selectedIndices.mapNotNull { lines.getOrNull(it)?.sourceIndex },
+            sourceLines, selectedSourceIndices,
             isSynced, offsetMs, (track?.duration ?: 0L) * 1000L
         ),
         onDismiss = { selectedIndices = emptySet() }
@@ -705,13 +715,17 @@ private fun ViviListLine(
         .fillMaxWidth()
         .clip(RoundedCornerShape(8.dp))
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .background(if (isSelected && isSelectionModeActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent)
+        .background(
+            if (isSelectionModeActive && isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .30f)
+            else Color.Transparent
+        )
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         // Auralis's row spacing: the gap between lines comes from the list, not from the row.
         .padding(horizontal = 4.dp, vertical = if (item.isBackground) 1.dp else (3 * (lyricsLineSpacing / 1.3f).coerceIn(0.85f, 1.4f)).dp)
 
     val alpha by animateFloatAsState(
         targetValue = when {
-            !isSynced || (isSelectionModeActive && isSelected) -> 1f
+            !isSynced -> 1f
             isActiveByIndex || isActiveByTime -> 1f
             else -> 0.5f
         },
@@ -774,21 +788,30 @@ private fun ViviListLine(
             expressiveAccent.copy(alpha = if (item.isBackground) 0.5f else 0.7f)
         }
         val romanizedText by item.romanizedTextFlow.collectAsState()
-        val mainText = item.text
         val subText = romanizedText
-        val hasWordTimings = item.words?.isNotEmpty() == true
-        val words = item.words.orEmpty()
-
-        ViviWordLine(
-            style = style, item = item, index = index, lines = lines, isActiveLine = isActiveLine,
-            effectivePlaybackPosition = effectivePlaybackPosition, currentPlaybackPosition = currentPlaybackPosition,
-            currentLineTime = currentLineTime, lineColor = lineColor, lyricsTextSize = lyricsTextSize,
-            lyricsLineSpacing = lyricsLineSpacing, lyricsGlowEffect = lyricsGlowEffect,
-            hasActiveTranslations = hasActiveTranslations, agentAlignment = agentAlignment,
-            agentTextAlign = agentTextAlign, expressiveAccent = expressiveAccent
+        val hasAlignedReadings = ViviJapaneseLyricReadings(
+            item, item.text, { effectivePlaybackPosition },
+            isActiveLine && style != LyricsAnimationMode.NONE,
+            TextStyle(
+                fontSize = lyricsTextSize.sp,
+                fontWeight = FontWeight.Bold,
+                fontStyle = if (item.isBackground) FontStyle.Italic else FontStyle.Normal,
+                textAlign = agentTextAlign,
+                lineHeight = cappedLineHeight
+            ),
+            lineColor
         )
+        if (!hasAlignedReadings) {
+            ViviWordLine(
+                style = style, item = item, index = index, lines = lines, isActiveLine = isActiveLine,
+                effectivePlaybackPosition = effectivePlaybackPosition, currentPlaybackPosition = currentPlaybackPosition,
+                currentLineTime = currentLineTime, lineColor = lineColor, lyricsTextSize = lyricsTextSize,
+                lyricsLineSpacing = lyricsLineSpacing, lyricsGlowEffect = lyricsGlowEffect,
+                agentAlignment = agentAlignment, agentTextAlign = agentTextAlign, expressiveAccent = expressiveAccent
+            )
+        }
 
-        if (showRomanized) {
+        if (showRomanized && !hasAlignedReadings) {
             subText?.let { text ->
                 Text(
                     text = text,
@@ -801,14 +824,15 @@ private fun ViviListLine(
             }
         }
 
-        if (hasActiveTranslations && style != LyricsAnimationMode.APPLE_MUSIC_V2) {
+        if (hasActiveTranslations &&
+            showLyricSubtitle(showRomanized, hasAlignedReadings, LocalLyricsContainTranscription.current)) {
             val translatedText by item.translatedTextFlow.collectAsState()
             translatedText?.let { translated ->
                 Text(
                     text = translated,
                     fontSize = (lyricsTextSize * 0.7f).sp,
                     color = expressiveAccent.copy(alpha = 0.8f),
-                    textAlign = positionTextAlign,
+                    textAlign = agentTextAlign,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(top = 4.dp).fillMaxWidth(),
                     lineHeight = (lyricsTextSize * 0.7f * lyricsLineSpacing.coerceAtMost(1.3f)).sp
@@ -837,7 +861,6 @@ internal fun ViviWordLine(
     lyricsTextSize: Float,
     lyricsLineSpacing: Float,
     lyricsGlowEffect: Boolean,
-    hasActiveTranslations: Boolean,
     agentAlignment: Alignment.Horizontal,
     agentTextAlign: TextAlign,
     expressiveAccent: Color
@@ -984,20 +1007,6 @@ internal fun ViviWordLine(
                         if (wordIndex < wordData.size - 1) {
                             Text(text = " ", fontSize = lyricsTextSize.sp, letterSpacing = (-0.5).sp)
                         }
-                    }
-                }
-                if (hasActiveTranslations) {
-                    val translatedText by item.translatedTextFlow.collectAsState()
-                    translatedText?.let { translated ->
-                        Text(
-                            text = translated,
-                            fontSize = (lyricsTextSize * 0.7f).sp,
-                            color = expressiveAccent.copy(alpha = if (isActiveLine) 0.8f else 0.3f),
-                            textAlign = agentTextAlign,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth(),
-                            lineHeight = (lyricsTextSize * 0.7f * lyricsLineSpacing.coerceAtMost(1.3f)).sp
-                        )
                     }
                 }
             }

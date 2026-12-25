@@ -31,15 +31,8 @@ import kotlinx.coroutines.launch
 import androidx.media3.common.util.UnstableApi
 import com.auralis.music.data.datastore.AppearanceSettingsDataStore
 import com.auralis.music.ui.theme.effectiveForDrawing
-import com.auralis.music.data.datastore.SettingsDataStore
-import com.auralis.music.data.local.AuralisDatabase
-import com.auralis.music.data.network.InnerTubeClient
-import com.auralis.music.data.network.LyricsClient
-import com.auralis.music.data.network.SearchSuggestionsClient
-import com.auralis.music.data.network.SpotifyPlaylistImporter
-import com.auralis.music.data.network.CompleteYouTubePlaylistImporter as YouTubePlaylistImporter
+import com.auralis.music.ui.theme.shouldReduceEffects
 import com.discord.socialsdk.DiscordSocialSdkInit
-import com.auralis.music.data.repository.*
 import com.auralis.music.data.service.AuralisAudioPlayer
 import com.auralis.music.domain.auth.GoogleAccountSyncManager
 import com.auralis.music.domain.model.AppearanceSettings
@@ -63,7 +56,7 @@ class MainActivity : ComponentActivity() {
 
     private val launchTouchGate = com.auralis.music.ui.components.LaunchTouchGate()
     private var launchDrawingComplete by mutableStateOf(false)
-    private var launchOverlayRemoved by mutableStateOf(false)
+    private var launchHeaderRevealed by mutableStateOf(false)
     private var activeLaunchLogo: com.auralis.music.ui.components.LaunchLogoView? = null
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -111,7 +104,7 @@ class MainActivity : ComponentActivity() {
         // mean Android killed the process, in which case the launch animation is needed.
         val recreatingInProcess = savedInstanceState != null && lastNonConfigurationInstance != null
         launchDrawingComplete = recreatingInProcess
-        launchOverlayRemoved = recreatingInProcess
+        launchHeaderRevealed = recreatingInProcess
         if (!recreatingInProcess) showFastLaunch(waitForSystemSplash = savedInstanceState == null)
         else launchTouchGate.splashRemoved()
         DiscordSocialSdkInit.setEngineActivity(this)
@@ -122,8 +115,6 @@ class MainActivity : ComponentActivity() {
         // Optional notification access is explained and requested from the app tour.
 
         // Initialize Core Singletons / Repositories
-        val db = AuralisDatabase.getInstance(applicationContext)
-        val settingsDataStore = SettingsDataStore(applicationContext)
         val appearanceDataStore = AppearanceSettingsDataStore(applicationContext)
         // Apply the refresh rate before the first frame. Applied from Compose, it switched the
         // panel (90 -> 120 Hz) right after Home first drew, and that switch blanks the screen for
@@ -133,44 +124,14 @@ class MainActivity : ComponentActivity() {
                 kotlinx.coroutines.withTimeoutOrNull(150L) { appearanceDataStore.settingsFlow.first() }
             }
         }.getOrNull() ?: appearanceDataStore.getInitialSettings()
-        applyRefreshRate(startupAppearance.highRefreshRate)
+        val powerSaveMode = getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+        applyRefreshRate(startupAppearance.highRefreshRate && !startupAppearance.shouldReduceEffects(powerSaveMode))
         val audioPlayer = AuralisAudioPlayer.getInstance(applicationContext)
         com.auralis.music.data.service.ListeningTimeTracker.start(applicationContext)
 
-        val trackDao = db.trackDao()
-        val playlistDao = db.playlistDao()
-        val libraryDao = db.libraryDao()
-        val historyDao = db.historyDao()
-        val playCountDao = db.playCountDao()
-        val searchHistoryDao = db.searchHistoryDao()
-        val lyricsDao = db.lyricsDao()
-
-        val innerTubeClient = InnerTubeClient()
-        val suggestionsClient = SearchSuggestionsClient()
-        val lyricsClient = LyricsClient()
-        val youtubeImporter = YouTubePlaylistImporter()
-        val spotifyImporter = SpotifyPlaylistImporter()
-
-        com.auralis.music.data.network.ArtistPhotoProvider.init(applicationContext, innerTubeClient, libraryDao)
-
-        val libraryRepository = LibraryRepositoryImpl(trackDao, playlistDao, libraryDao)
-        val historyRepository = HistoryRepositoryImpl(trackDao, historyDao, playCountDao, db.playbackEventDao())
-        val statsRepository = com.auralis.music.data.repository.StatsRepositoryImpl(trackDao, db.playbackEventDao(), historyDao, playCountDao)
-        val settingsRepository = SettingsRepositoryImpl(settingsDataStore)
-        val searchRepository = com.auralis.music.data.repository.CatalogSearchRepository(SearchRepositoryImpl(innerTubeClient, suggestionsClient, com.auralis.music.data.repository.RoomSearchHistoryStore(searchHistoryDao)))
-        com.auralis.music.data.local.ImportedLyricsStore.init(applicationContext)
-        com.auralis.music.data.local.LyricsProviderChoices.init(java.io.File(filesDir, "lyrics-provider-choices"))
-        val lyricsRepository = LyricsRepositoryImpl(lyricsClient, lyricsDao, db.negativeLyricsDao())
-        com.auralis.music.data.download.DownloadMetadataExport.attachLyrics(lyricsRepository)
-
-        Log.d("AuralisPlayback", "[MainActivity] onCreate - connected to AuralisAudioPlayer (track=${audioPlayer.currentTrack.value?.title}, isPlaying=${audioPlayer.isPlaying.value})")
-
-        val googleAccountSyncManager = GoogleAccountSyncManager(
-            context = applicationContext,
-            libraryRepository = libraryRepository,
-            historyRepository = historyRepository,
-            searchRepository = searchRepository
-        )
+        val viewModelProvider = createAppViewModels(audioPlayer)
+        val googleAccountSyncManager = viewModelProvider.googleAccountSyncManager
+        val statsRepository = viewModelProvider.statsRepository
         // Defer cloud sync slightly past initial frame draw so DB/network doesn't contend with cold startup
         lifecycleScope.launch(Dispatchers.IO) {
             com.auralis.music.data.sync.StatsCloudSync.init(applicationContext, statsRepository)
@@ -210,14 +171,6 @@ class MainActivity : ComponentActivity() {
 
         // Restore local Home data while the native logo is drawing, rather than
         // starting the database/cache work only after Home's first empty frame.
-        val viewModelProvider = com.auralis.music.ui.viewmodel.AppViewModelProvider(
-            activity = this, historyRepository = historyRepository,
-            searchRepository = searchRepository, libraryRepository = libraryRepository,
-            statsRepository = statsRepository, settingsRepository = settingsRepository,
-            lyricsRepository = lyricsRepository, audioPlayer = audioPlayer,
-            innerTubeClient = innerTubeClient, googleAccountSyncManager = googleAccountSyncManager,
-            youtubeImporter = youtubeImporter, spotifyImporter = spotifyImporter
-        )
         val startupHome = viewModelProvider.getHomeViewModel()
 
         setContent {
@@ -248,10 +201,10 @@ class MainActivity : ComponentActivity() {
                 initial = com.auralis.music.domain.model.PrivacySettings()
             )
 
-            // Only when the setting really changes: re-applying the same rate after the first frame
-            // is what used to blank the screen at launch.
-            LaunchedEffect(appearanceSettings.highRefreshRate) {
-                applyRefreshRate(appearanceSettings.highRefreshRate)
+            // Apply the drawing profile without overwriting the saved appearance choices.
+            val drawingAppearance = appearanceSettings.effectiveForDrawing()
+            LaunchedEffect(drawingAppearance.highRefreshRate) {
+                applyRefreshRate(drawingAppearance.highRefreshRate)
             }
 
             // Secure Flag (Disable Screenshots / Recents Preview)
@@ -300,9 +253,6 @@ class MainActivity : ComponentActivity() {
             val isSongActive = currentTrack != null && hasActiveSongInSession
             val artworkPaletteForTheme = if (isSongActive) activeArtworkPalette else ArtworkPaletteCache.defaultPalette
 
-            // "Reduce effects" (Settings > Appearance > Performance & battery): what the app draws
-            // with. Saved choices are untouched; settings screens still read the store directly.
-            val drawingAppearance = appearanceSettings.effectiveForDrawing()
             AuralisTheme(
                 appearanceSettings = drawingAppearance,
                 artworkPalette = artworkPaletteForTheme
@@ -326,7 +276,10 @@ class MainActivity : ComponentActivity() {
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         androidx.compose.runtime.CompositionLocalProvider(
-                            com.auralis.music.ui.components.LocalLaunchContentVisible provides launchOverlayRemoved
+                            com.auralis.music.ui.components.LocalLaunchHeaderTarget provides
+                                if (launchHeaderRevealed) null else activeLaunchLogo?.let { it::locateHeader },
+                            com.auralis.music.ui.components.LocalLaunchHeaderPresented provides
+                                if (launchHeaderRevealed) activeLaunchLogo?.let { it::headerPresented } else null
                         ) {
                         AuralisApp(
                             viewModelProvider = viewModelProvider,
@@ -409,16 +362,6 @@ class MainActivity : ComponentActivity() {
         const val NOTIFICATION_PERMISSION_REQUEST = 4102
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == com.auralis.music.data.download.PlaylistDownloadCoordinator.LEGACY_STORAGE_PERMISSION_REQUEST) {
-            com.auralis.music.data.download.PlaylistDownloadCoordinator.onLegacyStoragePermissionResult(
-                this,
-                grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
-            )
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         com.auralis.music.data.connect.AuralisConnect.refresh()
@@ -493,10 +436,12 @@ class MainActivity : ComponentActivity() {
         // Keep one fixed icon size across the system/app splash handoff. Android's
         // starting-window icon surface can otherwise resize when handed to the activity.
         val launchLogo = com.auralis.music.ui.components.LaunchLogoView(
-            this, onDrawingComplete = { launchDrawingComplete = true }
+            this,
+            onDrawingComplete = { launchDrawingComplete = true },
+            onHeaderHandoff = { launchHeaderRevealed = true }
         ) {
             launchDrawingComplete = true
-            launchOverlayRemoved = true
+            launchHeaderRevealed = true
             activeLaunchLogo = null
             launchTouchGate.splashRemoved()
             Log.d("AuralisStartup", "Home revealed ${android.os.SystemClock.uptimeMillis() - startMs}ms after launch setup")

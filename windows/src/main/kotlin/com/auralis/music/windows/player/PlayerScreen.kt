@@ -8,13 +8,15 @@ import com.kyant.backdrop.Backdrop
 import com.auralis.music.ui.i18n.desktopText
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.AnimatedContent
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
@@ -22,11 +24,11 @@ import com.auralis.music.ui.components.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,14 +42,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.selection.selectable
+import com.auralis.music.ui.components.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -55,18 +57,19 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.auralis.music.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -74,7 +77,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -90,14 +92,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import coil3.compose.AsyncImage
 import com.auralis.music.desktop.lyrics.DesktopLyricsController
 import com.auralis.music.desktop.playback.DesktopPlaybackController
 import com.auralis.music.desktop.playback.VlcAudioPlayer
@@ -106,10 +106,13 @@ import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.getHighResArtworkUrl
 import com.auralis.music.ui.lyrics.ExperimentalLyricsView
 import com.auralis.music.ui.lyrics.LocalLyricsUi
-import com.auralis.music.ui.player.ClassicPauseGlyph
-import com.auralis.music.ui.player.ClassicPlayGlyph
+import com.auralis.music.ui.player.MorphingPlayPauseGlyph
+import com.auralis.music.ui.components.MorphingOptionsGlyph
+import com.auralis.music.ui.components.glidingTabIndicator
 import com.auralis.music.ui.player.ClassicSkipGlyph
+import com.auralis.music.windows.transitionGpuCache
 import com.auralis.music.ui.theme.LocalAppearanceSettings
+import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.windows.search.DesktopArtwork
 
 /**
@@ -128,6 +131,8 @@ internal fun PlayerScreen(
     stageChoice: StagePlaybackChoice,
     playerVisible: Boolean,
     drawControls: Boolean,
+    transitionActive: Boolean = false,
+    entranceProgress: () -> Float = { 1f },
     queueSongMenu: @Composable (Track, (() -> Unit)?, () -> Unit) -> Unit,
     onOpenArtist: (com.auralis.music.domain.model.Artist) -> Unit = {},
     onOpenAlbum: (com.auralis.music.domain.model.PlaylistResult) -> Unit = {}
@@ -195,10 +200,13 @@ internal fun PlayerScreen(
         val stageOpacity = stageTransition.animateFloat(transitionSpec = { fade }, label = "Canvas opacity") {
             if (it) 1f else 0f
         }
+        val freezePlayer = transitionActive && drawControls && stageTransition.currentState == stageTransition.targetState
+        val bgCacheKey = listOf(track?.id, artworkUrl, appearance.playerBackgroundStyle, stageVisible, canvasReady, motionAura.texture.value, preferenceRevision)
         if (stageVisible && playerVisible) {
             CanvasIntro(playback)
         }
-        Box(Modifier.fillMaxSize().then(if (track != null || resyncSource.users.intValue > 0)
+        Box(Modifier.fillMaxSize().transitionGpuCache(active = freezePlayer, invalidationKey = bgCacheKey)
+            .then(if (track != null || resyncSource.users.intValue > 0)
             Modifier.layerBackdrop(glassBackdrop) else Modifier)) {
             if (!stageTransition.currentState || !stageTransition.targetState) {
                 val backgroundArtwork = if (appearance.playerBackgroundStyle.equals("Dynamic", ignoreCase = true))
@@ -224,25 +232,55 @@ internal fun PlayerScreen(
         }
 
         if (drawControls) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 32.dp)) {
+            val queueCacheKey = listOf(queue.index, queue.tracks.getOrNull(queue.index - 1)?.id,
+                queue.tracks.getOrNull(queue.index + 1)?.id, bgCacheKey)
+            QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                .transitionGpuCache(active = freezePlayer, invalidationKey = queueCacheKey, bleed = 12.dp),
+                backdrop = glassBackdrop)
+        }
+        val contentBottomInset = if (queue.showPreviews) 96.dp else 32.dp
+        // NEXT sits on the other side, so only PREV needs space below the playback area.
+        val playbackBottomInset by animateDpAsState(
+            targetValue = if (queue.hasPreviousPreview) 96.dp else 32.dp,
+            animationSpec = if (LocalReducedMotion.current) snap() else tween(420, easing = FastOutSlowInEasing),
+            label = "Player position above previous track"
+        )
+        // Keep the lyrics footer close to the edge while clearing the 77.dp queue pills.
+        val lyricsBottomInset = if (queue.showPreviews) 88.dp else 8.dp
+        BoxWithConstraints(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 32.dp)) {
             val wide = maxWidth > 900.dp && prefs.bool("stagePlayer",true)
             val leftWidth = if (wide) maxWidth * 0.44f else maxWidth
             // Spicy Lyrics' layout: the cover with room around it, the seek bar under it, then
             // the title block; playback controls and volume appear on the cover while hovered.
-            val coverSize = minOf(leftWidth - 24.dp, maxHeight - 180.dp, 640.dp).coerceAtLeast(160.dp)
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+            val coverSize = minOf(leftWidth - 24.dp, maxHeight - playbackBottomInset - 180.dp, 640.dp)
+                .coerceAtLeast(160.dp)
+            val contentCacheKey = listOf(
+                bgCacheKey, panel, queue.showPreviews, queue.hasPreviousPreview, lyricsState.lyrics != null, lyricsState.isLoading,
+                appearance.lyricsAnimation, appearance.lyricsTextSize, appearance.standardLyricsBlur,
+                wide, canvasStage, prefs.bool("tabbedPlayer", true)
+            )
+            Row(Modifier.fillMaxSize().graphicsLayer {
+                // Let only the contents overshoot. The window edges and drag handle stay fixed.
+                val lift = playerContentLift(entranceProgress())
+                translationY = -lift * 220.dp.toPx()
+                scaleX = 1f + lift * .48f
+                scaleY = scaleX
+            }.transitionGpuCache(active = freezePlayer, invalidationKey = contentCacheKey, bleed = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxHeight()
                         .then(if (wide) Modifier.width(leftWidth) else Modifier.weight(1f))
+                        .padding(bottom = playbackBottomInset)
                 ) {
                     // Keep the tile solid for the start of the dissolve, while the stage underneath fills in.
                     stageTransition.AnimatedVisibility(visible = { !it }, enter = fadeIn(fade),
                         exit = fadeOut(tween(500, delayMillis = 120, easing = FastOutSlowInEasing))) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.offset(y = 12.dp).layerBackdrop(seekArtwork)) {
+                            Box(Modifier.offset(y = 12.dp)) {
                                 CoverWithControls(
+                                    artworkBackdrop = seekArtwork,
                                     playback = playback,
                                     track = track,
                                     artworkUrl = artworkUrl,
@@ -278,25 +316,32 @@ internal fun PlayerScreen(
                             Modifier.fillMaxSize().padding(bottom = 48.dp), onOpenArtist, onOpenAlbum)
                     }
                 }
-                if (wide) {
+                val tabbed = prefs.bool("tabbedPlayer", true)
+                // Keep the lyrics layout ready, but dispose queue menus on dismissal.
+                if (wide && (drawControls || (tabbed && panel == PlayerPanel.LYRICS))) {
                     Column(Modifier.weight(0.58f).fillMaxHeight()) {
-                        if(prefs.bool("tabbedPlayer",true)) PlayerPanelTabs(panel, onSelect = onPanelChange)
+                        if (tabbed) PlayerPanelTabs(panel, onSelect = onPanelChange)
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if(!prefs.bool("tabbedPlayer",true)) Column(Modifier.fillMaxSize()) {
-                                Box(Modifier.weight(.65f)) {LyricsPanel(playback,lyrics)}
-                                HorizontalDivider()
-                                Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
-                            } else AnimatedContent(
-                                targetState = panel,
-                                modifier = Modifier.fillMaxSize(),
-                                transitionSpec = { fadeIn(tween(145)) togetherWith fadeOut(tween(95)) },
-                                label = "Player panel"
+                            if (!tabbed) {
+                                Column(Modifier.fillMaxSize().padding(bottom = contentBottomInset)) {
+                                    Box(Modifier.weight(.65f)) { LyricsPanel(playback, lyrics, bottomInset = 0.dp) }
+                                    HorizontalDivider()
+                                    Box(Modifier.weight(.35f)) { QueueView(playback, songMenu = queueSongMenu) }
+                                }
+                            } else PageHost(
+                                target = panel,
+                                motion = { _, _ -> PageMotion.Switch },
+                                reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                                modifier = Modifier.fillMaxSize()
                             ) { visiblePanel ->
                                 when (visiblePanel) {
-                                    PlayerPanel.LYRICS -> LyricsPanel(playback, lyrics)
-                                    PlayerPanel.QUEUE -> QueueView(playback, Modifier.padding(horizontal = 16.dp),
-                                        animateEntrance = true, songMenu = queueSongMenu)
+                                    PlayerPanel.LYRICS -> LyricsPanel(
+                                        playback, lyrics, bottomInset = lyricsBottomInset
+                                    )
+                                    PlayerPanel.QUEUE -> QueueView(playback,
+                                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = contentBottomInset),
+                                        animateEntrance = false, songMenu = queueSongMenu)
                                 }
                             }
                         }
@@ -305,17 +350,54 @@ internal fun PlayerScreen(
             }
         }
 
+        if (drawControls) {
+        val chromeCacheKey = listOf(bgCacheKey, canvasStage, canvasPrefs.spotifyCanvas, playerVisible)
+        Box(Modifier.fillMaxSize().transitionGpuCache(active = freezePlayer, invalidationKey = chromeCacheKey)) {
+        // Gesture handling lives outside the moving layer so the pointer stays in window coordinates.
+        Box(
+            Modifier.align(Alignment.TopCenter).size(PlayerHandleWidth, PlayerHandleHeight)
+                .then(if (playerVisible) Modifier.pointerHoverIcon(PlayerGrabCursor) else Modifier),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(Modifier.padding(top = 8.dp).size(36.dp, 4.dp)
+                .background(Color.White.copy(alpha = .32f), RoundedCornerShape(2.dp)))
+        }
+
         IconButton(onClick = onClose, modifier = Modifier.padding(12.dp).align(Alignment.TopStart)) {
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = desktopText("Close player"), tint = Color.White, modifier = Modifier.size(32.dp))
         }
-        Row(Modifier.padding(12.dp).align(Alignment.TopEnd)) {
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd)
+                .padding(12.dp)
+                .frostedPlayerPill(glassBackdrop)
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (track != null) key(track.id) {
+                var options by remember { mutableStateOf(false) }
+                IconButton(onClick = { options = true }) {
+                    MorphingOptionsGlyph(options, desktopText(if (options) "Close song options" else "Song options"),
+                        Modifier.size(24.dp), Color.White)
+                }
+                com.auralis.music.windows.AnimatedModalSlot(options) { visible, finished ->
+                    CompositionLocalProvider(com.auralis.music.ui.components.LocalOptionsSheetHost provides { dismiss, content ->
+                        com.auralis.music.windows.library.OptionsMenuPopup(
+                            onDismiss = dismiss, visible = visible, onExitComplete = finished, content = content
+                        )
+                    }) {
+                        queueSongMenu(track, null) { options = false }
+                    }
+                }
+                PlaybackStatsButton(playback, track.id, Color.White)
+            }
             if (canvasStage && track != null && canvasPrefs.spotifyCanvas) {
                 val stageVideo = stageChoice.current(canvasPrefs, songVisual)
                 SongVisualMenu(track, songVisual, spotifyCanvasId, canvasPrefs, stageVideo, playerVisible)
             }
             IconButton(onClick = onImmersive) {
-                Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White, modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.Fullscreen, contentDescription = desktopText("Immersive mode"), tint = Color.White)
             }
+        }
         }
         }
     }
@@ -342,7 +424,7 @@ private fun SongVisualMenu(
     }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = desktopText("Visual for this song"), tint = Color.White)
+            Icon(Icons.Rounded.Movie, contentDescription = desktopText("Visual for this song"), tint = Color.White)
         }
         // The same liquid-glass menu as the rest of the app (Device Sync's popup, the account menu).
         com.auralis.music.windows.GlassDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -482,8 +564,11 @@ enum class PlayerPanel(val label: String) { LYRICS("Lyrics"), QUEUE("Queue") }
 @Composable
 internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier.padding(horizontal = 12.dp).selectableGroup()
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        modifier = modifier.padding(horizontal = 12.dp).width(IntrinsicSize.Max)
+            .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .05f))
+            .padding(4.dp).selectableGroup().glidingTabIndicator(
+                selected.ordinal, PlayerPanel.entries.size, Color.White.copy(alpha = .17f))
     ) {
         PlayerPanel.entries.forEach { item ->
             val isSelected = item == selected
@@ -491,8 +576,10 @@ internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> U
             val hovered by interactions.collectIsHoveredAsState()
             val focused by interactions.collectIsFocusedAsState()
             val emphasis by androidx.compose.animation.core.animateFloatAsState(
-                if (isSelected) 1f else 0f, tween(180), label = "playerPanelSelection")
-            Box(Modifier.height(48.dp)
+                if (isSelected) 1f else 0f,
+                tween(if (com.auralis.music.ui.theme.LocalReducedMotion.current) 0 else 180),
+                label = "playerPanelSelection")
+            Box(Modifier.weight(1f).height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White.copy(alpha = if (focused) .09f else if (hovered) .05f else 0f))
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -507,9 +594,6 @@ internal fun PlayerPanelTabs(selected: PlayerPanel, onSelect: (PlayerPanel) -> U
                     color = Color.White.copy(alpha = .54f + .46f * emphasis),
                     modifier = Modifier.align(Alignment.Center)
                 )
-                Box(Modifier.align(Alignment.BottomCenter).size(width = 24.dp, height = 2.dp)
-                    .graphicsLayer { alpha = emphasis; scaleX = .65f + .35f * emphasis }
-                    .background(Color.White.copy(alpha = .9f), RoundedCornerShape(1.dp)))
             }
         }
     }
@@ -566,8 +650,13 @@ internal fun LyricsPanel(
     playback: DesktopPlaybackController,
     lyrics: DesktopLyricsController,
     showCredits: Boolean = true,
-    textScale: Float = 1f
+    textScale: Float = 1f,
+    bottomInset: Dp = 12.dp
 ) {
+    if (com.auralis.music.windows.dev.PerfFlags.off("lyrics")) {
+        Box(Modifier.fillMaxSize())
+        return
+    }
     val playerAppearance = rememberPlayerLyricsAppearance()
     val appearance = playerAppearance.copy(lyricsTextSize = playerAppearance.lyricsTextSize * textScale)
     val state by lyrics.state.collectAsState()
@@ -603,7 +692,8 @@ internal fun LyricsPanel(
                 lyricsClockSource = playback.clock,
                 track = queue.current,
                 modifier = Modifier.fillMaxSize(),
-                showCredits = showCredits
+                showCredits = showCredits,
+                bottomInset = bottomInset
             )
         }
     }
@@ -617,8 +707,8 @@ private fun PlayerSeekBar(
     val state by playback.state.collectAsState()
     val remote by playback.connectRemote.collectAsState()
     val playing = remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING)
-    // The same per-frame clock as the lyrics, so the bar glides instead of jumping ~4 times a second.
-    val position by com.auralis.music.ui.lyrics.rememberLyricsClock(
+    // The same per-frame clock as the lyrics, read in Draw/1Hz timestamp leaves so PlayerSeekBar doesn't recompose at 144Hz.
+    val positionState = com.auralis.music.ui.lyrics.rememberLyricsClock(
         source = playback.clock,
         enabled = playing,
         fallbackPositionMs = rememberShownPosition(playback, remote)
@@ -626,21 +716,24 @@ private fun PlayerSeekBar(
     val queue by playback.queue.collectAsState()
     val duration = remote?.durationMs?.takeIf { it > 0 } ?: length.takeIf { it > 0 } ?: ((queue.current?.duration ?: 0L) * 1000L)
     var dragFraction by remember(queue.current?.id) { mutableStateOf<Float?>(null) }
-    val fraction = dragFraction ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val shown = dragFraction?.let { (it * duration).toLong() } ?: position
+    val fractionProvider: () -> Float = remember(positionState, dragFraction, duration) {
+        {
+            dragFraction ?: if (duration > 0) (positionState.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        }
+    }
     val updateSeek: (Float) -> Unit = { if (duration > 0) dragFraction = it }
     val finishSeek: () -> Unit = {
         dragFraction?.let { playback.seekTo((it * duration).toLong()) }
         dragFraction = null
     }
     val seekTrack: @Composable (Modifier) -> Unit = { trackModifier ->
-        GlassSeekTrack(fraction, dragFraction, duration, backdrop, compact, updateSeek, finishSeek, trackModifier)
+        GlassSeekTrack(0f, dragFraction, duration, backdrop, compact, updateSeek, finishSeek, trackModifier, fractionProvider)
     }
     if (compact) {
         Column(modifier) {
             seekTrack(Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                PlayerTime(shown, 10)
+                PlayerElapsedTime(positionState, dragFraction, duration, fontSize = 10)
                 PlayerTime(duration, 10)
             }
         }
@@ -651,11 +744,42 @@ private fun PlayerSeekBar(
         val timestampWidthPx = rememberTextMeasurer().measure(durationText, style = timestampStyle).size.width
         val timestampWidth = with(LocalDensity.current) { timestampWidthPx.toDp() }
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            Text(playerTimeText(shown), modifier = Modifier.width(timestampWidth),
-                style = timestampStyle, color = timestampColor, maxLines = 1, softWrap = false)
+            PlayerElapsedTime(
+                positionState = positionState,
+                dragFraction = dragFraction,
+                duration = duration,
+                modifier = Modifier.width(timestampWidth),
+                style = timestampStyle,
+                color = timestampColor
+            )
             seekTrack(Modifier.weight(1f).padding(horizontal = 12.dp))
             Text(durationText, style = timestampStyle, color = timestampColor, maxLines = 1, softWrap = false)
         }
+    }
+}
+
+@Composable
+private fun PlayerElapsedTime(
+    positionState: androidx.compose.runtime.State<Long>,
+    dragFraction: Float?,
+    duration: Long,
+    fontSize: Int = 17,
+    modifier: Modifier = Modifier,
+    style: androidx.compose.ui.text.TextStyle? = null,
+    color: Color = Color.White.copy(alpha = .8f)
+) {
+    // Recompose only once per whole second rather than on every 144 Hz clock tick.
+    val seconds by remember(positionState, dragFraction, duration) {
+        derivedStateOf {
+            val ms = dragFraction?.let { (it * duration).toLong() } ?: positionState.value
+            (ms / 1000L).coerceAtLeast(0L)
+        }
+    }
+    val text = remember(seconds) { "%d:%02d".format(seconds / 60, seconds % 60) }
+    if (style != null) {
+        Text(text, modifier = modifier, style = style, color = color, maxLines = 1, softWrap = false)
+    } else {
+        Text(text, modifier = modifier, fontSize = fontSize.sp, color = color)
     }
 }
 
@@ -707,9 +831,9 @@ private fun PlayerTransport(
             ClassicSkipGlyph(forward = false, color = Color.White, modifier = Modifier.size(width = 46.dp * scale, height = 28.dp * scale))
         }
         IconButton(onClick = playback::togglePlayPause, modifier = Modifier.size(64.dp * scale)) {
-            if (remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING || state == VlcAudioPlayer.State.BUFFERING))
-                ClassicPauseGlyph(color = Color.White, modifier = Modifier.size(width = 34.dp * scale, height = 40.dp * scale))
-            else ClassicPlayGlyph(color = Color.White, modifier = Modifier.size(width = 36.dp * scale, height = 42.dp * scale))
+            MorphingPlayPauseGlyph(
+                playing = remote?.playing ?: (state == VlcAudioPlayer.State.PLAYING || state == VlcAudioPlayer.State.BUFFERING),
+                color = Color.White, modifier = Modifier.size(width = 36.dp * scale, height = 42.dp * scale))
         }
         IconButton(onClick = playback::next, enabled = queue.hasNext, modifier = Modifier.size(56.dp * scale)) {
             ClassicSkipGlyph(forward = true, color = Color.White.copy(alpha = if (queue.hasNext) 1f else .4f),
@@ -717,7 +841,7 @@ private fun PlayerTransport(
         }
         IconButton(onClick = playback::cycleRepeatMode, enabled = !roomActive,
             modifier = if (compact) Modifier.size(28.dp) else Modifier) {
-            Icon(if (repeat == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            com.auralis.music.ui.components.SoftSwapIcon(if (repeat == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                 "Repeat", tint = if (repeat == DesktopPlaybackController.RepeatMode.OFF) Color.White.copy(alpha = .7f) else Color.White,
                 modifier = Modifier.size(28.dp * scale))
         }
@@ -751,11 +875,12 @@ private fun CanvasPlayerDock(
                 PlayerConnectRow(compact = true, iconOnly = true)
                 PlayerTransport(playback, Modifier.weight(1f), compact = true)
                 IconButton(onClick = playback::toggleMute, modifier = Modifier.size(24.dp)) {
-                    Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                         desktopText(if (volume > 0f) "Mute" else "Unmute"),
                         tint = Color.White, modifier = Modifier.size(12.dp))
                 }
                 HoverSlider(value = volume, onValueChange = playback::setVolume,
+                    backdrop = backdrop, inactiveColor = Color.Transparent,
                     thin = 2.dp, thick = 3.dp, hitSize = 20.dp, modifier = Modifier.width(36.dp))
             }
         }
@@ -775,6 +900,7 @@ private val BlankCursor: PointerIcon by lazy {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun CoverWithControls(
+    artworkBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     playback: DesktopPlaybackController, track: com.auralis.music.domain.model.Track?,
     artworkUrl: String?, size: Dp, scale: ContentScale, animateCover: Boolean = true
 ) {
@@ -815,9 +941,10 @@ private fun CoverWithControls(
             pointerDown = false
         }
         .then(if (hovered && !showControls) Modifier.pointerHoverIcon(BlankCursor, overrideDescendants = true) else Modifier)) {
+        // Record only the artwork. Sampling a layer containing its own slider would feed it back.
         AnimatedCover(
             track = track,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().layerBackdrop(artworkBackdrop),
             playbackClock = playback.clock,
             enabled = animateCover
         ) {
@@ -835,10 +962,10 @@ private fun CoverWithControls(
                     .hoverable(volumeHover), contentAlignment = Alignment.BottomCenter) {
                     HoverSlider(value = volume, onValueChange = playback::setVolume, vertical = true,
                         thin = 20.dp, thick = 24.dp, hitSize = 30.dp,
-                        inactiveColor = Color.Black.copy(alpha = .22f),
+                        backdrop = artworkBackdrop, inactiveColor = Color.Black.copy(alpha = .22f),
                         onDraggingChanged = { adjustingVolume = it })
                     IconButton(onClick = playback::toggleMute, modifier = Modifier.size(26.dp)) {
-                        Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                             desktopText(if (volume > 0f) "Mute" else "Unmute"),
                             tint = if (volume * volumeHeight.value >= 20f) Color(0xFF252525) else Color.White,
                             modifier = Modifier.size(14.dp))

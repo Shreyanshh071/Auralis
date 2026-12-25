@@ -1,5 +1,6 @@
 package com.auralis.music.ui.profile
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.Switch
 
 import com.auralis.music.ui.i18n.Strings
@@ -141,7 +142,7 @@ fun ProfileSettingsView(
     // ── QUALITY DIALOG ──
     if (showQualityDialog) {
         val qualities = remember { AudioQuality.values().toList() }
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showQualityDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
             title = {

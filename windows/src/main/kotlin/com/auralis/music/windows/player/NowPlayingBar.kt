@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import com.auralis.music.ui.components.DropdownMenuItem
@@ -143,9 +142,6 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
     val colors = MaterialTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val backdropIsDark = colors.background.luminance() < 0.5f
-    val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-    val covered by com.auralis.music.windows.media.WindowOcclusion.covered
-    val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
 
     Box(
         modifier = Modifier
@@ -158,7 +154,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 .fillMaxSize()
                 .clipToBounds()
                 .background(colors.surface)
-                .winterDockFrost(isDark = isDark)
+                .winterDockFrost(isDark = isDark, corner = FrostCorner.TOP_RIGHT, strength = 0.90f, cornerRadius = 0.dp)
                 .padding(horizontal = 20.dp)
         ) {
             if (controller == null) {
@@ -185,7 +181,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 .padding(vertical = 6.dp)
         ) {
             DesktopArtwork(track?.thumbnail, Modifier.size(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .clickable(enabled = track != null, onClick = onOpenPlayer).coverExpandCue(), 10.dp, "Open player")
+                .clickable(enabled = track != null, onClick = onOpenPlayer).coverExpandCue(), 10.dp, "Open player", thumbnailSize = 56.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -241,9 +237,9 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                         if (busy && enabled) {
                             CircularProgressIndicator(Modifier.size(28.dp), color = Color.Black.copy(alpha = 0.6f), strokeWidth = 2.dp)
                         }
-                        Icon(
-                            if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (showPause) "Pause" else "Play"
+                        com.auralis.music.ui.player.MorphingPlayPauseGlyph(
+                            showPause, androidx.compose.material3.LocalContentColor.current,
+                            Modifier.size(width = 15.dp, height = 18.dp)
                         )
                     }
                 }
@@ -254,7 +250,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                     colors = IconButtonDefaults.iconButtonColors(contentColor = if (repeatMode == DesktopPlaybackController.RepeatMode.OFF)
                         colors.onSurfaceVariant else colors.primary), modifier = Modifier.size(34.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(if (repeatMode == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        com.auralis.music.ui.components.SoftSwapIcon(if (repeatMode == DesktopPlaybackController.RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             when (repeatMode) { DesktopPlaybackController.RepeatMode.OFF -> "Repeat off"; DesktopPlaybackController.RepeatMode.ALL -> "Repeat all"; DesktopPlaybackController.RepeatMode.ONE -> "Repeat one" }, Modifier.size(20.dp))
                         if (repeatMode != DesktopPlaybackController.RepeatMode.OFF) Box(Modifier.size(3.dp).background(colors.primary, CircleShape))
                     }
@@ -263,7 +259,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             SeekBar(controller, enabled)
         }
 
-        // Right: volume (mute + slider), sound output, lyrics, queue.
+        // Right: volume, sound output, lyrics, queue.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
@@ -272,7 +268,7 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
             val volume by controller.volume.collectAsState()
             val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
             IconButton(onClick = controller::toggleMute, modifier = Modifier.size(34.dp)) {
-                Icon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                com.auralis.music.ui.components.SoftSwapIcon(if (volume > 0f) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                     contentDescription = if (volume > 0f) "Mute" else "Unmute", tint = iconTint, modifier = Modifier.size(20.dp))
             }
             HoverSlider(value = volume, onValueChange = controller::setVolume, modifier = Modifier.width(110.dp),
@@ -297,7 +293,8 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
                 var devices by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
                 androidx.compose.runtime.LaunchedEffect(devices != null) {
                     while (devices != null) {
-                        devices = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        val available = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { controller.outputDevices() }
+                        if (devices != null) devices = available
                         kotlinx.coroutines.delay(2_000L)
                     }
                 }
@@ -339,11 +336,9 @@ private fun NowPlayingBarContent(controller: DesktopPlaybackController?, onOpenP
         WinterDockSnowOverlay(
             isDark = isDark,
             backdropIsDark = backdropIsDark,
-            active = controller != null && visualsActive && !covered,
-            reducedMotion = reducedMotion,
+            active = false,
+            showFallingSnow = false,
             cornerRadius = 0.dp,
-            entryBandHeight = 7.dp,
-            flakeCount = 26,
             modifier = Modifier.matchParentSize()
         )
     }
@@ -395,10 +390,13 @@ private fun SeekBar(controller: DesktopPlaybackController, enabled: Boolean) {
 @Composable
 private fun TimeLabel(ms: Long) {
     val totalSeconds = ms / 1000
-    val text = if (totalSeconds >= 3600) {
-        "%d:%02d:%02d".format(totalSeconds / 3600, (totalSeconds % 3600) / 60, totalSeconds % 60)
+    val sec = totalSeconds % 60
+    val min = (totalSeconds / 60) % 60
+    val hrs = totalSeconds / 3600
+    val text = if (hrs > 0L) {
+        "$hrs:${if (min < 10) "0$min" else "$min"}:${if (sec < 10) "0$sec" else "$sec"}"
     } else {
-        "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+        "${totalSeconds / 60}:${if (sec < 10) "0$sec" else "$sec"}"
     }
     Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 36.dp))
 }

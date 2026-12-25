@@ -8,6 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.auralis.music.ui.components.clickable
+import com.auralis.music.windows.expandingCardClick
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,9 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -38,7 +42,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -191,7 +194,23 @@ internal fun FamiliarArtistsRow(
     val scope = rememberCoroutineScope()
 
     // Rank using measured time, before formatting it into hours and minutes.
-    val sortedArtists = remember(artists) { rankFamiliarArtists(artists) }
+    val chart = remember(artists) { rankFamiliarArtists(artists).take(10).chunked(2) }
+
+    val fling = rememberSnapFlingBehavior(list, snapPosition = SnapPosition.Start)
+    fun page(direction: Int) {
+        val layout = list.layoutInfo
+        val first = layout.visibleItemsInfo.firstOrNull() ?: return
+        val gap = layout.mainAxisItemSpacing
+        val stride = first.size + gap
+        if (stride <= 0) return
+        val viewport = layout.viewportEndOffset - layout.viewportStartOffset
+        val columns = ((viewport + gap + stride / 2) / stride).coerceAtLeast(1)
+        val position = first.index * stride - first.offset
+        val end = (layout.totalItemsCount * stride - gap - viewport).coerceAtLeast(0)
+        val nearest = (position + stride / 2) / stride
+        val target = ((nearest + direction * columns) * stride).coerceIn(0, end)
+        scope.launch { list.animateScrollBy((target - position).toFloat(), tween(380)) }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -201,26 +220,32 @@ internal fun FamiliarArtistsRow(
             }
 
             Spacer(Modifier.width(8.dp))
-            if (list.canScrollBackward) {
-                IconButton(onClick = {
-                    scope.launch { list.animateScrollToItem((list.firstVisibleItemIndex - 3).coerceAtLeast(0)) }
-                }) {
+            if (list.canScrollBackward || list.canScrollForward) {
+                IconButton(onClick = { page(-1) }, enabled = list.canScrollBackward) {
                     Icon(Icons.Outlined.ChevronLeft, desktopText("Previous artists"))
                 }
-            }
-            if (list.canScrollForward) {
-                IconButton(onClick = {
-                    scope.launch { list.animateScrollToItem((list.firstVisibleItemIndex + 3).coerceAtMost(sortedArtists.take(10).lastIndex)) }
-                }) {
+                IconButton(onClick = { page(1) }, enabled = list.canScrollForward) {
                     Icon(Icons.Outlined.ChevronRight, desktopText("More artists"))
                 }
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val cardWidth = ((maxWidth - 60.dp) / 6).coerceIn(180.dp, 252.dp)
-            LazyRow(state = list, modifier = Modifier.fillMaxWidth().mouseDragScroll(list), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                itemsIndexed(sortedArtists.take(10)) { index, artist ->
-                    ArtistPoster(artist, index + 1, FamiliarArtistTimeRange.ALL_TIME, { onOpen(artist) }, actions, Modifier.width(cardWidth), showControls)
+            val gap = 12.dp
+            val columns = ((maxWidth + gap) / (320.dp + gap)).toInt().coerceIn(1, chart.size)
+            val cardWidth = ((maxWidth - gap * (columns - 1)) / columns).coerceAtMost(490.dp)
+            LazyRow(
+                state = list,
+                flingBehavior = fling,
+                modifier = Modifier.fillMaxWidth().mouseDragScroll(list, fling),
+                horizontalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                itemsIndexed(chart) { column, pair ->
+                    Column(Modifier.width(cardWidth), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        pair.forEachIndexed { row, artist ->
+                            val rank = column * 2 + row + 1
+                            ArtistChartEntry(artist, rank, { onOpen(artist) }, actions, showControls && rank == 1)
+                        }
+                    }
                 }
             }
         }
@@ -228,72 +253,92 @@ internal fun FamiliarArtistsRow(
 }
 
 private val PosterPhotoAlignment = BiasAlignment(0f, -0.56f)
-private val GlassButtonSize = 32.dp
-private val GlassInset = 8.dp
-private val GlassGap = 4.dp
+private val PortraitInk = Color(0xFF161C26)
 
 @Composable
-private fun ArtistPoster(
+private fun ArtistChartEntry(
     artist: FamiliarArtist,
     rank: Int,
-    timeRange: FamiliarArtistTimeRange = FamiliarArtistTimeRange.RECENT,
     onOpen: () -> Unit,
     actions: FamiliarArtistActions,
-    modifier: Modifier,
-    showControls: Boolean = false
+    showControls: Boolean
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    var menuOpen by remember { mutableStateOf(false) }
-    // On hover only (or while the menu is open): six posters each carrying two discs would cover the faces.
-    val controls by animateFloatAsState(if (hovered || menuOpen || showControls) 1f else 0f, tween(150), label = "posterControls")
-    val photo = artist.photo?.let { com.auralis.music.ui.components.getHighResArtworkUrl(it) ?: it }
-    BoxWithConstraints(modifier.aspectRatio(4f / 5f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .hoverable(hover).clickable(onClick = onOpen)) {
-        val posterWidth = maxWidth; val posterHeight = maxHeight
-        if (photo != null) {
-            FamiliarArtistPhoto(photo, artist.name, Modifier.fillMaxSize())
-        } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Person, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .4f))
+    var menuOpen by remember(artist.id, artist.name) { mutableStateOf(false) }
+    val active = hovered || menuOpen || showControls
+    val controls by animateFloatAsState(if (active) 1f else 0f, tween(150), label = "artistControls")
+    val photo = artist.photo?.takeIf { it.isNotBlank() }?.let { com.auralis.music.ui.components.getHighResArtworkUrl(it) ?: it }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(Brush.horizontalGradient(listOf(ink.copy(alpha = .10f), ink.copy(alpha = .045f + .07f * controls))))
+            .border(1.dp, ink.copy(alpha = .07f + .13f * controls), shape)
+            .hoverable(hover).expandingCardClick(onOpen).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(82.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(artist.name.trim().take(1).uppercase(), fontSize = 36.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (photo != null) FamiliarArtistPhoto(photo, artist.name, Modifier.fillMaxSize().graphicsLayer {
+                scaleX = 1f + .05f * controls
+                scaleY = scaleX
+            })
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .55f to Color.Black.copy(alpha = .2f), 1f to Color.Black.copy(alpha = .85f))))
-        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
-            Text(rank.toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-            Text(artist.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, lineHeight = 19.sp, modifier = Modifier.padding(top = 2.dp))
-
-            // Plays and time listened: what the ranking is made of.
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 4.dp)) {
+            Text(artist.name, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 22.sp, modifier = Modifier.fillMaxWidth())
             val plays = artist.totalPlays
             val playText = buildString {
                 append(desktopText(if (plays == 1) "%1\$s play" else "%1\$s plays", plays))
                 formatListened(artist.listenedMs)?.let { append(" · ").append(it) }
             }
-            Text(playText, color = Color.White.copy(alpha = .65f), fontSize = 12.sp,
-                maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+            Text(playText, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f), fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
-        if (controls > 0.01f) Row(Modifier.align(Alignment.TopEnd).padding(top = GlassInset, end = GlassInset).alpha(controls),
-            horizontalArrangement = Arrangement.spacedBy(GlassGap)) {
-            val subscribed = actions.subscribed(artist)
-            val busy = actions.subscribeBusy(artist)
-            // Pulses while the subscription is being written, as Li Music's button does.
-            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "subscribeBusy").animateFloat(1f, .45f,
-                androidx.compose.animation.core.infiniteRepeatable(tween(600), androidx.compose.animation.core.RepeatMode.Reverse),
-                label = "subscribeBusyAlpha")
-            // Each button's left edge on the poster, so its frosted glass shows the photo right behind it.
-            val subscribeLeft = posterWidth - GlassInset - GlassButtonSize * 2 - GlassGap
-            val menuLeft = posterWidth - GlassInset - GlassButtonSize
-            GlassButton(photo, posterWidth, posterHeight, subscribeLeft, GlassInset,
-                if (subscribed == true) "Unsubscribe from ${artist.name}" else "Subscribe to ${artist.name}",
-                if (subscribed == true) Icons.Outlined.HowToReg else Icons.Outlined.PersonAddAlt,
-                tint = if (subscribed == true) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = .8f),
-                modifier = Modifier.alpha(if (busy) pulse else 1f)) { if (!busy) actions.toggleSubscribe(artist) }
-            Box {
-                GlassButton(photo, posterWidth, posterHeight, menuLeft, GlassInset, "More options for ${artist.name}",
-                    Icons.Outlined.MoreVert, tint = Color.White.copy(alpha = .8f)) { menuOpen = true }
-                ArtistMenu(artist, menuOpen, { menuOpen = false }, actions)
+        Box(Modifier.width(80.dp), contentAlignment = Alignment.Center) {
+            Text(rank.toString().padStart(2, '0'), fontSize = 44.sp, lineHeight = 52.sp,
+                letterSpacing = (-2).sp, fontWeight = FontWeight.Black, maxLines = 1,
+                color = ink.copy(alpha = .26f * (1f - controls)))
+            if (controls > .01f) {
+                Row(Modifier.alpha(controls), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val subscribed = actions.subscribed(artist) == true
+                    val busy = actions.subscribeBusy(artist)
+                    val opacity = if (busy) {
+                        androidx.compose.animation.core.rememberInfiniteTransition(label = "subscribeBusy").animateFloat(
+                            1f, .45f, androidx.compose.animation.core.infiniteRepeatable(tween(600), androidx.compose.animation.core.RepeatMode.Reverse),
+                            label = "subscribeBusyAlpha").value
+                    } else 1f
+                    ArtistActionButton(
+                        if (subscribed) "Unsubscribe from ${artist.name}" else "Subscribe to ${artist.name}",
+                        if (subscribed) Icons.Outlined.HowToReg else Icons.Outlined.PersonAddAlt,
+                        Modifier.alpha(opacity)
+                    ) { if (!busy) actions.toggleSubscribe(artist) }
+                    Box {
+                        ArtistActionButton("More options for ${artist.name}", Icons.Outlined.MoreVert) { menuOpen = true }
+                        ArtistMenu(artist, menuOpen, { menuOpen = false }, actions)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ArtistActionButton(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(
+        modifier.size(36.dp).clip(CircleShape).hoverable(hover).clickable(onClick = onClick)
+            .background(if (hovered) MaterialTheme.colorScheme.primary else PortraitInk.copy(alpha = .92f))
+            .border(1.dp, Color.White.copy(alpha = .28f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, Modifier.size(18.dp), tint = if (hovered) MaterialTheme.colorScheme.onPrimary else Color.White)
     }
 }
 
@@ -309,31 +354,6 @@ internal fun FamiliarArtistPhoto(photo: String, name: String, modifier: Modifier
         bitmap?.let { androidx.compose.foundation.Image(it, name, modifier,
             contentScale = ContentScale.Crop, alignment = PosterPhotoAlignment) }
     } else AsyncImage(photo, name, contentScale = ContentScale.Crop, alignment = PosterPhotoAlignment, modifier = modifier)
-}
-
-/**
- * A round, frosted button over the poster (Li Music's `bg-black/40 backdrop-blur-sm`): the same
- * photo, blurred and placed so it lines up with the poster underneath, under a 40% black tint.
- */
-@Composable
-private fun GlassButton(photo: String?, posterWidth: Dp, posterHeight: Dp, left: Dp, top: Dp, label: String,
-    icon: ImageVector, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    Box(modifier.size(GlassButtonSize).clip(CircleShape).hoverable(hover).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        // The photo pre-blurred once and shared by both buttons: blurring a whole poster-sized
-        // copy per button on every frame cost a lot of GPU time with several posters on screen.
-        val blurred by com.auralis.music.windows.player.rememberBlurredArtwork(photo, 6f / posterWidth.value.coerceAtLeast(1f))
-        blurred?.let { picture ->
-            androidx.compose.foundation.Image(picture, null, contentScale = ContentScale.Crop, alignment = PosterPhotoAlignment,
-                modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .requiredSize(posterWidth, posterHeight).offset(-left, -top))
-        }
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (hovered) .6f else .4f))
-            .border(0.5.dp, Color.White.copy(alpha = .08f), CircleShape))
-        Icon(icon, label, Modifier.size(18.dp), tint = if (hovered && tint != Color.White) tint.copy(alpha = 1f) else tint)
-    }
 }
 
 /** The ⋯ menu: Start radio, Add to shortcuts, Share, Save to library, Block artist (Li Music's artist menu). */
@@ -366,6 +386,7 @@ private fun AnimatedMenu(expanded: Boolean, dismiss: () -> Unit, content: @Compo
     val visibility = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     visibility.targetState = expanded
     if (!visibility.currentState && !visibility.targetState) return
+    com.auralis.music.ui.components.DesktopModalEffect(active = expanded)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val margin = with(density) { 8.dp.roundToPx() }
     var above by remember { mutableStateOf(false) }

@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.Switch
@@ -216,7 +217,7 @@ fun PrivacySettingsScreen(
 
         // ── CONFIRMATION DIALOG: CLEAR LISTEN HISTORY ──
         if (showClearHistoryConfirm) {
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { showClearHistoryConfirm = false },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.clear_listen_history_2), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -259,7 +260,7 @@ fun PrivacySettingsScreen(
 
         // ── CONFIRMATION DIALOG: CLEAR SEARCH HISTORY ──
         if (showClearSearchConfirm) {
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { showClearSearchConfirm = false },
                 containerColor = surfaceColor,
                 title = { Text(str(Strings.clear_search_history_2), fontWeight = FontWeight.Bold, color = onBackground) },

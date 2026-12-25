@@ -4,8 +4,8 @@
   <br />
   <br />
 
-  <a href="https://github.com/Shreyanshh071/Auralis/releases/latest"><img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" height="42" alt="Download for Android" /></a>
-  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.1"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" height="42" alt="Download for Windows" /></a>
+  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6"><img src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" height="42" alt="Download for Android" /></a>
+  <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.5"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" height="42" alt="Download for Windows" /></a>
   <a href="https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos"><img src="https://img.shields.io/badge/Download-macOS%20(beta)-111111?style=for-the-badge&logo=apple&logoColor=white" height="42" alt="Download for macOS" /></a>
   <br />
   <a href="https://discord.gg/nPUZBWcyuQ"><img src="https://img.shields.io/badge/Join%20the-Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="42" alt="Join the Auralis Discord" /></a>
@@ -14,7 +14,7 @@
   <br />
 
   ![GitHub release (latest by date)](https://img.shields.io/github/v/release/Shreyanshh071/Auralis?style=for-the-badge&color=8A2BE2)
-  ![APK Size](https://img.shields.io/badge/APK%20Size-41%20MB%20(Universal)-32CD32?style=for-the-badge&logo=android&logoColor=white)
+  ![APK Size](https://img.shields.io/badge/APK%20Size-44%20MB%20(Universal)-32CD32?style=for-the-badge&logo=android&logoColor=white)
   ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Compose](https://img.shields.io/badge/Jetpack-Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
@@ -27,7 +27,7 @@
 
   <br />
 
-  [Website](https://auralis-self-nu.vercel.app) • [Download](#-download) • [Discord](https://discord.gg/nPUZBWcyuQ) • [Screenshots](#-screenshots) • [Features](#-key-features) • [FAQ](#-frequently-asked-questions-faq) • [Tech Stack](#%EF%B8%8F-architecture--tech-stack) • [Credits](#-credits) • [Sponsor](#-sponsor-this-project)
+  [Website](https://auralis-self-nu.vercel.app) • [Download](#-download) • [Discord](https://discord.gg/nPUZBWcyuQ) • [Screenshots](#-screenshots) • [Features](#-key-features) • [FAQ](#-frequently-asked-questions-faq) • [Tech Stack](#%EF%B8%8F-architecture--tech-stack) • [Contributing](#contributing) • [Credits](#-credits) • [Sponsor](#-sponsor-this-project)
 
 </div>
 
@@ -64,11 +64,11 @@ Auralis brings syllable-synced lyrics from 14 sources to Android, Windows and ma
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **Android** | [Auralis-v1.1.4.3-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/latest) | Android 7.0+ · [Release notes](docs/release-notes-v1.1.4.3.md) |
-| **Windows** | [Auralis-1.0.1.msi](https://github.com/Shreyanshh071/Auralis/releases/tag/windows-v1.0.1) | Installer · updates itself from Settings → Updates |
+| **Android** | [Auralis-v1.1.4.6-universal.apk](https://github.com/Shreyanshh071/Auralis/releases/download/v1.1.4.6/Auralis-v1.1.4.6-universal.apk) | Android 7.0+ · [Release notes](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6) |
+| **Windows** | [Auralis-1.0.5.msi](https://github.com/Shreyanshh071/Auralis/releases/download/windows-v1.0.5/Auralis-1.0.5.msi) | Installer · updates itself from Settings → Updates |
 | **macOS** | [Auralis-1.0.1.dmg](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.0.1-macos) | Beta |
 
-The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64` CPUs — one download works on all of them.
+The APK (~44 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64` CPUs — one download works on all of them.
 
 ---
 
@@ -191,13 +191,13 @@ The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 </td>
 <td align="center" width="33%" valign="top">
 <h3>🎚️</h3>
-<b>AutoMix</b><br />
-<sub>Prepare the next song for smoother transitions.</sub>
+<b>Sound Studio</b><br />
+<sub>Shape playback on Android with audio effects, a sound mixer, Crossfade, and Automix.</sub>
 </td>
 <td align="center" width="33%" valign="top">
 <h3>🍃</h3>
-<b>Reduce effects</b><br />
-<sub>Use lighter visuals for smoothness and battery life, with an optional battery saver setting.</sub>
+<b>Battery Saver</b><br />
+<sub>Simplify glass, blur, and motion, and pause animated artwork on Android.</sub>
 </td>
 </tr>
 </table>
@@ -213,9 +213,11 @@ The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 #### Playback
 
 - **Play anything available on YouTube Music** — search, browse and listen.
-- **Offline downloads** — save songs and whole playlists.
-- **Offline song cache** — songs you've played can replay without internet, up to a size you choose.
-- **Gapless playback**, **Spatial Audio** and **AutoMix** transitions.
+- **Offline downloads** — save songs and whole playlists, including eligible Muzo tracks in lossless FLAC on Android.
+- **Offline song cache** — replay fully cached tracks, including supported lossless streams, within a storage limit you choose.
+- **Android Auto** lets you browse your library, search by voice, and access driving playlists from your car display.
+- **Gapless playback**, with adjustable **Crossfade** and beat-aware **Automix** transitions on Android.
+- **Sound Studio** (Android) includes Master Clarity, playback speed and pitch, reverb, 8D rotation, loudness normalization, spatial audio, a 3D room, and a sound mixer. Find it under **Settings → Player and audio**.
 - **Persistent queue** — your queue is still there when you reopen the app.
 - **Endless listening** — more songs load automatically when your queue is about to finish.
 - **Audio quality options** — choose Auto, High, Standard or Data Saver, or connect a custom lossless (FLAC) source.
@@ -237,7 +239,7 @@ The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 - **Playlist import** for Spotify, YouTube Music, Deezer, Tidal and Amazon Music, plus automatic library import.
 - **Discord Rich Presence** — show your song, artist, cover and progress.
 - **Listening stats** — real listening time, top songs, top artists and Wrapped.
-- **Cloud sync** — back up your likes, playlists, artists and stats with your Auralis account.
+- **Cloud sync** — sync your likes, playlists, artists and stats with your Auralis account. On Android, saved playlists and Liked Songs stay editable offline, and edits sync when the connection returns.
 
 </td>
 <td valign="top" width="50%">
@@ -247,15 +249,17 @@ The APK (~41 MB) supports Android 7.0+ devices with `arm64-v8a`, `armeabi-v7a`, 
 - **Syllable-synced lyrics** — every word and syllable lights up as it's sung, with fluid animations that go well beyond standard animated lyrics. Sync and motion at this level are rarely found in a music player.
 - **Lyrics providers** — credit to [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics), [Better Lyrics](https://github.com/better-lyrics/better-lyrics), [AMLL](https://github.com/amll-dev/amll-ttml-db), [LyricsPlus](https://github.com/ibratabian17/LyricsPlus), [Paxsenix](https://lyrics.paxsenix.org), [Unison](https://unison.boidu.dev), [LRCLIB](https://lrclib.net), [KuGou](https://www.kugou.com), [QQ Music](https://y.qq.com), [NetEase](https://music.163.com), [JioSaavn](https://www.jiosaavn.com), [Genius](https://genius.com) and [YouTube Music](https://music.youtube.com).
 
-- **AI translation and romanization**, including Pinyin and Romaji, for supported songs.
-- **Lyric cards** — share your favourite lines as images.
-- **Offline lyrics** — lyrics are saved once fetched.
+- **Lyric translation and romanization** — translate supported lyrics or show pronunciation in Pinyin and Romaji. Android can display Japanese readings under the matching words.
+- **Lyric cards** — share your favourite lines as images. On Android, export synced lyrics as an animated video, with animated cover or Canvas backgrounds where available.
+- **Offline lyrics** — listen with previously cached lyrics while you're offline.
 
 #### Experience
 
-- **Liquid Glass mode** — a see-through glass look for the dock, buttons, sheets and menus on dark themes.
+- **Appearance styles** — choose Solid, Liquid Glass, Frosted Liquid Glass, Frost, or Light Glass on Android. Light Glass keeps live blur with simpler effects.
+- **Motion & animations** (Android) lets you adjust animation style, speed, touch feedback, and blur. Settings pages open from their tiles and return to them on back.
 - **Spotify Canvas and animated covers** — play available Canvas videos on the full player, with animated or still artwork as a fallback. Control Canvas, animated covers and Wi-Fi-only loading in Appearance.
-- **Reduce effects** — lighten visuals for smoother performance and battery life, optionally when battery saver is on.
+- **Battery Saver mode** — simplify blur and animations, pause animated artwork, and optionally activate with Android Battery Saver.
+- **Launcher icons** — choose from nine Android app icons under Appearance.
 - **Three player designs** — New, Old and Immersive.
 - **Artwork-driven colours** — the player takes its colours from the current song.
 - **High-resolution artwork** and smooth motion on 90/120 Hz displays.
@@ -336,7 +340,7 @@ Auralis/
 ## ❓ Frequently Asked Questions (FAQ)
 
 <details>
-<summary><b>Why is the APK about 41 MB?</b></summary>
+<summary><b>Why is the APK about 42 MB?</b></summary>
 <br>
 
 Two add-ons make up most of it:
@@ -351,7 +355,7 @@ The app itself — native **Jetpack Compose** and **AndroidX Media3**, shrunk wi
 <summary><b>Which APK should I download? Do I need to know my phone's CPU architecture?</b></summary>
 <br>
 
-Download `Auralis-v1.1.4.3-universal.apk` from the [latest release](https://github.com/Shreyanshh071/Auralis/releases/latest). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
+Download the universal APK from the [Android release](https://github.com/Shreyanshh071/Auralis/releases/tag/v1.1.4.6). It supports Android 7.0+ devices using `arm64-v8a`, `armeabi-v7a`, `x86`, or `x86_64`; you do not need to choose a separate APK for those CPUs.
 </details>
 
 <details>
@@ -364,6 +368,22 @@ Fresh installs start with a starter set of songs from curated artists (*Tame Imp
 <br />
 
 > 🌐 **Have more questions?** Visit our official website & help center at **[auralis-self-nu.vercel.app/#faq](https://auralis-self-nu.vercel.app/#faq)** for additional FAQs, setup guides, and feature walkthroughs — or ask the community on **[Discord](https://discord.gg/nPUZBWcyuQ)**.
+
+---
+
+## Contributing
+
+Read the [repository guidelines](AGENTS.md) for build commands and platform details before opening a pull request.
+
+1. Fork the repository, create a descriptive branch, and keep each pull request focused on one fix or feature.
+2. Match the surrounding code. Guard newer Android APIs with `Build.VERSION.SDK_INT` to support Android 7.0 (API 24). Keep desktop features shared across Windows and macOS, and guard OS-specific APIs.
+3. Preserve existing features and animations when making performance changes. Include before-and-after screenshots or a short recording for UI changes.
+4. Test on the affected platform, then describe what you tested in the pull request. For Android, use a device or emulator. For desktop, check both Windows and macOS when possible.
+
+> [!NOTE]
+> Using AI is fine. Keep the AI slop out of pull requests. Read the code, run it, and make sure you understand it before you submit.
+
+Found a bug? Include the Auralis version, your OS version and device model, steps to reproduce it, and what you expected to happen. A screenshot or relevant logs (`adb logcat` on Android) can help. [Report a bug on GitHub](https://github.com/Shreyanshh071/Auralis/issues).
 
 ---
 

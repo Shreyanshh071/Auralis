@@ -216,13 +216,19 @@ compose.desktop {
                 // Skia draws through its own Direct3D device; Java2D's separate Direct3D pipeline
                 // only cost ~0.7s of the first frame (measured with the startup sampler).
                 "-Dsun.java2d.d3d=false",
-                // Keep hardware acceleration and current-frame Windows screenshots.
-                "-Dskiko.renderApi=DIRECT3D",
+                // OpenGL avoids D3D12 cold-start shader compilation hitches while keeping hardware acceleration;
+                // Skiko falls back automatically if OpenGL is unavailable, and --render-api=DIRECT3D overrides it.
+                "-Dskiko.renderApi=OPENGL",
                 // Heap: the app uses ~100 MB of Java heap (measured 2026-11-27), but with no ceiling the
                 // JVM allowed a quarter of the PC's RAM (6 GB on 24 GB) and kept what it grew to. A 2 GB
                 // ceiling is still ~20x the need; idle periodic collections and a low free ratio hand
                 // unused heap back to Windows instead of keeping it committed.
+                // Start smaller on large-memory PCs without raising the minimum heap or reducing headroom.
+                "-XX:InitialHeapSize=64m",
                 "-Xmx2g",
+                // Bound temporary allocation bursts during launch and library refreshes.
+                // Long-lived library data can still grow independently of the young generation.
+                "-XX:MaxNewSize=96m",
                 "-XX:G1PeriodicGCInterval=60000",
                 "-XX:MinHeapFreeRatio=10",
                 "-XX:MaxHeapFreeRatio=30",

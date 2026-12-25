@@ -11,20 +11,39 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.request.crossfadeMillis
+import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.Graphics
 import com.auralis.music.util.desktopAppDataDir
 import okio.Path.Companion.toOkioPath
 import java.io.File
 
 object DesktopCaches {
-    private var loader: ImageLoader? = null
+    private const val MIB = 1024L * 1024L
+    private const val DECODED_BUDGET = 32L * MIB
+    private const val BACKGROUND_BUDGET = 8L * MIB
+    // Share a small decode pool with background effects. Network requests and
+    // video playback stay independent of CPU-heavy raster work.
+    internal val artworkDecoders = Dispatchers.Default.limitedParallelism(3)
+    @Volatile private var loader: ImageLoader? = null
+
+    // Evict only idle cache entries. Visible painters keep their references and disk artwork stays intact.
+    fun trimBackgroundArtwork() {
+        loader?.memoryCache?.trimToSize(BACKGROUND_BUDGET)
+    }
+
     fun install(maxImageMb: Int = 512) {
+        // Keep enough Skia CPU raster cache for 1080p/150%-DPI glyph and blurred artwork reuse
+        // without forcing continuous evictions across transitions, while capping smaller machines.
+        val osBean = runCatching {
+            java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
+        }.getOrNull()
+        val totalRamMb = (osBean?.totalMemorySize ?: 0L) / MIB
+        val targetSkiaLimitMb = if (totalRamMb in 1L..6144L) 32 else 48
+        Graphics.resourceCacheTotalLimit = maxOf(minOf(Graphics.resourceCacheTotalLimit, 64 * MIB.toInt()), targetSkiaLimitMb * MIB.toInt())
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                // A fixed budget, not a share of the heap: decoded covers live outside the Java heap,
-                // and a quarter of the default heap (a quarter of the PC's RAM) let them grow past
-                // 1.5 GB on a 24 GB PC. 256 MB holds ~400 grid covers (400x400), so scrolling back
-                // through a long playlist still finds them decoded; older ones reload from disk at once.
-                .memoryCache { MemoryCache.Builder().maxSizeBytes(256L * 1024 * 1024).build() }
+                .decoderCoroutineContext(artworkDecoders)
+                .memoryCache { MemoryCache.Builder().maxSizeBytes(DECODED_BUDGET).build() }
                 .diskCache {
                     DiskCache.Builder().directory(File(desktopAppDataDir(), "artwork-cache").toOkioPath())
                         .maxSizeBytes(maxImageMb.coerceIn(128, 2048) * 1024L * 1024L).build()

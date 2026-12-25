@@ -136,6 +136,15 @@ kotlin {
         val desktopTest by getting {
             dependencies {
                 implementation(kotlin("test"))
+                // Native Skia runtime for desktop Compose rendering tests.
+                val os = System.getProperty("os.name").lowercase()
+                val arch = System.getProperty("os.arch").lowercase()
+                val platform = when {
+                    os.contains("win") -> "windows-x64"
+                    os.contains("mac") -> if (arch == "aarch64") "macos-arm64" else "macos-x64"
+                    else -> "linux-x64"
+                }
+                runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$platform:0.8.25")
                 // Virtual time for the multi-device Connect simulations.
                 implementation(libs.kotlinx.coroutines.test)
             }

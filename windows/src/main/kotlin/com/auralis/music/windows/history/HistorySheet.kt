@@ -1,5 +1,9 @@
 package com.auralis.music.windows.history
 
+import com.auralis.music.windows.player.desktopListScroll
+
+import com.auralis.music.ui.components.DesktopAlertDialog
+import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.i18n.Strings
 import com.auralis.music.ui.i18n.str
 
@@ -31,7 +35,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
 import com.auralis.music.ui.components.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -243,8 +246,10 @@ fun HistorySheet(
                 val trackList = history.map { it.track }
                 val currentTrackFp = remember(currentTrack) { currentTrack?.let { TrackDeduplicator.getSongFingerprint(it) } }
 
+                val wheelList = androidx.compose.foundation.lazy.rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(desktopListScroll(wheelList)),
+                    state = wheelList,
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -272,6 +277,7 @@ fun HistorySheet(
                                 isPlaying = isPlaying,
                                 onPlay = { onTrackClick(track, trackList) },
                                 onMenu = onTrackMenu?.let { menu -> { menu(track) } },
+                                onAddToQueue = onAddToQueue?.let { add -> { add(track) } },
                                 onRemove = { onRemoveFromHistory(track.id) }
                             )
                         }
@@ -283,7 +289,7 @@ fun HistorySheet(
 
     // ── CLEAR HISTORY CONFIRMATION DIALOG ──
     if (showClearDialog) {
-        AlertDialog(
+        DesktopAlertDialog(
             onDismissRequest = { showClearDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(24.dp),
@@ -338,6 +344,7 @@ private fun HistorySongCard(
     isPlaying: Boolean,
     onPlay: () -> Unit,
     onMenu: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -415,16 +422,14 @@ private fun HistorySongCard(
                 Spacer(modifier = Modifier.width(6.dp))
             }
 
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             if (onMenu != null) {
                 val menuInteraction = remember { MutableInteractionSource() }
                 val menuHovered by menuInteraction.collectIsHoveredAsState()
                 IconButton(
                     onClick = onMenu,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .hoverable(menuInteraction)
-                        .clip(CircleShape)
-                        .background(if (menuHovered) foreground.copy(alpha = 0.12f) else Color.Transparent)
+                    interactionSource = menuInteraction,
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
@@ -439,11 +444,8 @@ private fun HistorySongCard(
             val removeHovered by removeInteraction.collectIsHoveredAsState()
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier
-                    .size(32.dp)
-                    .hoverable(removeInteraction)
-                    .clip(CircleShape)
-                    .background(if (removeHovered) foreground.copy(alpha = 0.12f) else Color.Transparent)
+                interactionSource = removeInteraction,
+                modifier = Modifier.size(32.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,

@@ -786,6 +786,8 @@ fun NowPlayingModal(
     val classicLyricsHazeState = LocalClassicLyricsHazeState.current ?: fallbackClassicLyricsHazeState
 
     val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
+    PrefetchMotionArtwork(queue.getOrNull(currentTrackIndex + 1))
+
     val isCuratedPalette = remember(appearance.colorPalette) {
         com.auralis.music.ui.theme.CuratedPalettes.any { it.id == appearance.colorPalette }
     }
@@ -987,6 +989,7 @@ fun NowPlayingModal(
         else -> Color.White
     }
 
+    CompositionLocalProvider(LocalPlayerSignal provides rememberPlayerSignal(uiState.currentTrack?.id)) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1823,6 +1826,7 @@ fun NowPlayingModal(
                         // Cover-to-lyric and lyric-to-title match the classic player's reference
                         // spacing, scaled to the screen width; spare height goes above the cover
                         // and under the deck.
+                        PlayerAudioStatsLine()
                         Spacer(modifier = Modifier.playerGap(ideal = 13.dp * spacing, minimum = 6.dp))
 
                         if (!uiState.showInlineLyrics) {
@@ -2285,6 +2289,8 @@ fun NowPlayingModal(
                 .windowInsetsPadding(playerNavigationBarInsets)
                 .padding(bottom = 64.dp)
         )
+    }
+
     }
 
     // Direct Track Options Bottom Sheet

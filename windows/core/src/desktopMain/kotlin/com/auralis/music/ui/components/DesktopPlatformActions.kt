@@ -5,6 +5,10 @@ import com.auralis.music.ui.i18n.Strings
 import com.auralis.music.ui.i18n.str
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
@@ -12,18 +16,48 @@ import java.awt.datatransfer.StringSelection
  * Shared UI's [PlatformActions] on desktop: messages go to [showMessage] (the window's snackbar),
  * sharing copies text, and downloads are handled by the desktop file store.
  */
-class DesktopPlatformActions(private val message: (String) -> Unit) : PlatformActions {
+class DesktopPlatformActions(
+    private val message: (String) -> Unit,
+    private val success: (String) -> Unit
+) : PlatformActions {
+    constructor(message: (String) -> Unit) : this(message, message)
+
     override fun showMessage(text: String) = message(text)
     override fun showPill(text: String) = message(text)
 
     override fun shareText(subject: String?, text: String, chooserTitle: String) {
         runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
-        message("Copied to clipboard")
+            .onSuccess { success("Copied to clipboard") }
+            .onFailure { message("Could not access the clipboard") }
     }
 
     private val downloads get() = com.auralis.music.desktop.library.DesktopDownloads.instance
     override fun isDownloaded(trackId: String) = downloads.localFile(trackId) != null
     override fun isDownloading(trackId: String) = downloads.isDownloading(trackId)
+
+    @Composable
+    override fun songDownloadStatus(trackId: String): SongDownloadStatus {
+        val status = remember(trackId) {
+            downloads.entries.map { entries ->
+                entries.filter { it.track.id == trackId }.map { it.copy(bytes = if (it.status == "COMPLETED") it.bytes else 0L, total = 0L) }
+            }.distinctUntilChanged().map { entries ->
+                when {
+                    entries.any(downloads::available) -> SongDownloadStatus.AVAILABLE
+                    entries.any { it.status == "QUEUED" || it.status == "DOWNLOADING" } -> SongDownloadStatus.DOWNLOADING
+                    else -> SongDownloadStatus.NONE
+                }
+            }
+        }
+        val initial = remember(trackId) {
+            when {
+                isDownloaded(trackId) -> SongDownloadStatus.AVAILABLE
+                isDownloading(trackId) -> SongDownloadStatus.DOWNLOADING
+                else -> SongDownloadStatus.NONE
+            }
+        }
+        return status.collectAsState(initial).value
+    }
+
     override fun downloadTrack(track: Track) { downloads.enqueue(listOf(track)); message("Download queued") }
     override fun removeDownload(trackId: String) = downloads.removeTrack(trackId)
     override fun openUrl(url: String): Boolean = runCatching {

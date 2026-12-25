@@ -54,7 +54,7 @@ internal object LiveLyricVideo {
     private const val VIDEO_MIME = "video/mp4"
     private val videoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 
-    suspend fun export(context: Context, track: Track, card: LiveLyricCard): File {
+    suspend fun export(context: Context, track: Track, card: LiveLyricCard, background: LiveLyricMotionBackground?): File {
         val clip = card.clip
         val audio = withTimeoutOrNull(20_000L) { audioUri(context, track) }
             ?: throw IOException("Audio lookup timed out")
@@ -65,28 +65,37 @@ internal object LiveLyricVideo {
             File.createTempFile("lyric_base_", ".png", directory) to
                 File(directory, "auralis_lyrics_${java.util.UUID.randomUUID()}.mp4")
         }
-        val frame = Bitmap.createBitmap(LiveLyricCard.WIDTH, LiveLyricCard.HEIGHT, Bitmap.Config.ARGB_8888)
+        val frame = Bitmap.createBitmap(card.width, card.height, Bitmap.Config.ARGB_8888)
         var completed = false
         try {
-            withContext(Dispatchers.IO) {
-                card.draw(Canvas(frame), 0L, frame.width.toFloat(), frame.height.toFloat())
-                still.outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            }
             val frameCanvas = Canvas(frame)
             val overlay = object : BitmapOverlay() {
                 override fun getBitmap(presentationTimeUs: Long): Bitmap {
                     val elapsedMs = (presentationTimeUs / 1000L).coerceIn(0L, clip.durationMs)
-                    card.draw(frameCanvas, elapsedMs, frame.width.toFloat(), frame.height.toFloat())
+                    if (background != null) frame.eraseColor(android.graphics.Color.TRANSPARENT)
+                    card.draw(frameCanvas, elapsedMs, frame.width.toFloat(), frame.height.toFloat(), background)
                     return frame
                 }
             }
-            val video = EditedMediaItem.Builder(
-                MediaItem.Builder().setUri(Uri.fromFile(still)).setMimeType(MimeTypes.IMAGE_PNG)
-                    .setImageDurationMs(clip.durationMs).build()
-            ).setDurationUs(clip.durationMs * 1000)
-                .setFrameRate(30)
-                .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(overlay)))))
-                .build()
+            val lyricOverlay = OverlayEffect(listOf(overlay))
+            val video = if (background == null) {
+                withContext(Dispatchers.IO) {
+                    val firstFrame = overlay.getBitmap(0L)
+                    still.outputStream().use { check(firstFrame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                }
+                EditedMediaItem.Builder(
+                    MediaItem.Builder().setUri(Uri.fromFile(still)).setMimeType(MimeTypes.IMAGE_PNG)
+                        .setImageDurationMs(clip.durationMs).build()
+                ).setDurationUs(clip.durationMs * 1000)
+                    .setFrameRate(60)
+                    .setEffects(Effects(emptyList(), listOf(lyricOverlay)))
+                    .build()
+            } else {
+                EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(background.url)))
+                    .setRemoveAudio(true)
+                    .setEffects(Effects(emptyList(), background.videoEffects(card.width, card.height)))
+                    .build()
+            }
             val audioItem = EditedMediaItem.Builder(
                 MediaItem.Builder().setUri(audio).setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.startMs)
@@ -94,9 +103,12 @@ internal object LiveLyricVideo {
                 ).build()
             ).setRemoveVideo(true).build()
             val composition = Composition.Builder(
-                EditedMediaItemSequence.Builder(video).build(),
+                EditedMediaItemSequence.Builder(video).setIsLooping(background != null).build(),
                 EditedMediaItemSequence.Builder(audioItem).build()
-            ).build()
+            ).apply {
+                // Apply over the whole timeline so restarting the background never restarts lyrics.
+                if (background != null) setEffects(Effects(emptyList(), listOf(lyricOverlay)))
+            }.build()
             encode(context, composition, output)
             completed = true
             return output

@@ -3,26 +3,27 @@ package com.auralis.music.ui.viewmodel
 import com.auralis.music.domain.model.Playlist
 import com.auralis.music.domain.model.Track
 
-/**
- * What Library shows with no network: downloaded songs only, and only the playlists and albums
- * that hold at least one of them. Songs come back as their downloaded copies (local artwork).
- */
+/** Keep stored playlist membership and order available for offline editing. */
 object OfflineLibrary {
     fun filter(state: LibraryUiState): LibraryUiState {
         val downloaded = state.downloadedTracks.associateBy { it.id }
         fun onlyDownloaded(tracks: List<Track>): List<Track> = tracks.mapNotNull { downloaded[it.id] }
-        fun playlist(p: Playlist): Playlist = p.copy(tracks = onlyDownloaded(p.tracks))
+        fun withDownloads(tracks: List<Track>) = tracks.map { downloaded[it.id] ?: it }
+        fun playlist(p: Playlist) = p.copy(tracks = withDownloads(p.tracks))
 
         val downloadedAlbums = state.downloadedTracks
             .mapNotNull { it.album?.trim()?.lowercase()?.takeIf(String::isNotEmpty) }
             .toSet()
         val selected = state.selectedPlaylist?.let { open ->
-            // The Downloaded collection and its folders already hold only downloads.
-            if (state.selectedSmartCollection == SmartCollectionType.DOWNLOADED) open else playlist(open)
+            when (state.selectedSmartCollection) {
+                null, SmartCollectionType.LIKED -> playlist(open)
+                SmartCollectionType.DOWNLOADED -> open
+                else -> open.copy(tracks = onlyDownloaded(open.tracks))
+            }
         }
         return state.copy(
-            playlists = state.playlists.map(::playlist).filter { it.tracks.isNotEmpty() },
-            favorites = onlyDownloaded(state.favorites),
+            playlists = state.playlists.map(::playlist),
+            favorites = withDownloads(state.favorites),
             top50Tracks = onlyDownloaded(state.top50Tracks),
             weeklyMostTracks = onlyDownloaded(state.weeklyMostTracks),
             monthlyMostTracks = onlyDownloaded(state.monthlyMostTracks),

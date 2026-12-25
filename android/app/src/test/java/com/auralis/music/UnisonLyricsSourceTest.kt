@@ -639,6 +639,7 @@ class UnisonLyricsSourceTest {
             override suspend fun getBestLyricsByMetadata(title: String, artist: String, durationMs: Long, pipelineVersion: Int, durationToleranceMs: Long): LyricsEntity? = null
             override suspend fun insertLyrics(entity: LyricsEntity) { storedEntity = entity }
             override suspend fun deleteLyrics(trackId: String) { storedEntity = null }
+            override suspend fun countLyrics(): Int = if (storedEntity == null) 0 else 1
             override suspend fun clearAllLyrics() { storedEntity = null }
             override suspend fun purgeStalePipeline(version: Int) {}
             override suspend fun purgeStaleLineSync(version: Int) {}

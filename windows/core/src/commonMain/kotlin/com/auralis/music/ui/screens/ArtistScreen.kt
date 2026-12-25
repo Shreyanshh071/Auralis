@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
 import com.auralis.music.ui.components.PlatformBackHandler
+import com.auralis.music.ui.components.TrackQueueShortcut
 
 import com.auralis.music.ui.i18n.Strings
 
@@ -15,10 +16,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,11 +39,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +53,6 @@ import com.auralis.music.domain.model.ArtistPage
 import com.auralis.music.domain.model.Playlist
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.ArtworkCard
-import com.auralis.music.ui.components.LocalArtworkRenderer
 import com.auralis.music.ui.components.SwipeableTrackContainer
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.specularHighlight
@@ -59,6 +64,10 @@ import com.auralis.music.ui.components.bottomChromePadding
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 
+@Composable
+internal expect fun ArtistPortrait(url: String, name: String, stacked: Boolean, photoHeight: androidx.compose.ui.unit.Dp,
+    modifier: Modifier, motion: State<ImageBitmap?>?)
+
 private val LIME_ACCENT: Color
     @Composable get() = MaterialTheme.dynamicPrimary
 private val DARK_BG: Color
@@ -68,8 +77,8 @@ private val PILL_BG: Color
 
 /**
  * Pure Jetpack Compose Artist Screen matching the exact YouTube Music layout:
- * - Immersive portrait photo header with dark gradient scrim
- * - Back button and Share link
+ * - Responsive artist profile with uncropped artwork
+ * - Back button
  * - Artist title, Subscribed pill, Radio pill, and Shuffle FAB
  * - About section (Subscribers, description, expandable "Show more")
  * - Top songs ranked list with durations and track options menu
@@ -114,7 +123,9 @@ fun ArtistScreen(
     isInListenTogetherRoom: Boolean = false,
     onRecommendToRoom: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    showBackButton: Boolean = true
+    showBackButton: Boolean = true,
+    listState: LazyListState = rememberLazyListState(),
+    artistMotion: (@Composable () -> State<ImageBitmap?>?)? = null
 ) {
     val platformActions = com.auralis.music.ui.components.LocalPlatformActions.current
     val contentSettings by com.auralis.music.data.network.ContentSettingsSource.updates.collectAsState()
@@ -177,353 +188,289 @@ fun ArtistScreen(
             }
         }
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(listState)),
             contentPadding = bottomChromePadding()
         ) {
             // ================================================================
-            // 1. IMMERSIVE HERO HEADER (Artist Portrait Photo + Dark Scrim)
+            // 1. ARTIST PROFILE
             // ================================================================
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // Artist banners are about 2.4:1 with the face high in the frame; a fixed
-                        // 340 dp strip on a wide window cropped through the face. Follow the
-                        // banner's shape, within limits.
-                        .layout { measurable, constraints ->
-                            val height = (constraints.maxWidth / 2.4f).toInt()
-                                .coerceIn(340.dp.roundToPx(), 560.dp.roundToPx())
-                            val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, height))
-                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                        }
-                ) {
-                    val isKanye = artistPage.artist.name.equals("Kanye West", ignoreCase = true) || artistPage.artist.name.equals("Ye", ignoreCase = true)
-                    val defaultKanye = "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg/1280px-Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
-                    val rawBanner = artistPage.bannerUrl ?: artistPage.artist.thumbnail
-                    val banner = when {
-                        isKanye && (rawBanner.isNullOrBlank() || rawBanner.contains("IFlc3sf6sHV3TAZ_5vhyHQiKb9D4AdSlDkiTSgsRiicnzLASXwVr1n22EEg6Vtd2XBlyJslm8xlYiA")) -> defaultKanye
-                        else -> rawBanner
+                val isKanye = artistPage.artist.name.equals("Kanye West", ignoreCase = true) || artistPage.artist.name.equals("Ye", ignoreCase = true)
+                val defaultKanye = "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg/1280px-Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+                val rawBanner = artistPage.bannerUrl ?: artistPage.artist.thumbnail
+                val banner = when {
+                    isKanye && (rawBanner.isNullOrBlank() || rawBanner.contains("IFlc3sf6sHV3TAZ_5vhyHQiKb9D4AdSlDkiTSgsRiicnzLASXwVr1n22EEg6Vtd2XBlyJslm8xlYiA")) -> defaultKanye
+                    else -> rawBanner
+                }
+                // Measure the artwork against the entire profile so expanded bios and
+                // hidden metadata move the fade naturally with the end of About.
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = maxWidth < 540.dp
+                    val motion = artistMotion?.invoke()
+                    val hasVideo by remember(motion) { derivedStateOf { motion?.value != null } }
+                    val hasPhoto = hasVideo || !banner.isNullOrBlank()
+                    val photoHeight = if (stacked) maxWidth.coerceAtMost(380.dp)
+                        else (maxWidth * .46f).coerceIn(280.dp, 536.dp)
+                    if (hasPhoto) {
+                        ArtistPortrait(banner.orEmpty(), artistPage.artist.name, stacked, photoHeight, Modifier.matchParentSize(), motion)
                     }
-                    if (!banner.isNullOrBlank()) {
-                        androidx.compose.animation.Crossfade(
-                            targetState = banner,
-                            modifier = Modifier.fillMaxSize(),
-                            animationSpec = androidx.compose.animation.core.tween(600),
-                            label = "artistPhoto"
-                        ) { photo ->
-                            Box(Modifier.fillMaxSize()) {
-                                // Artist artwork can be a portrait or a wide banner. Album-art URL
-                                // upgrades request a square crop, so keep this image's original shape.
-                                LocalArtworkRenderer.current.Image(
-                                    url = photo,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    crossfade = true,
-                                    modifier = Modifier.fillMaxSize().blur(32.dp)
-                                )
-                                LocalArtworkRenderer.current.Image(
-                                    url = photo,
-                                    contentDescription = artistPage.artist.name,
-                                    contentScale = ContentScale.Fit,
-                                    crossfade = true,
-                                    modifier = Modifier.fillMaxSize(),
-                                    alignment = Alignment.Center
-                                )
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = if (hasPhoto) photoHeight else 136.dp)) {
+                            val title: @Composable (Modifier) -> Unit = { modifier ->
+                                Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = if (hasVideo) Alignment.CenterHorizontally else Alignment.Start) {
+                                    Text(
+                                        text = artistPage.artist.name,
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            shadow = Shadow(Color.Black.copy(alpha = .45f), blurRadius = 8f)
+                                        ),
+                                        color = if (hasPhoto) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = if (hasVideo) TextAlign.Center else TextAlign.Start,
+                                        fontSize = if (stacked) 32.sp else 44.sp,
+                                        lineHeight = if (stacked) 37.sp else 50.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val audience = artistPage.monthlyAudience
+                                        .takeIf { contentSettings.showMonthlyListeners && !it.isNullOrBlank() }
+                                        ?: artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
+                                    if (!audience.isNullOrBlank()) {
+                                        Text(audience, style = MaterialTheme.typography.bodyMedium,
+                                            color = if (hasPhoto) Color.White.copy(alpha = .84f) else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
+                            title(Modifier.align(when {
+                                hasVideo -> Alignment.BottomCenter
+                                stacked || !hasPhoto -> Alignment.BottomStart
+                                else -> Alignment.CenterStart
+                            }).fillMaxWidth(if (hasVideo || stacked || !hasPhoto) 1f else .49f)
+                                .padding(horizontal = if (hasPhoto) 26.dp else 6.dp, vertical = 20.dp))
                         }
-                    } else {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(MaterialTheme.colorScheme.primaryContainer, DARK_BG)
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Subscribe / Follow Button (Synced with Library)
+                            val subscribeShape = RoundedCornerShape(24.dp)
+                            val subscribeAction = {
+                                onToggleSubscribe(
+                                    com.auralis.music.domain.model.SavedArtist(
+                                        id = artistPage.artist.id,
+                                        name = artistPage.artist.name,
+                                        thumbnail = artistPage.bannerUrl ?: artistPage.artist.thumbnail,
+                                        subscribers = artistPage.subscribers ?: artistPage.artist.subscribers
                                     )
                                 )
-                        )
-                    }
+                            }
 
-                    // Multi-stop cinema gradient scrim to melt photo into page background
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.45f to Color.Black.copy(alpha = 0.35f),
-                                    0.80f to Color.Black.copy(alpha = 0.85f),
-                                    1.0f to DARK_BG
+                            if (isLiquidGlass) {
+                                Box(
+                                    modifier = Modifier
+                                        .shadow(elevation = 4.dp, shape = subscribeShape)
+                                        .clip(subscribeShape)
+                                        .background(if (isSubscribed) themePrimary.copy(alpha = 0.22f) else glassPillBg)
+                                        .border(1.dp, if (isSubscribed) glassActiveRim else glassSpecularRim, subscribeShape)
+                                        .specularHighlight(subscribeShape, highlightAlpha = if (isSubscribed) 0.30f else 0.22f)
+                                        .tactileBounce(scaleDown = 0.94f) { subscribeAction() }
+                                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (isSubscribed) str(Strings.subscribed) else str(Strings.subscribe),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSubscribed) themePrimary else Color.White
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(subscribeShape)
+                                        .background(if (isSubscribed) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(1.dp, if (isSubscribed) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant, subscribeShape)
+                                        .clickable { subscribeAction() }
+                                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (isSubscribed) str(Strings.subscribed) else str(Strings.subscribe),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSubscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            // Shuffle / Quick Play Floating Button (Liquid Glass enabled)
+                            // Shuffle play: turns the device-wide shuffle switch on and plays the top songs.
+                            val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
+                            val shuffleAction = {
+                                val songs = artistPage.topSongs
+                                if (shuffleControl != null) shuffleControl.shufflePlay(songs, onTrackClick)
+                                else if (songs.isNotEmpty()) songs.shuffled().let { onTrackClick(it.first(), it) }
+                                Unit
+                            }
+
+                            if (isLiquidGlass) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = CircleShape,
+                                            ambientColor = themePrimary.copy(alpha = 0.50f),
+                                            spotColor = Color.Black.copy(alpha = 0.35f)
+                                        )
+                                        .clip(CircleShape)
+                                        .background(glassActiveBg)
+                                        .border(1.2.dp, glassActiveRim, CircleShape)
+                                        .specularHighlight(CircleShape, highlightAlpha = 0.40f)
+                                        .tactileBounce(scaleDown = 0.90f) { shuffleAction() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shuffle,
+                                        contentDescription = str(Strings.shuffle),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .tactileBounce(scaleDown = 0.90f) { shuffleAction() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shuffle,
+                                        contentDescription = str(Strings.shuffle),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        // Settings → Content → Artist page decides which of the three show.
+                        val shownSubscribers = artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
+                        val shownMonthly = artistPage.monthlyAudience.takeIf { contentSettings.showMonthlyListeners }
+                        val shownDescription = artistPage.description.takeIf { contentSettings.showArtistDescription }
+                        if (!shownDescription.isNullOrBlank() || !shownSubscribers.isNullOrBlank() || !shownMonthly.isNullOrBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp)
+                            ) {
+                                Text(
+                                    text = str(Strings.about),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontSize = 17.sp
                                 )
-                            )
-                    )
 
-                    // Top navigation bar (Back + Share)
-                    Row(
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                shownSubscribers?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 14.sp
+                                    )
+                                }
+
+                                shownMonthly?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.sp
+                                    )
+                                }
+
+                                shownDescription?.let { bio ->
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = bio,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (isBioExpanded) 20 else 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 20.sp,
+                                        fontSize = 13.5.sp
+                                    )
+
+                                    if (bio.length > 100) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = if (isBioExpanded) str(Strings.show_less) else str(Strings.show_more),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LIME_ACCENT,
+                                            modifier = Modifier
+                                                .clickable { isBioExpanded = !isBioExpanded }
+                                                .padding(vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(18.dp))
+                            }
+                        }
+                    }
+                    // Back button over the artwork
+                    if (showBackButton) Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                    val topButtonBaseModifier = if (isLiquidGlass) {
-                        Modifier
-                            .size(40.dp)
-                            .shadow(
-                                elevation = 8.dp,
-                                shape = CircleShape,
-                                ambientColor = Color.Black.copy(alpha = 0.45f),
-                                spotColor = Color.Black.copy(alpha = 0.35f)
-                            )
-                            .clip(CircleShape)
-                            .background(glassPillBg)
-                            .border(
-                                width = 1.dp,
-                                brush = glassSpecularRim,
-                                shape = CircleShape
-                            )
-                            .specularHighlight(CircleShape, highlightAlpha = 0.30f)
-                    } else {
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.35f))
-                    }
-
-                    if (showBackButton) Box(
-                        modifier = topButtonBaseModifier.tactileBounce(scaleDown = 0.88f) { onBack() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = str(Strings.back),
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    } else Spacer(Modifier.size(40.dp))
-
-                    Box(
-                        modifier = topButtonBaseModifier.tactileBounce(scaleDown = 0.88f) {
-                            platformActions.shareText(
-                                subject = null,
-                                text = str(Strings.listen_to_x_on_auralis_music_https_music, artistPage.artist.name, artistPage.artist.id),
-                                chooserTitle = str(Strings.share_artist)
-                            )
-                        },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = str(Strings.share),
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    }
-
-                    // Artist Name Title (Anchored at bottom-left of hero portrait)
-                    Text(
-                        text = artistPage.artist.name,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 32.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(horizontal = 18.dp, vertical = 12.dp)
-                    )
-                }
-            }
-
-            // ================================================================
-            // 2. ACTION ROW ([ Subscribed ]  [ Radio ]  [ Shuffle FAB ])
-            // ================================================================
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Subscribe / Follow Button (Synced with Library)
-                    val subscribeShape = RoundedCornerShape(24.dp)
-                    val subscribeAction = {
-                        onToggleSubscribe(
-                            com.auralis.music.domain.model.SavedArtist(
-                                id = artistPage.artist.id,
-                                name = artistPage.artist.name,
-                                thumbnail = artistPage.bannerUrl ?: artistPage.artist.thumbnail,
-                                subscribers = artistPage.subscribers ?: artistPage.artist.subscribers
-                            )
-                        )
-                    }
-
-                    if (isLiquidGlass) {
-                        Box(
-                            modifier = Modifier
-                                .shadow(elevation = 4.dp, shape = subscribeShape)
-                                .clip(subscribeShape)
-                                .background(if (isSubscribed) themePrimary.copy(alpha = 0.22f) else glassPillBg)
-                                .border(1.dp, if (isSubscribed) glassActiveRim else glassSpecularRim, subscribeShape)
-                                .specularHighlight(subscribeShape, highlightAlpha = if (isSubscribed) 0.30f else 0.22f)
-                                .tactileBounce(scaleDown = 0.94f) { subscribeAction() }
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = if (isSubscribed) str(Strings.subscribed) else str(Strings.subscribe),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSubscribed) themePrimary else Color.White
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(subscribeShape)
-                                .background(if (isSubscribed) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, if (isSubscribed) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant, subscribeShape)
-                                .clickable { subscribeAction() }
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = if (isSubscribed) str(Strings.subscribed) else str(Strings.subscribe),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSubscribed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Shuffle / Quick Play Floating Button (Liquid Glass enabled)
-                    // Shuffle play: turns the device-wide shuffle switch on and plays the top songs.
-                    val shuffleControl = com.auralis.music.ui.player.LocalShuffleControl.current
-                    val shuffleAction = {
-                        val songs = artistPage.topSongs
-                        if (shuffleControl != null) shuffleControl.shufflePlay(songs, onTrackClick)
-                        else if (songs.isNotEmpty()) songs.shuffled().let { onTrackClick(it.first(), it) }
-                        Unit
-                    }
-
-                    if (isLiquidGlass) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
+                        val topButtonBaseModifier = if (isLiquidGlass) {
+                            Modifier
+                                .size(40.dp)
                                 .shadow(
-                                    elevation = 10.dp,
+                                    elevation = 8.dp,
                                     shape = CircleShape,
-                                    ambientColor = themePrimary.copy(alpha = 0.50f),
+                                    ambientColor = Color.Black.copy(alpha = 0.45f),
                                     spotColor = Color.Black.copy(alpha = 0.35f)
                                 )
                                 .clip(CircleShape)
-                                .background(glassActiveBg)
-                                .border(1.2.dp, glassActiveRim, CircleShape)
-                                .specularHighlight(CircleShape, highlightAlpha = 0.40f)
-                                .tactileBounce(scaleDown = 0.90f) { shuffleAction() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shuffle,
-                                contentDescription = str(Strings.shuffle),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .tactileBounce(scaleDown = 0.90f) { shuffleAction() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shuffle,
-                                contentDescription = str(Strings.shuffle),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-
-            // ================================================================
-            // 3. ABOUT SECTION (Subscribers, Monthly Audience, Bio)
-            // ================================================================
-            // Settings → Content → Artist page decides which of the three show.
-            val shownSubscribers = artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
-            val shownMonthly = artistPage.monthlyAudience.takeIf { contentSettings.showMonthlyListeners }
-            val shownDescription = artistPage.description.takeIf { contentSettings.showArtistDescription }
-            if (!shownDescription.isNullOrBlank() || !shownSubscribers.isNullOrBlank() || !shownMonthly.isNullOrBlank()) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp)
-                    ) {
-                        Text(
-                            text = str(Strings.about),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 17.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        shownSubscribers?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp
-                            )
-                        }
-
-                        shownMonthly?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            )
-                        }
-
-                        shownDescription?.let { bio ->
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = bio,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = if (isBioExpanded) 20 else 3,
-                                overflow = TextOverflow.Ellipsis,
-                                lineHeight = 20.sp,
-                                fontSize = 13.5.sp
-                            )
-
-                            if (bio.length > 100) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (isBioExpanded) str(Strings.show_less) else str(Strings.show_more),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LIME_ACCENT,
-                                    modifier = Modifier
-                                        .clickable { isBioExpanded = !isBioExpanded }
-                                        .padding(vertical = 4.dp)
+                                .background(glassPillBg)
+                                .border(
+                                    width = 1.dp,
+                                    brush = glassSpecularRim,
+                                    shape = CircleShape
                                 )
-                            }
+                                .specularHighlight(CircleShape, highlightAlpha = 0.30f)
+                        } else {
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.35f))
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Box(
+                            modifier = topButtonBaseModifier.tactileBounce(scaleDown = 0.88f) { onBack() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = str(Strings.back),
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -632,6 +579,8 @@ fun ArtistScreen(
                     contentType = { _, _ -> "track" }
                 ) { index, track ->
                     val isCurrent = track.id == currentTrackId
+                    val rowHover = remember { MutableInteractionSource() }
+                    val rowHovered by rowHover.collectIsHoveredAsState()
 
                     SwipeableTrackContainer(
                         onPlayNext = { onPlayNext(track) },
@@ -641,6 +590,7 @@ fun ArtistScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .contextMenuAnchor { onTrackClick(track, artistPage.topSongs) }
+                                .hoverable(rowHover)
                                 .combinedClickable(
                                     onClick = { onTrackClick(track, artistPage.topSongs) },
                                     onLongClick = { selectedTrackForMenu = track }
@@ -685,6 +635,7 @@ fun ArtistScreen(
                                 )
                             }
 
+                            TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
                             IconButton(onClick = { selectedTrackForMenu = track }) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,

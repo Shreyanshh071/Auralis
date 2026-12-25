@@ -6,9 +6,11 @@ import androidx.compose.ui.text.withStyle
 
 
 import com.auralis.music.ui.components.clickable
+import com.auralis.music.windows.expandingCardClick
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.FilledIconButton
 import com.auralis.music.ui.components.TextButton
+import com.auralis.music.ui.components.TrackQueueShortcut
 import com.auralis.music.ui.components.secondaryClick
 
 import androidx.compose.ui.layout.layout
@@ -21,7 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +33,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -53,6 +61,7 @@ import com.auralis.music.domain.model.*
 import com.auralis.music.ui.viewmodel.HomeUiState
 import java.time.LocalTime
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 /** Windows-only Home: bounded cards, readable titles and responsive desktop columns. */
 @Composable
@@ -98,16 +107,21 @@ internal fun DesktopHomeScreen(
     onOpenFamiliarArtist: (FamiliarArtist) -> Unit = {},
     familiarActions: FamiliarArtistActions? = null,
     favoriteIds: Set<String> = emptySet(),
-    onToggleFavorite: (Track) -> Unit = {}
+    onToggleFavorite: (Track) -> Unit = {},
+    onAddToQueue: ((Track) -> Unit)? = null,
+    clockArtwork: String? = null
 ) {
     val content = remember(state, moreSections, tasteShelf) { desktopHomeContent(state, moreSections, tasteShelf) }
     val colors = MaterialTheme.colorScheme
     val scroll = rememberLazyListState()
-    val recentsScroll = rememberLazyListState()
+    val archScroll = rememberLazyListState()
+    val archHover = remember { MutableInteractionSource() }
+    val overArch by archHover.collectIsHoveredAsState()
+    val library = remember(libraryShelf) { libraryShelf.distinctBy { it.id } }
     val loadingScroll = rememberLazyListState()
     // Share the entrance between both login routes. Remember revealed rows so playback,
     // portrait updates and scrolling back to a shelf never restart its animation.
-    val revealedSections = remember(newcomer, youtubeConnected) { HomeFeedEntrance() }
+    val revealedSections = remember(newcomer, youtubeConnected) { HomeFeedEntrance(scroll) }
     val scrollHover = remember { MutableInteractionSource() }
     val scrollHovered by scrollHover.collectIsHoveredAsState()
     val scrollbarAlpha by animateFloatAsState(if (scrollHovered) 1f else 0f, tween(160))
@@ -115,15 +129,35 @@ internal fun DesktopHomeScreen(
         val raw = serviceRecents ?: content.recents
         com.auralis.music.domain.recommendations.TrackDeduplicator.deduplicateTracks(raw)
     }
-    val shelves = serviceShelves ?: buildList {
+    val rawShelves = serviceShelves ?: buildList {
         addAll(content.shelves)
         if (content.picks.isNotEmpty()) add(DesktopHomeShelf("quick-picks", "Quick picks", tracks = content.picks))
     }
-    // Every shelf's first covers load together, so scrolling down finds them ready.
-    LaunchedEffect(shelves, recents) {
-        prefetchHomeArtwork(recents.take(24).map { it.thumbnail to it.id } + shelves.flatMap { shelf ->
-            shelf.tracks.take(12).map { it.thumbnail to it.id } + shelf.albums.take(12).map { it.thumbnail to null }
-        })
+    val disliked = com.auralis.music.ui.components.LocalSongRatings.current?.disliked.orEmpty()
+    val shelves = remember(rawShelves, disliked) { filterSongRecommendations(rawShelves, disliked) }
+    val visiblePicks = remember(quickPicks, disliked) { quickPicks.filterNot { it.id in disliked } }
+    // Keep offscreen image decoding out of the first visible frames and cancel
+    // speculative loads while a page, overlay or player is moving.
+    val prefetchPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
+    LaunchedEffect(scroll, shelves, recents, recentsGrid, prefetchPaused) {
+        val shelfIndices = shelves.mapIndexed { index, shelf -> shelf.id to index }.toMap()
+        snapshotFlow {
+            val visible = scroll.layoutInfo.visibleItemsInfo
+            val lastShelf = visible.mapNotNull { (it.key as? String)?.let(shelfIndices::get) }.maxOrNull()
+            if (prefetchPaused.value || scroll.isScrollInProgress) null
+            else (lastShelf?.plus(1) ?: 0) to visible.any { it.key == "recents" }
+        }.collectLatest { target ->
+            val (next, warmRecents) = target ?: return@collectLatest
+            kotlinx.coroutines.delay(850)
+            if (warmRecents) {
+                val recentCovers = recents.take(16).map { it.thumbnail to it.id }
+                if (recentsGrid) prefetchHomeArtwork(recentCovers) else prefetchHomeArtwork(recentCovers, HOME_ROW_PX)
+            }
+            prefetchHomeArtwork(shelves.subList(next, minOf(next + 2, shelves.size)).flatMap { shelf ->
+                shelf.tracks.take(12).map { it.thumbnail to it.id } +
+                    shelf.albums.take(10).map { it.thumbnail to null }
+            })
+        }
     }
     val loadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(scroll, loadingMore, canLoadMore, loadMoreFailed) {
@@ -134,13 +168,27 @@ internal fun DesktopHomeScreen(
     }
     val idle = currentTrackId == null && colors.background.luminance() < .5f
     BoxWithConstraints(modifier.fillMaxSize().hoverable(scrollHover).then(if (idle) Modifier.background(Color(0xFF202020)) else Modifier)) {
-        // Four tracks per column; a partial next column invites horizontal scrolling.
-        val columnWidth = ((maxWidth - 32.dp) / when { maxWidth >= 1300.dp -> 4; maxWidth >= 900.dp -> 3; maxWidth >= 600.dp -> 2; else -> 1 })
-            .coerceIn(260.dp, 410.dp)
-        LazyColumn(Modifier.fillMaxSize(), state = scroll,
+        val recentColumns = when {
+            maxWidth >= 1300.dp -> 4
+            maxWidth >= 900.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+        }
+        // Fit full columns, including their action buttons, after reserving the gaps.
+        val columnWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
+            val gaps = RecentColumnGap.roundToPx() * (recentColumns - 1)
+            val available = (constraints.maxWidth - 16.dp.roundToPx() * 2 - gaps).coerceAtLeast(0)
+            minOf((available / recentColumns).toDp(), 410.dp)
+        }
+        LazyColumn(Modifier.fillMaxSize().then(com.auralis.music.windows.player.desktopListScroll(scroll) { delta ->
+            overArch && (if (delta > 0) archScroll.canScrollForward else archScroll.canScrollBackward)
+        }), state = scroll,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item("greeting") { HomeGreeting(greetingName, greetingPalette) }
+            item("library-clock") {
+                LibraryArch(library, playlistCovers, archScroll, archHover, onAlbum, onAlbumMenu, clockArtwork)
+            }
             if (newcomer && !youtubeConnected) item("welcome") {
                 Surface(color = colors.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
                     Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically,
@@ -160,24 +208,19 @@ internal fun DesktopHomeScreen(
                     HomeHeading(desktopText("Recents"), null, trailing = {
                         if (findMusic != null) findMusic() else IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, desktopText("Find music")) }
                         IconButton(onClick = onToggleRecents) {
-                            Icon(if (recentsGrid) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                                if (recentsGrid) "Show recents as a list" else "Show recents as covers", Modifier.size(18.dp))
+                            com.auralis.music.ui.components.MorphingViewModeGlyph(
+                                list = recentsGrid,
+                                label = if (recentsGrid) "Show recents as a list" else "Show recents as covers",
+                                modifier = Modifier.size(18.dp))
                         }
                     })
-                    if (recents.isEmpty()) {
-                        Text(desktopText(if (serviceLoading || state.isLoading) "Loading recents…" else "Your recently played music will appear here."),
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp))
-                    } else LazyRow(state = recentsScroll, modifier = Modifier.mouseDragScroll(recentsScroll), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (recentsGrid) items(recents, key = { it.id }) { track ->
-                            ArtworkCard(track.title, track.artist, track.thumbnail, currentTrackId == track.id && isPlaying,
+                    RecentSongs(recents, recentsGrid, columnWidth) { track, itemModifier ->
+                        val active = currentTrackId == track.id && isPlaying
+                        if (recentsGrid) Box(itemModifier) {
+                            ArtworkCard(track.title, track.artist, track.thumbnail, active,
                                 { onPlay(track, recents) }, { onMenu(track) }, trackId = track.id)
-                        } else items(recents.chunked(4), key = { it.first().id }) { tracks ->
-                            Column(Modifier.width(columnWidth)) {
-                                tracks.forEach { track -> CompactSong(track, currentTrackId == track.id && isPlaying,
-                                    { onPlay(track, recents) }, { onMenu(track) }, Modifier.fillMaxWidth()) }
-                            }
-                        }
+                        } else CompactSong(track, active, { onPlay(track, recents) }, { onMenu(track) },
+                            itemModifier, onAddToQueue = onAddToQueue?.let { add -> { add(track) } })
                     }
                 }
                 }
@@ -187,9 +230,9 @@ internal fun DesktopHomeScreen(
                 FamiliarArtistsRow(familiarArtists, onOpenFamiliarArtist, familiarActions ?: FamiliarArtistActions(
                     { null }, { false }, {}, {}, { false }, {}, {}, { false }, {}, {}))
                 }
-            } else if (quickPicks.isNotEmpty()) item("most-played") {
+            } else if (visiblePicks.isNotEmpty()) item("most-played") {
                 HomeFeedReveal("most-played", revealedSections, Modifier.animateItem(fadeInSpec = null), 1) {
-                QuickPicksGrid(quickPicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu, onToggleFavorite)
+                QuickPicksGrid(visiblePicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu, onToggleFavorite, onAddToQueue)
                 }
             }
             if (serviceLoading && shelves.isEmpty()) item("loading") {
@@ -203,12 +246,6 @@ internal fun DesktopHomeScreen(
             items(shelves, key = { it.id }) { shelf ->
                 HomeFeedReveal("shelf:${shelf.id}", revealedSections, Modifier.animateItem(fadeInSpec = null), 2) {
                 HomeCarousel(shelf, currentTrackId, isPlaying, onPlay, onAlbum, onMenu, onAlbumMenu, playlistCovers)
-                }
-            }
-            if (libraryShelf.isNotEmpty() && shelves.none { it.title.equals("From your library", true) }) item("library") {
-                HomeFeedReveal("library", revealedSections, Modifier.animateItem(fadeInSpec = null), 3) {
-                HomeCarousel(DesktopHomeShelf("library", "From your library", albums = libraryShelf),
-                    currentTrackId, isPlaying, onPlay, onAlbum, onMenu, onAlbumMenu, playlistCovers)
                 }
             }
             if (serviceError != null || (serviceShelves == null && state.error != null)) item("error") {
@@ -225,11 +262,11 @@ internal fun DesktopHomeScreen(
                 }
             }
         }
-        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).alpha(scrollbarAlpha))
+        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).graphicsLayer { alpha = scrollbarAlpha })
     }
 }
 
-private class HomeFeedEntrance {
+private class HomeFeedEntrance(val scroll: androidx.compose.foundation.lazy.LazyListState) {
     val revealed = mutableSetOf<String>()
 }
 
@@ -242,10 +279,19 @@ private fun HomeFeedReveal(
     order: Int = 0,
     content: @Composable () -> Unit
 ) {
-    val entrance = remember(session, id) { Animatable(if (id in session.revealed) 1f else 0f) }
+    val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
+    val highRefresh = com.auralis.music.ui.theme.LocalAppearanceSettings.current.highRefreshRate
+    // Rows arriving under a moving pointer should already be legible on their first frame.
+    val entrance = remember(session, id) {
+        val visible = reduced || session.scroll.isScrollInProgress || id in session.revealed
+        Animatable(if (visible) 1f else 0f)
+    }
     LaunchedEffect(session, id) {
-        if (session.revealed.add(id)) entrance.animateTo(1f,
-            tween(durationMillis = 360, delayMillis = order.coerceIn(0, 3) * 45, easing = FastOutSlowInEasing))
+        if (session.revealed.add(id) && entrance.value < 1f) {
+            com.auralis.music.windows.runDesktopTransition(highRefresh) {
+                entrance.animateTo(1f, tween(260, order.coerceIn(0, 3) * 24, FastOutSlowInEasing))
+            }
+        }
     }
     Box(modifier.fillMaxWidth().graphicsLayer {
         alpha = entrance.value
@@ -257,8 +303,11 @@ private fun HomeFeedReveal(
 private fun HomeCarousel(shelf: DesktopHomeShelf, currentTrackId: String?, playing: Boolean,
     onPlay: (Track, List<Track>) -> Unit, onAlbum: (PlaylistResult) -> Unit,
     onMenu: (Track) -> Unit, onAlbumMenu: (PlaylistResult) -> Unit, playlistCovers: Map<String, Playlist>) {
-    val order = shelf.order.ifEmpty { shelf.tracks.map { "track:${it.id}" } + shelf.albums.map { "album:${it.id}" } }
-    val tracks = shelf.tracks.associateBy { it.id }; val albums = shelf.albums.associateBy { it.id }
+    val order = remember(shelf) {
+        shelf.order.ifEmpty { shelf.tracks.map { "track:${it.id}" } + shelf.albums.map { "album:${it.id}" } }
+    }
+    val tracks = remember(shelf.tracks) { shelf.tracks.associateBy { it.id } }
+    val albums = remember(shelf.albums) { shelf.albums.associateBy { it.id } }
     val row = rememberLazyListState()
     val scope = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -310,7 +359,7 @@ private fun ShortcutCard(item: SpeedDialItem, currentTrackId: String?, playing: 
       // Right-click opens the song's or album's own options (they include unpinning from Home).
       Box(Modifier.secondaryClick(menu ?: unpin)) {
         Row(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(12.dp))
-            .background(background)
+            .drawBehind { drawRect(background) }
             .hoverable(interactions).clickable(onClick = click), verticalAlignment = Alignment.CenterVertically) {
             HomeArtwork(item.image ?: item.track?.thumbnail, Modifier.size(78.dp), item.track?.id)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -321,7 +370,7 @@ private fun ShortcutCard(item: SpeedDialItem, currentTrackId: String?, playing: 
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             Icon(if (active) Icons.Outlined.GraphicEq else Icons.Outlined.PlayArrow,
-                if (active) "Playing" else null, tint = colors.primary, modifier = Modifier.padding(end = 12.dp).size(20.dp).alpha(playAlpha))
+                if (active) "Playing" else null, tint = colors.primary, modifier = Modifier.padding(end = 12.dp).size(20.dp).graphicsLayer { alpha = playAlpha })
         }
       }
     }
@@ -341,7 +390,8 @@ internal fun HomeGreeting(name: String?, palette: com.auralis.music.ui.theme.Art
     }
     val targetColour = greetingThemeColour(palette, MaterialTheme.colorScheme.background)
     val colour by animateColorAsState(targetColour, tween(600))
-    val text = greetingNameText(desktopText(part), name, colour)
+    val partLabel = desktopText(part)
+    val text = remember(partLabel, name, colour) { greetingNameText(partLabel, name, colour) }
     Text(text,
         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.3).sp),
         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -355,7 +405,8 @@ internal fun HomeGreeting(name: String?, palette: com.auralis.music.ui.theme.Art
 /** Quick picks: a numbered three-column grid of the most-played songs, with like and options. */
 @Composable
 private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlaying: Boolean, favoriteIds: Set<String>,
-    onPlay: (Track, List<Track>) -> Unit, onMenu: (Track) -> Unit, onToggleFavorite: (Track) -> Unit) {
+    onPlay: (Track, List<Track>) -> Unit, onMenu: (Track) -> Unit, onToggleFavorite: (Track) -> Unit,
+    onAddToQueue: ((Track) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HomeHeading(desktopText("Quick picks"), null, trailing = {
@@ -369,13 +420,16 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                     chunk.forEachIndexed { row, track ->
                         val active = track.id == currentTrackId && isPlaying
                         val liked = track.id in favoriteIds
+                        val hover = remember(track.id) { MutableInteractionSource() }
+                        val hovered by hover.collectIsHoveredAsState()
                         Box(Modifier.secondaryClick { onMenu(track) }) {
                             Row(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(10.dp))
+                                .hoverable(hover, enabled = onAddToQueue != null)
                                 .clickable { onPlay(track, tracks) }.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant)
-                                HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id)
+                                HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id, sizePx = HOME_ROW_PX)
                                 Column(Modifier.weight(1f)) {
                                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
                                         color = if (active) colors.primary else colors.onSurface)
@@ -383,12 +437,15 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                         color = colors.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { onToggleFavorite(track) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(if (liked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                                    com.auralis.music.ui.components.SoftSwapIcon(if (liked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
                                         if (liked) "Remove from liked songs" else "Add to liked songs", Modifier.size(18.dp),
                                         tint = if (liked) colors.primary else colors.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { onMenu(track) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (onAddToQueue != null) TrackQueueShortcut(hovered) { onAddToQueue(track) }
+                                    IconButton(onClick = { onMenu(track) }, modifier = Modifier.size(30.dp)) {
+                                        Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -401,24 +458,87 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
     }
 }
 
+private const val RecentRows = 4
+private val RecentRowHeight = 56.dp
+private val RecentColumnGap = 12.dp
+private val RecentPlacement = tween<androidx.compose.ui.unit.IntOffset>(340, easing = FastOutSlowInEasing)
+
+@OptIn(ExperimentalFoundationApi::class)
+private val RecentBringIntoView = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        // Partly visible tracks are clickable in place. Keyboard focus can still reveal hidden tracks.
+        if (offset < containerSize && offset + size > 0f) return 0f
+        return super.calculateScrollDistance(offset, size, containerSize)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu: () -> Unit, modifier: Modifier) {
+internal fun RecentSongs(
+    tracks: List<Track>,
+    covers: Boolean,
+    columnWidth: androidx.compose.ui.unit.Dp,
+    content: @Composable (Track, Modifier) -> Unit
+) {
+    if (tracks.isEmpty()) return
+    val motion = !com.auralis.music.ui.theme.LocalReducedMotion.current
+    val row = rememberLazyListState()
+    val grid = rememberLazyGridState()
+    val ids = remember(tracks) { tracks.map { it.id } }
+    val previous = remember { PreviousRecentOrder(ids) }
+    SideEffect {
+        if (previous.ids != ids) {
+            // Keep the visible column and pixel offset when the data order changes.
+            // Otherwise Compose follows the old first song's key to its new column.
+            if (covers && !row.isScrollInProgress) {
+                row.requestScrollToItem(row.firstVisibleItemIndex, row.firstVisibleItemScrollOffset)
+            } else if (!covers && !grid.isScrollInProgress) {
+                grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+            }
+            previous.ids = ids
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides RecentBringIntoView) {
+        if (covers) {
+            LazyRow(state = row, modifier = Modifier.mouseDragScroll(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(tracks, key = { it.id }) { track ->
+                    content(track, if (motion) Modifier.animateItem(placementSpec = RecentPlacement) else Modifier)
+                }
+            }
+        } else {
+            val rows = minOf(RecentRows, tracks.size)
+            LazyHorizontalGrid(rows = GridCells.Fixed(rows), state = grid,
+                modifier = Modifier.height(RecentRowHeight * rows).mouseDragScroll(grid),
+                horizontalArrangement = Arrangement.spacedBy(RecentColumnGap)) {
+                items(tracks, key = { it.id }) { track ->
+                    val item = Modifier.width(columnWidth)
+                    content(track, if (motion) item.animateItem(placementSpec = RecentPlacement) else item)
+                }
+            }
+        }
+    }
+}
+
+private class PreviousRecentOrder(var ids: List<String>)
+
+@Composable
+internal fun CompactSong(track: Track, active: Boolean, click: () -> Unit, menu: () -> Unit, modifier: Modifier,
+    onAddToQueue: (() -> Unit)? = null) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val highlight by animateColorAsState(Color.White.copy(alpha = if (hovered) .08f else 0f),
-        tween(180), label = "recentSongHighlight")
     Box(modifier) {
       Box(Modifier.secondaryClick(menu)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(highlight).hoverable(hover)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .clickable(interactionSource = hover, indication = null, onClick = click).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id)
+            HomeArtwork(track.thumbnail, Modifier.size(48.dp).clip(RoundedCornerShape(7.dp)), track.id, sizePx = HOME_ROW_PX)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
                     color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (onAddToQueue != null) TrackQueueShortcut(hovered, onAddToQueue)
             IconButton(onClick = menu, modifier = Modifier.size(28.dp)) { Icon(Icons.Outlined.MoreHoriz, desktopText("Song options"), Modifier.size(18.dp)) }
         }
       }
@@ -430,7 +550,8 @@ private fun ArtworkCard(title: String, subtitle: String, image: String?, active:
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     Box(Modifier.secondaryClick(menu)) {
-        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).hoverable(interactions).clickable(onClick = click)) {
+        Column(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).hoverable(interactions)
+            .then(if (opensPage) Modifier.expandingCardClick(click) else Modifier.clickable(onClick = click))) {
             Box(Modifier.size(150.dp).clip(RoundedCornerShape(12.dp))) {
                 if (playlistCover != null) com.auralis.music.ui.library.PlaylistCoverArt(playlistCover, emptyList(), 12.dp)
                 else HomeArtwork(image, Modifier.fillMaxSize(), trackId)

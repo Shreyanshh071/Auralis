@@ -201,7 +201,7 @@ class ConnectivityOfflineTest {
     // ── Library ──
 
     @Test
-    fun offlineLibraryKeepsOnlyDownloads() {
+    fun offlineLibraryPreservesEditablePlaylistsAndLikedSongs() {
         val a = Track(id = "a", title = "A", album = "Blue")
         val b = Track(id = "b", title = "B", album = "Red")
         val aDownloaded = a.copy(thumbnail = "file:///art/a.jpg")
@@ -220,9 +220,13 @@ class ConnectivityOfflineTest {
 
         val offline = OfflineLibrary.filter(state)
 
-        assertEquals(listOf("mixed"), offline.playlists.map { it.id })
-        assertEquals(listOf(aDownloaded), offline.playlists.single().tracks)
-        assertEquals(listOf(aDownloaded), offline.favorites)
+        assertEquals(listOf("mixed", "streamed"), offline.playlists.map { it.id })
+        assertEquals(listOf(aDownloaded, b), offline.playlists.first().tracks)
+        assertEquals(listOf(aDownloaded, b), offline.favorites)
+        val open = state.playlists.last()
+        val noDownloads = state.copy(selectedPlaylist = open, downloadedTracks = emptyList())
+        assertEquals(open, OfflineLibrary.filter(noDownloads).selectedPlaylist)
+        assertEquals(state.playlists, OfflineLibrary.filter(noDownloads).playlists)
         assertEquals(listOf("Blue"), offline.savedAlbums.map { it.title })
         assertTrue(offline.savedArtists.isEmpty())
         assertTrue(offline.top50Tracks.isEmpty())

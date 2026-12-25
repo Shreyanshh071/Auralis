@@ -1,10 +1,15 @@
 package com.auralis.music.ui.explore
 
 import com.auralis.music.ui.theme.LocalReducedMotion
+import com.auralis.music.ui.theme.LocalDetailArtworkMotion
+import com.auralis.music.ui.theme.artistArtworkKey
 import com.auralis.music.ui.theme.detailPageTransition
+import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -12,6 +17,7 @@ import com.auralis.music.ui.i18n.str
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.auralis.music.ui.theme.dynamicPrimary
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -63,12 +70,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.unit.sp
 import com.auralis.music.domain.model.SearchTopResult
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
@@ -147,6 +154,7 @@ fun ExploreScreen(
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     onStartRadio: (Track) -> Unit = {},
+    onStartArtistRadio: (com.auralis.music.domain.recommendations.ArtistAffinity) -> Unit = {},
     onRemoveRecentQuery: (String) -> Unit = {},
     onClearRecentQueries: () -> Unit = {},
     /** Newest first; shown on the empty search screen. */
@@ -230,7 +238,9 @@ fun ExploreScreen(
         onAlbumClick(album)
     }
 
+    val detailMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
+    val artworkOpening = LocalDetailArtworkMotion.current?.opening
 
     val currentDetail = uiState.detailStack.lastOrNull() ?: when {
         uiState.selectedArtistPage != null -> com.auralis.music.ui.viewmodel.ExploreDetail.Artist(uiState.selectedArtistPage, uiState.isLoadingArtist)
@@ -281,7 +291,14 @@ fun ExploreScreen(
             val targetDepth = depthMap[targetState] ?: 0
             val isNavigatingBack = targetDepth < initialDepth || (targetState == null && initialState != null)
 
-            detailPageTransition(isBack = isNavigatingBack, reducedMotion = reducedDetailMotion)
+            detailPageTransition(
+                isBack = isNavigatingBack,
+                reducedMotion = reducedDetailMotion,
+                motion = detailMotion,
+                hasArtworkOpening = artworkOpening?.let {
+                    (if (it.reversing) initialState else targetState) == it.key
+                } == true
+            )
         },
         label = "SearchDetailTransition"
     ) { targetKey ->
@@ -298,7 +315,7 @@ fun ExploreScreen(
 com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.artistPage.artist.thumbnail?.takeIf(String::isNotBlank) ?: renderedDetail.artistPage.bannerUrl) {
                         ArtistScreen(
                             artistPage = renderedDetail.artistPage,
-
+                            artworkIdentity = renderedDetail.key,
                             isLoading = renderedDetail.isLoading,
                             loadFailed = renderedDetail.loadFailed,
                             onRetry = { retryScope.launch { onRefresh() } },
@@ -633,8 +650,10 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                         }
                         SearchBodyState.SUGGESTIONS -> {
                             val animateItems = !LocalReducedMotion.current
+                            val suggestionsScroll = rememberLazyListState()
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
+                                state = suggestionsScroll,
+                                modifier = Modifier.fillMaxSize().rubberBandOverscroll(suggestionsScroll),
                                 contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 8.dp + bodyTopPadding),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -817,7 +836,7 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                                             onChip = { exploreChipTitle = it?.title },
                                             onPlay = handleTrackClick,
                                             onTrackMenu = { selectedTrackForMenu = it },
-                                            onStartRadio = onStartRadio,
+                                            onStartArtistRadio = onStartArtistRadio,
                                             onOpenArtist = handleOpenArtist,
                                             onOpenAlbum = handleOpenAlbum
                                         ),
@@ -920,6 +939,15 @@ private fun DiagonalInsertArrow(
 // 🎯 SEARCH RESULTS VIEW
 // ============================================================================
 
+private enum class SearchResultFilter(val label: Int) {
+    ALL(R.string.search_filter_all),
+    TRACKS(R.string.tracks),
+    VIDEOS(R.string.search_filter_videos),
+    ALBUMS(R.string.albums),
+    ARTISTS(R.string.artists),
+    PLAYLISTS(R.string.playlists)
+}
+
 @Composable
 private fun SearchResultsView(
     results: com.auralis.music.domain.model.SearchResults,
@@ -936,9 +964,20 @@ private fun SearchResultsView(
     onPlaylistClick: (PlaylistResult) -> Unit,
     topPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
+    var filter by rememberSaveable(query) { mutableStateOf(SearchResultFilter.ALL) }
+    val showAll = filter == SearchResultFilter.ALL
+    val limit = if (showAll) 5 else Int.MAX_VALUE
     val allArtists = (listOfNotNull(results.primaryArtist) + results.artists).distinctBy { it.id }
-    // A single's release card is not an album: it is never listed (or opened) as one.
-    val allAlbums = (listOfNotNull(results.primaryAlbum?.takeIf { !results.primarySingle }) + results.albums + results.playlists).distinctBy { it.id }
+    val allAlbums = (listOfNotNull(results.primaryAlbum?.takeIf { !results.primarySingle }) + results.albums).distinctBy { it.id }
+    val featuredIds = listOfNotNull(results.topResult, results.runnerUp)
+        .filterIsInstance<SearchTopResult.SongResult>().mapTo(hashSetOf()) { it.track.id }
+    val videoIds = results.videos.mapTo(hashSetOf()) { it.id }
+    val tracks = if (showAll) results.songsBelowFeatured() else {
+        (results.songs + listOfNotNull(results.topResult, results.runnerUp)
+            .filterIsInstance<SearchTopResult.SongResult>().map { it.track }).distinctBy { it.id }
+    }
+    val videos = if (showAll) results.videos.filterNot { it.id in featuredIds } else results.videos
+    val visibleTracks = tracks.filterNot { it.id in videoIds }
     val primaryArtist = results.primaryArtist ?: results.artists.firstOrNull()
     val primaryAlbum = results.primaryAlbum?.takeIf { album ->
         primaryArtist == null || com.auralis.music.domain.search.SearchQueryMatcher.isAuthorMatch(album.author, primaryArtist.name)
@@ -948,15 +987,43 @@ private fun SearchResultsView(
         (results.primaryArtist != null && query.isNotBlank() &&
             com.auralis.music.domain.search.SearchQueryMatcher.isAuthorMatch(results.primaryArtist!!.name, query))
 
-    // Songs already shown as Top result / Also matching are not listed again below.
-    val songsBelowFeatured = results.songsBelowFeatured()
+    fun LazyListScope.trackRows(header: Int, key: String, rows: List<Track>) {
+        if (rows.isEmpty()) return
+        item(key = "header_$key") { SearchSectionTitle(str(header)) }
+        items(rows.take(limit), key = { "${key}_${it.id}" }, contentType = { "song" }) { track ->
+            TrackRowItem(
+                track = track,
+                releaseTypes = results.releaseTypes,
+                isCurrent = track.id == currentTrackId,
+                isPlaying = isPlaying,
+                playlist = listOf(track),
+                onTrackClick = onTrackClick,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onMenuClick = onMenuClick
+            )
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
+    val resultsScroll = rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = resultsScroll,
+        modifier = Modifier.fillMaxSize().rubberBandOverscroll(resultsScroll),
         contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 4.dp + topPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        item(key = "search_filters") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SearchResultFilter.entries, key = { it.name }) { option ->
+                    FilterChip(
+                        selected = filter == option,
+                        onClick = { filter = option },
+                        label = { Text(str(option.label)) }
+                    )
+                }
+            }
+        }
         // A real failure stays visible; still-loading details don't get a row of their own.
         if (searchFailed && results.isNotEmpty()) {
             item(key = "search_completion_status") {
@@ -966,7 +1033,7 @@ private fun SearchResultsView(
         // ====================================================================
         // STEP 1 — TOP RESULT
         // ====================================================================
-        if (results.topResult != null) {
+        if (showAll && results.topResult != null) {
             item(key = "header_top_result") {
                 SearchSectionTitle("Top result")
             }
@@ -992,12 +1059,7 @@ private fun SearchResultsView(
         }
 
 
-        // ====================================================================
-        // STEP 1b — ALSO MATCHING: the same-named song or album that lost the top
-        // spot on plays ("graduation": Kanye West's album under benny blanco's
-        // song, or the other way round). A searched album never disappears.
-        // ====================================================================
-        results.runnerUp?.let { runnerUp ->
+        if (showAll) results.runnerUp?.let { runnerUp ->
             item(key = "header_also_matching") {
                 SearchSectionTitle("Also matching")
             }
@@ -1015,13 +1077,14 @@ private fun SearchResultsView(
             }
         }
 
-        // ====================================================================
-        // STEP 2 — ARTIST & ALBUM (EXACT SIDE-BY-SIDE CARDS)
-        // Only shown when searching for songs/general queries. When searching
-        // specifically for an artist, the artist is already in Top Result,
-        // so we skip this section to directly show their top famous songs.
-        // ====================================================================
-        if (!isArtistSearch && (primaryArtist != null || primaryAlbum != null)) {
+        if (showAll || filter == SearchResultFilter.TRACKS) {
+            trackRows(R.string.tracks, "tracks", visibleTracks)
+        }
+        if (showAll || filter == SearchResultFilter.VIDEOS) {
+            trackRows(R.string.search_filter_videos, "videos", videos)
+        }
+
+        if (showAll && !isArtistSearch && (primaryArtist != null || primaryAlbum != null)) {
             item(key = "header_artist_album") {
                 val headerTitle = when {
                     primaryArtist != null && primaryAlbum != null -> if (isSingleRelease) "Artist & Single" else "Artist & Album"
@@ -1044,7 +1107,8 @@ private fun SearchResultsView(
                             artworkUrl = artist.thumbnail?.takeUnless { it.contains("i.ytimg.com/vi/") },
                             round = true,
                             onClick = { onArtistClick(artist) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            artistKey = artistArtworkKey(artist.id, artist.name)
                         )
                     }
                     primaryAlbum?.let { album ->
@@ -1062,84 +1126,41 @@ private fun SearchResultsView(
             }
         }
 
-        // ====================================================================
-        // STEP 3 — ACTUAL SEARCH RESULTS (REAL QUERY-MATCHED SONGS)
-        // ====================================================================
-        item(key = "header_matching_songs") {
-            SearchSectionTitle(if (isArtistSearch) "Top Songs" else "Songs")
-        }
-
-        if (songsBelowFeatured.isNotEmpty()) {
-            items(
-                items = songsBelowFeatured,
-                key = { "match_${it.id}" },
-                contentType = { "song" }
-            ) { track ->
-                val isCurrent = track.id == currentTrackId
-                TrackRowItem(
-                    track = track,
-                    releaseTypes = results.releaseTypes,
-                    isCurrent = isCurrent,
-                    isPlaying = isPlaying,
-                    playlist = listOf(track),
-                    onTrackClick = onTrackClick,
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onMenuClick = onMenuClick
-                )
+        if ((showAll || filter == SearchResultFilter.ALBUMS) && allAlbums.isNotEmpty()) {
+            item(key = "header_albums") { SearchSectionTitle(str(R.string.albums)) }
+            items(allAlbums.take(limit), key = { "album_${it.id}" }) { album ->
+                AlbumRowItem(album, results.albumPlayCounts[album.id] ?: 0L) { onPlaylistClick(album) }
             }
-        } else {
-            item(key = "empty_matching_songs") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No matching songs found",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (query.isNotBlank()) "No songs match \"$query\". Check spelling or try searching another artist or title."
-                        else "No songs found for this search.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                }
+        }
+        if ((showAll || filter == SearchResultFilter.ARTISTS) && allArtists.isNotEmpty()) {
+            item(key = "header_artists") { SearchSectionTitle(str(R.string.artists)) }
+            items(allArtists.take(limit), key = { "artist_${it.id}" }) { artist ->
+                SuggestedArtistRow(artist, onClick = { onArtistClick(artist) })
+            }
+        }
+        if ((showAll || filter == SearchResultFilter.PLAYLISTS) && results.playlists.isNotEmpty()) {
+            item(key = "header_playlists") { SearchSectionTitle(str(R.string.playlists)) }
+            items(results.playlists.distinctBy { it.id }.take(limit), key = { "playlist_${it.id}" }) { playlist ->
+                AlbumRowItem(playlist, 0L) { onPlaylistClick(playlist) }
             }
         }
 
-        // ====================================================================
-        // STEP 4 — RECOMMENDATIONS (EXACTLY 3 MAXIMUM, SUPPLEMENTARY)
-        // ====================================================================
-        val recommendations = results.recommendations.take(3)
-        if (recommendations.isNotEmpty()) {
-            item(key = "header_recommendations") {
-                SearchSectionTitle("Recommendations")
+        val empty = when (filter) {
+            SearchResultFilter.ALL -> results.isEmpty()
+            SearchResultFilter.TRACKS -> visibleTracks.isEmpty()
+            SearchResultFilter.VIDEOS -> videos.isEmpty()
+            SearchResultFilter.ALBUMS -> allAlbums.isEmpty()
+            SearchResultFilter.ARTISTS -> allArtists.isEmpty()
+            SearchResultFilter.PLAYLISTS -> results.playlists.isEmpty()
+        }
+        if (empty && results.isComplete) {
+            item(key = "empty_search_filter") {
+                Text(str(R.string.search_no_matching_results), modifier = Modifier.padding(vertical = 24.dp))
             }
-
-            items(
-                items = recommendations,
-                key = { "rec_${it.id}" },
-                contentType = { "song" }
-            ) { track ->
-                val isCurrent = track.id == currentTrackId
-                TrackRowItem(
-                    track = track,
-                    isCurrent = isCurrent,
-                    isPlaying = isPlaying,
-                    playlist = listOf(track),
-                    onTrackClick = onTrackClick,
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onMenuClick = onMenuClick
-                )
-            }
+        }
+        if (showAll) {
+            trackRows(R.string.recommendations, "recommendations",
+                results.recommendations.filterNot { it.id in featuredIds }.take(3))
         }
     }
     // While the ranked results are still on their way (partial results on screen), a thin line at
@@ -1302,17 +1323,31 @@ private fun SearchSectionTitle(text: String) {
 /** An artist offered while typing: round photo, name, and "Artist", opening their page on tap. */
 @Composable
 private fun SuggestedArtistRow(artist: Artist, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val art = rememberArtworkOpeningSource("search:suggestion:${artist.id}")
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable {
+                if (!artist.thumbnail.isNullOrBlank()) {
+                    art.start(artistArtworkKey(artist.id, artist.name), 20.dp) {
+                        coil.compose.AsyncImage(
+                            model = artist.thumbnail,
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                onClick()
+            }
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .then(art.modifier)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
@@ -1563,10 +1598,18 @@ private fun SearchMiniCard(
     artworkUrl: String?,
     round: Boolean,
     onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artistKey: String? = null
 ) {
-    SearchCard(modifier = modifier, onClick = onClick) {
-        SearchArtwork(artworkUrl, title, 52.dp, round)
+    val art = rememberArtworkOpeningSource("search:quick:$artistKey")
+    val open = if (onClick != null && artistKey != null && !artworkUrl.isNullOrBlank()) ({
+        art.start(artistKey, 26.dp) {
+            ArtworkCard(artworkUrl, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false, sizeToConstraints = true)
+        }
+        onClick()
+    }) else onClick
+    SearchCard(modifier = modifier, onClick = open) {
+        SearchArtwork(artworkUrl, title, 52.dp, round, if (artistKey != null) art.modifier else Modifier)
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1603,9 +1646,10 @@ private fun androidx.compose.foundation.layout.RowScope.SearchHeroContent(
     title: String,
     titleColor: Color,
     subtitle: String,
-    playable: Boolean
+    playable: Boolean,
+    artworkModifier: Modifier = Modifier
 ) {
-    SearchArtwork(artworkUrl, title, 88.dp, round)
+    SearchArtwork(artworkUrl, title, 88.dp, round, artworkModifier)
     Spacer(modifier = Modifier.width(14.dp))
     Column(modifier = Modifier.weight(1f)) {
         Text(
@@ -1671,14 +1715,23 @@ private fun SearchHeroCard(
         }
         is SearchTopResult.ArtistResult -> {
             val artist = tr.artist
-            SearchCard(modifier = Modifier.fillMaxWidth(), onClick = { onArtistClick(artist) }) {
+            val art = rememberArtworkOpeningSource("search:result:${artist.id}")
+            SearchCard(modifier = Modifier.fillMaxWidth(), onClick = {
+                if (!artist.thumbnail.isNullOrBlank()) {
+                    art.start(artistArtworkKey(artist.id, artist.name), 44.dp) {
+                        ArtworkCard(artist.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false, sizeToConstraints = true)
+                    }
+                }
+                onArtistClick(artist)
+            }) {
                 SearchHeroContent(
                     artworkUrl = artist.thumbnail,
                     round = true,
                     title = artist.name,
                     titleColor = MaterialTheme.colorScheme.onBackground,
                     subtitle = str(R.string.artist),
-                    playable = false
+                    playable = false,
+                    artworkModifier = art.modifier
                 )
             }
         }

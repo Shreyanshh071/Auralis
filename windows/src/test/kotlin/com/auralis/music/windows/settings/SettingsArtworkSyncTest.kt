@@ -1,6 +1,10 @@
 package com.auralis.music.windows.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import com.auralis.music.windows.LocalBackgroundGlassSource
+import com.auralis.music.windows.recordPopupGlass
+import com.auralis.music.windows.rememberPopupGlassSource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.ImageComposeScene
@@ -12,71 +16,59 @@ import androidx.compose.ui.unit.dp
 import com.auralis.music.ui.theme.ArtworkPalette
 import com.auralis.music.windows.player.ArtworkBackdrop
 import com.auralis.music.windows.player.LocalArtworkBackdrop
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.test.*
 
 class SettingsArtworkSyncTest {
-    private fun cover(rgb: Int): String {
-        val image = BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB)
-        for (y in 0 until 64) for (x in 0 until 64) image.setRGB(x, y, rgb)
-        val file = File.createTempFile("auralis-cover", ".png").apply { deleteOnExit() }
-        ImageIO.write(image, "png", file)
-        return file.absolutePath
-    }
-
     private class Probe(val panel: Int, val dialog: Int)
 
-    /** Renders the settings popup over [backdrop] until the artwork has loaded and crossfaded. */
-    private fun render(backdrop: State<ArtworkBackdrop?>, scene: ImageComposeScene, from: Long, save: String? = null): Probe {
-        var time = from
-        var image: org.jetbrains.skia.Image? = null
-        repeat(90) {
-            image?.close()
-            Thread.sleep(15)
-            image = scene.render(time); time += 16_666_667L
+    private fun render(scene: ImageComposeScene, from: Long): Probe {
+        repeat(24) { frame -> scene.render(from + frame * 16_666_667L).close() }
+        return scene.render(from + 400_000_000L).use { image ->
+            val bitmap = image.toComposeImageBitmap()
+            fun pixel(x: Int, y: Int) = IntArray(1).also {
+                bitmap.readPixels(it, startX = x, startY = y, width = 1, height = 1)
+            }[0]
+            Probe(panel = pixel(120, 500), dialog = pixel(450, 310))
         }
-        val bitmap = image!!.toComposeImageBitmap()
-        if (save != null) File(System.getProperty("java.io.tmpdir"), save).writeBytes(
-            image!!.encodeToData()!!.bytes)
-        fun pixel(x: Int, y: Int) = IntArray(1).also { bitmap.readPixels(it, startX = x, startY = y, width = 1, height = 1) }[0]
-        return Probe(panel = pixel(120, 500), dialog = pixel(450, 120)).also { image!!.close() }
     }
 
-    private fun channels(argb: Int) = Triple((argb shr 16) and 255, (argb shr 8) and 255, argb and 255)
-
-    @Test fun settingsPanelFollowsTheCurrentSongsArtwork() {
-        val red = ArtworkBackdrop(cover(0xD02020), ArtworkPalette(Color(0xFFD02020), Color(0xFFD02020), Color(0xFFD02020)))
-        val blue = ArtworkBackdrop(cover(0x2040D0), ArtworkPalette(Color(0xFF2040D0), Color(0xFF2040D0), Color(0xFF2040D0)))
-        val backdrop = mutableStateOf<ArtworkBackdrop?>(red)
+    @Test fun settingsAndPickerGlassFollowTheSong() {
+        val red = ArtworkBackdrop("red-artwork", ArtworkPalette(Color.Red, Color.Red, Color.Red))
+        val blue = ArtworkBackdrop("blue-artwork", ArtworkPalette(Color.Blue, Color.Blue, Color.Blue))
+        val backdrop = mutableStateOf<ArtworkBackdrop?>(null)
+        val showPicker = mutableStateOf(false)
         val scene = ImageComposeScene(900, 600, coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined) {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                CompositionLocalProvider(LocalArtworkBackdrop provides backdrop.value) {
+                val source = rememberPopupGlassSource()
+                Box(Modifier.fillMaxSize().recordPopupGlass(source)
+                    .background(backdrop.value?.palette?.primary ?: Color.Black))
+                CompositionLocalProvider(LocalArtworkBackdrop provides backdrop.value,
+                    LocalBackgroundGlassSource provides source) {
                     SettingsPopupOverlay(Modifier.fillMaxSize(), {}) {
                         Column(Modifier.fillMaxSize().padding(24.dp)) {
                             Text("General")
-                            Surface(Modifier.padding(start = 300.dp, top = 40.dp).size(260.dp, 120.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh) { Text("Dialog") }
+                            if (showPicker.value) SettingsPickerSheet("Start when idle", onDismiss = {}) {
+                                Spacer(Modifier.fillMaxWidth().height(120.dp))
+                            }
                         }
                     }
                 }
             }
         }
         try {
-            val onRed = render(backdrop, scene, 0L, "auralis-settings-red.png")
+            val plain = render(scene, 0L)
+            assertEquals(Color(0xFF232528).toArgb(), plain.panel)
+            backdrop.value = red
+            val panel = render(scene, 1_000_000_000L)
+            assertTrue(Color(panel.panel).red > .45f && Color(panel.panel).blue < .1f)
+            showPicker.value = true
+            val onRed = render(scene, 2_000_000_000L)
             backdrop.value = blue
-            val onBlue = render(backdrop, scene, 2_000_000_000L, "auralis-settings-blue.png")
-            backdrop.value = null
-            val plain = render(backdrop, scene, 4_000_000_000L, "auralis-settings-plain.png")
-            val (rr, rg, rb) = channels(onRed.panel)
-            val (br, bg, bb) = channels(onBlue.panel)
-            assertTrue(rr > rb + 30, "Red song: panel shows the red artwork field: ${Integer.toHexString(onRed.panel)}")
-            assertTrue(bb > br + 30, "Blue song: panel follows the song change: ${Integer.toHexString(onBlue.panel)}")
-            assertEquals(Color(0xFF1C1B20).toArgb(), plain.panel, "No artwork background keeps the neutral panel")
-            assertEquals(255, onRed.dialog ushr 24, "Dialog containers inside settings stay opaque")
-            val (dr, _, db) = channels(onRed.dialog)
-            assertTrue(dr > db, "Dialog containers carry a wash of the song colour: ${Integer.toHexString(onRed.dialog)}")
+            val onBlue = render(scene, 3_000_000_000L)
+            assertTrue(Color(onRed.dialog).red > Color(onRed.dialog).blue + .1f)
+            assertTrue(Color(onBlue.dialog).blue > Color(onBlue.dialog).red + .1f)
+            assertNotEquals(onRed.panel, onRed.dialog)
+            assertNotEquals(plain.dialog, onBlue.dialog)
         } finally { scene.close() }
     }
 }

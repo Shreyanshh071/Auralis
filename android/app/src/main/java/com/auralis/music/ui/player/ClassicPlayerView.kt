@@ -98,7 +98,12 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.collectAsState
+import com.auralis.music.data.datastore.SettingsDataStore
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -143,7 +148,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -166,6 +170,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -358,12 +364,18 @@ fun ClassicPlayerView(
                         heroArtworkPositionInRoot = coordinates.positionInRoot()
                         heroArtworkWidthPx = coordinates.size.width.toFloat()
                     }
-                }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            // Measure the stationary expanded slot, never the transformed sleeve.
+            Box(
+            modifier = Modifier
+                .fillMaxSize()
                 .then(artworkMotionModifier)
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0f)
                     val compactScale = if (heroArtworkWidthPx > 0f) {
-                        (nominalArtworkSizePx / heroArtworkWidthPx).coerceIn(0.12f, 0.4f)
+                        nominalArtworkSizePx / heroArtworkWidthPx
                     } else {
                         1f
                     }
@@ -399,6 +411,8 @@ fun ClassicPlayerView(
                 }
 
                 if (queue.isNotEmpty()) {
+                    val reducedMotion = LocalReducedMotion.current
+                    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
                     HorizontalPager(
                         state = pagerState,
                         key = { page -> "${queue.getOrNull(page)?.id.orEmpty()}_$page" },
@@ -406,11 +420,16 @@ fun ClassicPlayerView(
                         beyondViewportPageCount = 1,
                         flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
                             state = pagerState,
-                            snapPositionalThreshold = 0.35f
+                            snapPositionalThreshold = 0.35f,
+                            snapAnimationSpec = if (reducedMotion) snap() else spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .clip(artworkShape)
                     ) { pageIndex ->
                         val pageTrack = if (queue.isNotEmpty() && pageIndex in queue.indices) {
                             val qTrack = queue[pageIndex]
@@ -428,39 +447,14 @@ fun ClassicPlayerView(
                                     .crossfade(true)
                                     .build()
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val pageOffset = kotlin.math.abs((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, 1f)
-                                        val scale = 1f - (pageOffset * 0.15f)
-                                        scaleX = scale
-                                        scaleY = scale
-                                    }
-                                    .drawWithContent {
-                                        drawContent()
-                                        val pageOffset = kotlin.math.abs((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, 1f)
-                                        if (pageOffset > 0.001f) {
-                                            drawRoundRect(
-                                                color = Color.Black,
-                                                alpha = (pageOffset * 0.70f).coerceIn(0f, 0.70f),
-                                                cornerRadius = CornerRadius(with(density) { 24.dp.toPx() })
-                                            )
-                                        }
-                                    }
-                                    .hiddenWhileCanvasBackdrop(pageTrack.id) { headerCoverReveal }
-                                    .graphicsLayer {
-                                        shape = artworkShape
-                                        shadowElevation = if (coverAtRest) 14.dp.toPx() else 0f
-                                        ambientShadowColor = Color.Black.copy(alpha = .5f)
-                                        spotShadowColor = Color.Black.copy(alpha = .5f)
-                                    }
-                                    .clip(artworkShape)
-                                    .background(Color.Black.copy(alpha = 0.35f)),
-                                contentAlignment = Alignment.Center
+                            PlayerSwipeArtwork(
+                                pagerState = pagerState,
+                                page = pageIndex,
+                                direction = direction,
+                                animate = !reducedMotion,
+                                modifier = Modifier.hiddenWhileCanvasBackdrop(pageTrack.id) { headerCoverReveal }
                             ) {
+                                Spacer(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
                                 // Small cover first: usually already in memory from the queue / mini
                                 // player, so a song change never shows an empty box while the
                                 // high-res artwork below fades in over it.
@@ -495,12 +489,6 @@ fun ClassicPlayerView(
                             .hiddenWhileCanvasBackdrop(displayedTrack.id) { headerCoverReveal }
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .shadow(
-                                elevation = 14.dp,
-                                shape = artworkShape,
-                                ambientColor = Color.Black.copy(alpha = 0.50f),
-                                spotColor = Color.Black.copy(alpha = 0.50f)
-                            )
                             .clip(artworkShape)
                             .background(Color.Black.copy(alpha = 0.35f)),
                         contentAlignment = Alignment.Center
@@ -521,19 +509,20 @@ fun ClassicPlayerView(
         }
 
         }
+        }
 
+        // Keep the measured cover bounds stable through the entire lyrics transition.
+        PlayerAudioStatsLine(Modifier.graphicsLayer {
+            alpha = controlsAlpha * ClassicPlayerViewportMotion.expandedMetadataAlpha(compactHeaderProgress.value)
+        })
         Spacer(modifier = Modifier.playerGap(ideal = 13.dp * spacing, minimum = 4.dp))
 
-        if (!uiState.showInlineLyrics) {
-            // Hidden preview keeps its room, so nothing moves when it is toggled; on a short
-            // screen this empty room is the first height given back.
-            Spacer(modifier = Modifier.playerGap(ideal = inlineLyricsSlotHeight(), minimum = 0.dp))
-        } else Box(
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = Modifier.fillMaxWidth().height(inlineLyricsSlotHeight())
                 .graphicsLayer { alpha = 1f - compactHeaderProgress.value },
             contentAlignment = Alignment.Center
         ) {
-            run {
+            if (uiState.showInlineLyrics) {
                 InlinePlayerLyrics(
                     lyrics = uiState.lyrics,
                     positionState = inlineLyricsPositionState,
@@ -1569,8 +1558,7 @@ internal fun rememberClassicPlayerMotion(
         }
     }
 
-    // The artwork and metadata share one interruption-safe spring path. The
-    // content follows with a softer upward spring and a short opacity ramp.
+    // The artwork and metadata share the same 420ms collapse in either direction.
     val heroProgress = remember { Animatable(ClassicPlayerViewportMotion.heroProgressTarget(currentTab)) }
     val compactHeaderProgress = remember(heroProgress) { heroProgress.asState() }
     LaunchedEffect(currentTab, reducedMotion) {
@@ -1578,10 +1566,6 @@ internal fun rememberClassicPlayerMotion(
         if (reducedMotion) {
             heroProgress.snapTo(target)
         } else if (heroProgress.value != target) {
-            // The tab's list spends its first frames being built. Leaving rest after that keeps
-            // the cover out of those long frames; a change mid-flight carries straight on.
-            val atRest = heroProgress.value <= 0.001f || heroProgress.value >= 0.999f
-            if (atRest) repeat(ClassicPlayerViewportMotion.HeroSettleFrames) { withFrameNanos { } }
             heroProgress.animateTo(target, heroMotionSpec)
         }
     }
@@ -2568,14 +2552,18 @@ private fun ClassicQueueActionTile(
     description: String,
     active: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isToggle: Boolean = false
 ) {
     Box(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(alpha = if (active) 0.22f else 0.12f))
-            .clickable(onClick = onClick),
+            .then(
+                if (isToggle) Modifier.toggleable(value = active, role = Role.Switch) { onClick() }
+                else Modifier.clickable(onClick = onClick)
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -2768,12 +2756,19 @@ internal fun ClassicQueueContent(
                 onClick = onShowOutputPicker,
                 modifier = Modifier.weight(1f)
             )
+            val settings = remember(queueContext) { SettingsDataStore(queueContext) }
+            val automixEnabledFlow = remember(settings) {
+                settings.settingsFlow.map { it.automixEnabled }.distinctUntilChanged()
+            }
+            val automixEnabled by automixEnabledFlow.collectAsState(initial = false)
+            val scope = rememberCoroutineScope()
             ClassicQueueActionTile(
-                icon = Icons.Default.Bedtime,
-                description = str(R.string.sleep_timer_2),
-                active = uiState.sleepTimerSeconds > 0 || uiState.isSleepTimerEndOfSong,
-                onClick = onShowSleepDialog,
-                modifier = Modifier.weight(1f)
+                icon = Icons.Default.GraphicEq,
+                description = str(R.string.audio_automix),
+                active = automixEnabled,
+                onClick = { scope.launch { settings.setAutomixEnabled(!automixEnabled) } },
+                modifier = Modifier.weight(1f),
+                isToggle = true
             )
         }
 

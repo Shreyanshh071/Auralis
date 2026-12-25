@@ -1,5 +1,6 @@
 package com.auralis.music.ui.profile
 
+import com.auralis.music.ui.glass.frostInset
 import com.auralis.music.ui.screens.SettingsGroup
 import com.auralis.music.ui.screens.SettingsNavRow
 import com.auralis.music.ui.screens.SettingsPage
@@ -115,7 +116,6 @@ fun ProfileSheet(
     onAudioQualityChange: (com.auralis.music.domain.model.AudioQuality) -> Unit = {},
     onToggleGaplessPlayback: (Boolean) -> Unit = {},
     onToggleSkipSilence: (Boolean) -> Unit = {},
-    onToggleSpatialAudio: (Boolean) -> Unit = {},
     onClearCache: () -> Unit = {},
     onDismiss: () -> Unit,
     historyRepository: com.auralis.music.domain.repository.HistoryRepository? = null,
@@ -179,8 +179,7 @@ fun ProfileSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(68.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)),
+                        Modifier.size(68.dp).frostInset(CircleShape, MaterialTheme.colorScheme.onBackground.copy(alpha = .09f)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (profile.avatarUrl != null) {
@@ -213,16 +212,18 @@ fun ProfileSheet(
                     androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_discord),
                     str(R.string.account_ui_discord_presence),
                     str(if (discord.isLoggedIn && discord.enableRichPresence)
-                        R.string.account_ui_discord_sharing else R.string.connect_rich_presence_display_song_activ)
+                        R.string.account_ui_discord_sharing else R.string.connect_rich_presence_display_song_activ),
+                    destination = subPagePush
                 ) { isDiscordIntegrationOpen = true }
                 SettingsNavRow(
                     Icons.Default.PlayArrow,
                     str(R.string.youtube_account),
                     if (youTubeSignedIn) youtubeLabel.ifBlank { str(R.string.signed_in) } +
                         " · " + str(R.string.age_restricted_songs_unlocked)
-                    else str(R.string.sign_in_to_download_age_restricted_songs)
+                    else str(R.string.sign_in_to_download_age_restricted_songs),
+                    destination = subPagePush
                 ) { isYouTubeAccountOpen = true }
-                SettingsNavRow(Icons.Default.SwapHoriz, str(R.string.import_playlists), str(R.string.from_youtube_music_or_spotify)) {
+                SettingsNavRow(Icons.Default.SwapHoriz, str(R.string.import_playlists), str(R.string.from_youtube_music_or_spotify), destination = subPagePush) {
                     isImportPlaylistsOpen = true
                 }
             }
@@ -263,7 +264,7 @@ fun ProfileSheet(
         error = authUiState.deleteAccountError, onConfirm = onDeleteAccount,
         onDismiss = { if (!authUiState.isDeletingAccount) showDeleteDialog = false })
 
-    AuralisPushedPage(page = subPage) { page ->
+    AuralisPushedPage(page = subPage, parent = subPagePush) { page ->
         when (page) {
             ProfileSubPage.IMPORT_PLAYLISTS -> com.auralis.music.ui.screens.ImportPlaylistsScreen(
                 onDismiss = { isImportPlaylistsOpen = false },
@@ -302,7 +303,6 @@ fun ProfileSheet(
                     onAudioQualityChange = onAudioQualityChange,
                     onToggleGaplessPlayback = onToggleGaplessPlayback,
                     onToggleSkipSilence = onToggleSkipSilence,
-                    onToggleSpatialAudio = onToggleSpatialAudio,
                     onClearCache = onClearCache,
                     onNavigateToAccount = { isSettingsOpen = false },
                     onDismiss = { isSettingsOpen = false },

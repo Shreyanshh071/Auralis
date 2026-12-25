@@ -153,7 +153,7 @@ object SettingsBackupManager {
             val preservedContent = if (payload.includesSecrets) emptySet() else SettingsBackupCodec.CONTENT_SECRET_KEYS
             val preservedAi = if (payload.includesSecrets) emptySet() else SettingsBackupCodec.AI_TRANSLATION_SECRET_KEYS
 
-            app.appearanceSettingsDataStore.restoreMap(payload.appearance)
+            app.appearanceSettingsDataStore.restoreMap(payload.appearance, preservedKeys = setOf(APPEARANCE_DEFAULTS_1146.name))
             app.settingsDataStore.restoreMap(payload.player)
             app.contentSettingsDataStore.restoreMap(payload.content, preservedKeys = preservedContent)
             app.privacyDataStore.restoreMap(payload.privacy)

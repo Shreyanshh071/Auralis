@@ -90,7 +90,7 @@ internal class AudioTransitionController(
         val requestedMs = if (settings.automixEnabled) 5_000L else (settings.crossfadeSeconds * 1000).toLong()
         val plan = if (settings.automixEnabled) AutoMixPlanner.plan(
             analyzer?.analysisFor(current.id), analyzer?.analysisFor(next.id), current.info(duration), next.info(next.duration * 1000L),
-            primary.currentPosition, requestedMs, 1_000L, false
+            primary.currentPosition, requestedMs, 1_000L, false, maxBeats = settings.automixMaxBeats
         ) else AutoMixPlan.fallback(requestedMs, (duration - requestedMs - 250L).coerceAtLeast(0L), "fixed fade")
         if (plan.blocked || plan.style == AutoMixStyle.GAPLESS) return
         // Missing/low-confidence analysis produces the planner's ordinary fade fallback. Respect
@@ -153,7 +153,7 @@ internal class AudioTransitionController(
                     player.volume = baseVolume * inGain
                     // Ease the incoming tempo back to the user's rate before the session handoff.
                     player.playbackParameters = PlaybackParameters(
-                        baseRate.speed * (plan.incomingPlaybackRate.toFloat() * (1f - p) + p), baseRate.pitch
+                        baseRate.speed * AudioTransitionPolicy.incomingRate(plan.incomingPlaybackRate, p), baseRate.pitch
                     )
                     applyFilters(plan, p)
                 }

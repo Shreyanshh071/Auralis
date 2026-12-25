@@ -40,14 +40,20 @@ fun AppearanceSettings.withReducedEffects(): AppearanceSettings {
         }
     }
     return copy(
+        reduceEffects = true,
+        highRefreshRate = false,
         liquidGlass = false,
         standardLyricsBlur = false,
         enableGlowingLyricsEffect = false,
         animatedCovers = false,
+        spotifyCanvas = false,
         playerBackgroundStyle = calmPlayer,
         miniPlayerBackgroundStyle = calmMini
     )
 }
+
+internal fun AppearanceSettings.shouldReduceEffects(batterySaverOn: Boolean): Boolean =
+    reduceEffects || (reduceEffectsOnBatterySaver && batterySaverOn)
 
 /** True while Android's battery saver is on; follows changes live. */
 @Composable
@@ -74,6 +80,6 @@ fun rememberBatterySaverOn(): Boolean {
 @Composable
 fun AppearanceSettings.effectiveForDrawing(): AppearanceSettings {
     val batterySaver = if (reduceEffectsOnBatterySaver && !reduceEffects) rememberBatterySaverOn() else false
-    val reduce = reduceEffects || batterySaver
+    val reduce = shouldReduceEffects(batterySaver)
     return remember(this, reduce) { if (reduce) withReducedEffects() else this }
 }

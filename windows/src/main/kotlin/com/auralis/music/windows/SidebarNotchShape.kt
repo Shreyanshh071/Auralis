@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.LayoutDirection
  * rounded by [radius]. [notchWidth] and [notchHeight] are the card's size plus the gap around it;
  * a card as wide as the panel just makes the panel shorter.
  */
-internal class SidebarNotchShape(private val radius: Dp, private val notchWidth: Dp, private val notchHeight: Dp) : Shape {
+internal data class SidebarNotchShape(private val radius: Dp, private val notchWidth: Dp, private val notchHeight: Dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val r = with(density) { radius.toPx() }
         val w = size.width

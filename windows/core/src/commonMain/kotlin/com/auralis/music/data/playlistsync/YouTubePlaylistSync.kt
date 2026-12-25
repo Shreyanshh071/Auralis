@@ -1,7 +1,6 @@
 package com.auralis.music.data.playlistsync
 
 import com.auralis.music.data.network.*
-import com.auralis.music.data.network.provider.LyricsSearchQuery
 import com.auralis.music.domain.model.Track
 import org.json.*
 import java.security.MessageDigest
@@ -9,7 +8,7 @@ import java.security.MessageDigest
 /** Transport is supplied by the platform's selected YouTube Music session. */
 class YouTubePlaylistSync(private val identity: suspend () -> String,
     private val post: suspend (String, JSONObject) -> JSONObject,
-    private val search: suspend (String) -> List<Track> = { InnerTubeClient().search(it, InnerTubeClient.FILTER_SONGS).songs },
+    private val search: suspend (String) -> List<Track> = { InnerTubeClient().searchForPlayback(it, InnerTubeClient.FILTER_SONGS) },
     private val libraryPlaylists: suspend () -> List<Pair<String, String>> = {
         YouTubeMusicLibrary.fetchPlaylists().orEmpty().filterNot { it.isLikedMusic }.map { it.id to it.title }
     }
@@ -78,14 +77,17 @@ class YouTubePlaylistSync(private val identity: suspend () -> String,
         return post("playlist/create", JSONObject().put("title", title).put("description", description).put("privacyStatus", "PRIVATE"))
             .optString("playlistId").takeIf(String::isNotBlank) ?: error("YouTube did not confirm creation. Check your library before retrying.")
     }
-    override suspend fun identify(track: Track): String? {
-        if (Regex("[A-Za-z0-9_-]{11}").matches(track.id)) return track.id
-        RecordingMatches.matchedVideoIds[track.id]?.takeIf { Regex("[A-Za-z0-9_-]{11}").matches(it) }?.let { return it }
-        val matches = search("${track.title} ${track.artist}").filter { candidate ->
-            SpicyRecordingMatcher.matches(LyricsSearchQuery(track.title, track.artist, durationMs = track.duration * 1000),
-                SpicyRecording("abcdefghijklmnopqrstuv", candidate.title, candidate.artist, candidate.duration * 1000))
-        }.distinctBy { it.id }
-        return matches.singleOrNull()?.id
+    override suspend fun identify(track: Track): String? = (match(track) as? SyncMatch.Matched)?.remoteId
+
+    override suspend fun match(track: Track): SyncMatch {
+        val videoId = Regex("[A-Za-z0-9_-]{11}")
+        if (videoId.matches(track.id)) return SyncMatch.Matched(track.id)
+        RecordingMatches.getMatchedVideoId(track.id)?.takeIf(videoId::matches)?.let { return SyncMatch.Matched(it) }
+        for (query in PlaylistSyncRecordingMatch.queries(track)) {
+            val candidates = search(query).filter { videoId.matches(it.id) }.map { it.id to it }
+            PlaylistSyncRecordingMatch.choose(track, candidates)?.let { return SyncMatch.Matched(it) }
+        }
+        return SyncMatch.NotFound
     }
     private suspend fun edit(id: String, actions: List<JSONObject>): JSONObject {
         val result = post("browse/edit_playlist", JSONObject().put("playlistId", id).put("actions", JSONArray(actions)))

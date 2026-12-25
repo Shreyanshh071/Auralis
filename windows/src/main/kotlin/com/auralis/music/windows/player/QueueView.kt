@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import com.auralis.music.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -118,7 +117,7 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
     BoxWithConstraints(modifier.fillMaxSize()) {
     // Keep enough trailing room to open at Continue Playing even with only one song left.
     val trailing = (maxHeight - 56.dp * (queue.tracks.size - upcomingStart) - 24.dp).coerceAtLeast(24.dp)
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = trailing)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().then(desktopListScroll(listState)), contentPadding = PaddingValues(bottom = trailing)) {
         if (historyCount > 0) {
             item(key = "history_header") {
                 QueueSectionHeader("History", modifier = reveal(0), action = {
@@ -159,20 +158,26 @@ internal fun QueueList(queue: DesktopPlaybackController.Queue, isPlaying: Boolea
         }
     }
     if (songMenu != null) {
-        val target = menuTarget
-        if (target != null) {
+        com.auralis.music.windows.AnimatedNullableSlot(menuTarget) { target, targetVisible, onExitComplete ->
             val track = queue.tracks.getOrNull(target.index)
             if (track?.id == target.value.id) {
                 key(target.index, track.id) {
                     val remove = if (target.index != queue.index) ({ onRemoveAt(target.index) }) else null
                     CompositionLocalProvider(LocalOptionsSheetHost provides { dismiss, content ->
-                        OptionsMenuPopup(dismiss, scrollBehind = listState, content = content)
+                        OptionsMenuPopup(
+                            onDismiss = dismiss,
+                            scrollBehind = listState,
+                            visible = targetVisible,
+                            onExitComplete = onExitComplete,
+                            content = content
+                        )
                     }) {
                         songMenu(track, remove) { menuTarget = null }
                     }
                 }
             } else {
                 LaunchedEffect(target) { menuTarget = null }
+                LaunchedEffect(targetVisible) { if (!targetVisible) onExitComplete() }
             }
         }
     }
@@ -213,17 +218,17 @@ private fun QueueRow(
             .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
     ) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-            DesktopArtwork(track.thumbnail, Modifier.fillMaxSize(), 8.dp, track.title)
+            DesktopArtwork(track.thumbnail, Modifier.fillMaxSize(), 8.dp, track.title, thumbnailSize = 44.dp)
             if (isCurrent) {
                 Box(
                     Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.30f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = desktopText("Currently playing"),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                    com.auralis.music.ui.player.MorphingPlayPauseGlyph(
+                        isPlaying,
+                        color = Color.White,
+                        modifier = Modifier.size(width = 15.dp, height = 18.dp),
+                        label = desktopText("Currently playing")
                     )
                 }
             }
@@ -253,6 +258,7 @@ private fun QueueRow(
                 }
                 if (onOpenSongMenu == null && onRemove != null) {
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        com.auralis.music.ui.components.DesktopModalEffect()
                         DropdownMenuItem(text = { Text(desktopText("Remove from queue")) }, onClick = { menuOpen = false; onRemove() })
                     }
                 }

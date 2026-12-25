@@ -40,7 +40,8 @@ object SpicyRecordingMatcher {
         if (spotifyId(candidate.id) == null) return false
         val rawTitle = query.recordingTitle ?: query.title
         val targetVersion = versions(rawTitle)
-        if (targetVersion != versions(candidate.title)) return false
+        if (targetVersion != versions(candidate.title) ||
+            com.auralis.music.domain.lyrics.LyricsAlignmentEngine.isVersionClash(rawTitle, candidate.title)) return false
         if (!query.isrc.isNullOrBlank() && !candidate.isrc.isNullOrBlank() &&
             !query.isrc.equals(candidate.isrc, ignoreCase = true)) return false
         val title = TitleCleaner.cleanCoreSongTitle(query.title)
@@ -70,7 +71,9 @@ object SpicyRecordingMatcher {
         val artists = artists(query.artist)
         val otherArtists = artists(candidate.artist)
         if (artists.isEmpty() || otherArtists.isEmpty() || artists.none { it in otherArtists }) return Mismatch.ARTIST
-        if (versions(query.recordingTitle ?: query.title) != versions(candidate.title)) return Mismatch.VERSION
+        val rawTitle = query.recordingTitle ?: query.title
+        if (versions(rawTitle) != versions(candidate.title) ||
+            com.auralis.music.domain.lyrics.LyricsAlignmentEngine.isVersionClash(rawTitle, candidate.title)) return Mismatch.VERSION
         if (!query.isrc.isNullOrBlank() && !candidate.isrc.isNullOrBlank() &&
             !query.isrc.equals(candidate.isrc, ignoreCase = true)) return Mismatch.VERSION
         val duration = query.durationMs?.takeIf { it > 0 } ?: query.durationSec?.times(1000)

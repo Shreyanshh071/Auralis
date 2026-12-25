@@ -31,6 +31,19 @@ class RelatedQueueLoaderTest {
         assertTrue(AutoQueuePolicy.needsRefill(QueueState(extended, 27)))
     }
 
+    @Test fun artistQueueNeverAppendsRelatedSongs() {
+        val queue = AudioQueueManager()
+        queue.setQueue(listOf(seed, song("other")), isUserQueue = true, allowAutoplay = false)
+        assertFalse(AutoQueuePolicy.canExtend(PlayerSettings(), queue.state, false))
+        queue.setShuffle(true)
+        queue.advanceNext()
+        assertFalse(AutoQueuePolicy.canExtend(PlayerSettings(), queue.state, false))
+        queue.setQueue(listOf(seed), isUserQueue = true, allowAutoplay = false)
+        assertFalse(AutoQueuePolicy.canExtend(PlayerSettings(), queue.state, false))
+        queue.setQueue(listOf(seed))
+        assertTrue(AutoQueuePolicy.canExtend(PlayerSettings(), queue.state, false))
+    }
+
     @Test fun relatedRadioIsPreferredWithoutRandomHistoryOrArtistPadding() = runTest {
         val expected = listOf(song("related", "Related Artist"))
         val result = RelatedQueueLoader.load(seed, listOf(seed), { expected }, { error("Do not pad related results") })

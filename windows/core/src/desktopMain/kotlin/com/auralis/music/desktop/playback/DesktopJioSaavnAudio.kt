@@ -4,6 +4,7 @@ import com.auralis.music.data.network.NetworkClientProvider
 import com.auralis.music.data.network.TitleCleaner
 import com.auralis.music.data.network.searchBody
 import com.auralis.music.domain.model.Track
+import com.auralis.music.domain.search.SearchQueryMatcher
 import com.auralis.music.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,11 +37,16 @@ object DesktopJioSaavnAudio {
      * The same recording's stream on JioSaavn (320 kbps when it has one), or null. Never throws
      * except when the caller is canceled: a slow or failing JioSaavn is just a miss.
      */
-    suspend fun find320(track: Track): String? {
+    suspend fun find320(track: Track): String? = find(track, require320 = false)
+
+    /** Only a verified 320 kbps match may take priority over YouTube in High quality. */
+    internal suspend fun findExact320(track: Track): String? = find(track, require320 = true)
+
+    private suspend fun find(track: Track, require320: Boolean): String? {
         if (track.id.startsWith("unavailable:") || track.title.isBlank()) return null
         val started = System.currentTimeMillis()
         val result: Lookup = try {
-            withTimeoutOrNull(LOOKUP_TIMEOUT_MS * 2) { lookUp(track) } ?: Lookup.Missed("timed out")
+            withTimeoutOrNull(LOOKUP_TIMEOUT_MS * 2) { lookUp(track, require320) } ?: Lookup.Missed("timed out")
         } catch (e: CancellationException) {
             // A request's own timeout surfaces as a cancellation; only the caller's cancel propagates.
             currentCoroutineContext().ensureActive()
@@ -57,7 +63,7 @@ object DesktopJioSaavnAudio {
         return (result as? Lookup.Found)?.url
     }
 
-    private suspend fun lookUp(track: Track): Lookup {
+    private suspend fun lookUp(track: Track, require320: Boolean): Lookup {
         val variants = lookupVariants(track).filter { it.artist.isNotBlank() && !it.artist.equals("Spotify Artist", ignoreCase = true) }
         if (variants.isEmpty()) return Lookup.Missed("no artist to search with")
         var rows = 0
@@ -65,7 +71,7 @@ object DesktopJioSaavnAudio {
             val query = "${TitleCleaner.cleanTitle(variant.title)} ${TitleCleaner.cleanArtist(variant.artist)}".trim()
             val results = recordings(call("search.getResults", "q" to query, "p" to "1", "n" to "20").optJSONArray("results"))
             rows += results.size
-            val match = pick(variant, results) ?: continue
+            val match = pick(variant, results, require320) ?: continue
             val encrypted = match.encryptedUrl.ifBlank {
                 val details = call("song.getDetails", "pids" to match.track.id)
                 val recording = details.optJSONObject(match.track.id)?.let(::recording)
@@ -98,9 +104,14 @@ object DesktopJioSaavnAudio {
     }
 
     /** The exact recording among [candidates]: a 320 kbps row first, the uncensored cut first. */
-    internal fun pick(track: Track, candidates: List<Recording>): Recording? {
+    internal fun pick(track: Track, candidates: List<Recording>, require320: Boolean = false): Recording? {
         val rows = candidates.sortedByDescending { it.explicit }
-        return RecordingMatch.pick(track, rows.filter { it.has320 }) { it.track }
+        val highQuality = rows.filter { it.has320 }
+        if (require320) return highQuality.firstOrNull {
+            RecordingMatch.sameRecordingOfKnownLength(track, it.track) &&
+                SearchQueryMatcher.recordingMismatch(track, it.track) == null
+        }
+        return RecordingMatch.pick(track, highQuality) { it.track }
             ?: RecordingMatch.pick(track, rows) { it.track }
     }
 

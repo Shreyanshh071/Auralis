@@ -2,8 +2,12 @@ package com.auralis.music.ui.search
 
 import com.auralis.music.ui.components.IconButton
 import com.auralis.music.ui.components.TextButton
+import com.auralis.music.ui.components.TrackQueueShortcut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.ui.components.secondaryClick
 import androidx.compose.foundation.layout.*
@@ -16,6 +20,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -102,8 +107,10 @@ fun SearchResultsList(
     val songsBelowFeatured = results.songsBelowFeatured()
 
     Box(modifier = Modifier.fillMaxSize()) {
+    val resultsList = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        state = resultsList,
+        modifier = Modifier.fillMaxSize().then(com.auralis.music.ui.components.LocalDesktopListScroll.current(resultsList)),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -609,9 +616,18 @@ fun TrackRowItem(
     onPlayNext: ((Track) -> Unit)? = null,
     onAddToQueue: ((Track) -> Unit)? = null,
     releaseTypes: Map<String, String> = emptyMap(),
+    suggestionRow: Boolean = false,
     onMenuClick: (Track) -> Unit
 ) {
     val strings = LocalSearchUi.current.strings
+    val rowHover = remember { MutableInteractionSource() }
+    val rowHovered by rowHover.collectIsHoveredAsState()
+    val onClick = { onTrackClick(track, playlist) }
+    val rowStyle = if (suggestionRow) Modifier.suggestionHighlight(rowHover)
+        else Modifier.clip(RoundedCornerShape(12.dp))
+    val clickModifier = if (suggestionRow) {
+        Modifier.clickable(interactionSource = rowHover, indication = null, onClick = onClick)
+    } else Modifier.clickable(onClick = onClick)
     LocalSearchUi.current.trackRowContainer(
         { onPlayNext?.invoke(track) },
         { onAddToQueue?.invoke(track) }
@@ -619,10 +635,11 @@ fun TrackRowItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .then(rowStyle)
+                .hoverable(rowHover, enabled = suggestionRow || onAddToQueue != null)
                 // Right-click opens the song's options, as its ⋮ does.
                 .secondaryClick { onMenuClick(track) }
-                .clickable { onTrackClick(track, playlist) }
+                .then(clickModifier)
                 .padding(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -677,6 +694,7 @@ fun TrackRowItem(
                 LocalSearchUi.current.nowPlayingIndicator(isPlaying, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(4.dp))
             }
+            if (onAddToQueue != null) TrackQueueShortcut(rowHovered) { onAddToQueue(track) }
             IconButton(onClick = { onMenuClick(track) }) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,

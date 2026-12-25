@@ -60,7 +60,7 @@ class LyricsInterludeTest {
         var sought = -1L
         val scene = ImageComposeScene(340, 240, coroutineContext = Dispatchers.Unconfined) {
             MaterialTheme { CompositionLocalProvider(LocalAppearanceSettings provides AppearanceSettings(
-                lyricsAnimation = LyricsAnimationMode.SPICY_LYRICS.displayName)) { Box(Modifier.fillMaxSize().background(Color.Black)) {
+                lyricsAnimation = LyricsAnimationMode.SPICY_LYRICS.displayName, lyricsTextPosition = "Left")) { Box(Modifier.fillMaxSize().background(Color.Black)) {
                 SidebarLyricsView(lyrics, position, { sought = it })
             } } }
         }

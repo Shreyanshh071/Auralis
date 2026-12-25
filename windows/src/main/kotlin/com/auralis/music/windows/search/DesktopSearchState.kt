@@ -3,6 +3,7 @@ package com.auralis.music.windows.search
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.SearchResults
 import com.auralis.music.domain.repository.SearchRepository
 import com.auralis.music.data.network.UserSearchRequest
@@ -39,17 +40,25 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
     var liveSongs by mutableStateOf(emptyList<com.auralis.music.domain.model.Track>())
         private set
 
+    var liveArtists by mutableStateOf(emptyList<Artist>())
+        private set
+
     val recentQueries = repository.getRecentSearchQueries()
 
     private var searchJob: Job? = null
     private var suggestionsJob: Job? = null
     private var liveSongsJob: Job? = null
+    private var liveArtistsJob: Job? = null
+    private val suggestionCache = LinkedHashMap<String, List<String>>()
+    private val artistCache = LinkedHashMap<String, List<Artist>>()
+    private val artistSeparators = Regex("[^\\p{L}\\p{N}]+")
     private val liveSongCache = LinkedHashMap<String, List<com.auralis.music.domain.model.Track>>()
 
     /** The phone's SearchViewModel.onQueryChange: typing drops the submitted results and looks up suggestions. */
     fun onQueryChange(newQuery: String) {
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
+        liveArtistsJob?.cancel()
         searchJob?.cancel()
         if (newQuery.isBlank()) {
             clear()
@@ -64,12 +73,14 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         hasSubmitted = false
         // Keep still-relevant suggestions while refining a query, rather than
         // collapsing the popup on every keystroke before the next reply arrives.
-        suggestions = suggestions.filter { it.contains(trimmed, ignoreCase = true) }
+        suggestions = suggestionCache[cacheKey]
+            ?: suggestions.filter { it.startsWith(trimmed, ignoreCase = true) }
+        liveArtists = artistCache[cacheKey] ?: liveArtists.filter { artistMatches(it, trimmed) }
         liveSongs = liveSongCache[cacheKey] ?: reusable.take(8)
         results = SearchResults()
 
         suggestionsJob = scope.launch {
-            delay(120)
+            delay(55)
             val found = try {
                 UserSearchRequest.run { repository.getSuggestions(trimmed).take(3) }
             } catch (e: CancellationException) {
@@ -77,18 +88,37 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
             } catch (_: Exception) {
                 emptyList()
             }
-            if (query.trim() == trimmed) suggestions = found
+            if (query.trim() == trimmed && !hasSubmitted) {
+                suggestionCache.rememberPreview(cacheKey, found)
+                suggestions = found
+            }
+        }
+        liveArtistsJob = scope.launch {
+            if (trimmed.length < 2) return@launch
+            delay(100)
+            try {
+                val found = UserSearchRequest.run { repository.searchLiveArtists(trimmed) }
+                    .filter { artistMatches(it, trimmed) }
+                    .distinctBy { it.name.lowercase() }.take(2)
+                if (query.trim() == trimmed && !hasSubmitted) {
+                    artistCache.rememberPreview(cacheKey, found)
+                    liveArtists = found
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep cached matches when the optional artist request fails.
+            }
         }
         liveSongsJob = scope.launch {
             // Let a short burst of typing settle, then show either provider as soon as it arrives.
-            delay(120)
+            delay(75)
             try {
                 UserSearchRequest.run { repository.searchLiveSongs(trimmed) { songs ->
                     scope.launch {
                         if (query.trim() == trimmed && !hasSubmitted && songs.isNotEmpty()) {
                             val visible = songs.filterNot {it.isMusicVideo && com.auralis.music.windows.settings.DesktopPreferences.store.bool("hideVideos")}.take(8)
-                            if (liveSongCache.size >= 24) liveSongCache.remove(liveSongCache.keys.first())
-                            liveSongCache[cacheKey] = visible
+                            liveSongCache.rememberPreview(cacheKey, visible)
                             liveSongs = visible
                         }
                     }
@@ -108,6 +138,7 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         searchJob?.cancel()
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
+        liveArtistsJob?.cancel()
         query = trimmed
         submittedQuery = trimmed
         hasSubmitted = true
@@ -147,8 +178,10 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         searchJob?.cancel()
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
+        liveArtistsJob?.cancel()
         suggestions = emptyList()
         liveSongs = emptyList()
+        liveArtists = emptyList()
         query = ""
         results = SearchResults()
         isSearching = false
@@ -158,6 +191,22 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
 
     fun clearCache() {
         liveSongCache.clear()
+        suggestionCache.clear()
+        artistCache.clear()
+    }
+
+    private fun artistMatches(artist: Artist, query: String): Boolean {
+        fun normalized(text: String) = text.lowercase().replace(artistSeparators, " ").trim()
+        val typed = normalized(query)
+        val name = normalized(artist.name)
+        return typed.length >= 2 && name.isNotEmpty() &&
+            (name.startsWith(typed) || typed.startsWith("$name "))
+    }
+
+    private fun <T> LinkedHashMap<String, List<T>>.rememberPreview(key: String, results: List<T>) {
+        remove(key)
+        put(key, results)
+        if (size > 24) remove(keys.first())
     }
 
     fun removeRecent(query: String) {

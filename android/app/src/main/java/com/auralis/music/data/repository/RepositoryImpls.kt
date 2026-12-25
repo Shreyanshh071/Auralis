@@ -179,7 +179,7 @@ class LibraryRepositoryImpl(
 
     override suspend fun addTrackToPlaylist(playlistId: String, track: Track): Boolean {
         val orderedTracks = playlistDao.getOrderedTracksForPlaylist(playlistId)
-        if (orderedTracks.any { it.id == track.id }) {
+        if (orderedTracks.any { samePlaylistRecording(it.toDomain(), track) }) {
             return false
         }
         trackDao.upsertTrackPreservingFavorite(track.toEntity())
@@ -206,7 +206,7 @@ class LibraryRepositoryImpl(
 
     override suspend fun reorderPlaylist(playlistId: String, tracks: List<Track>) {
         trackDao.upsertTracksPreservingFavorite(tracks.map { it.toEntity() })
-        val refs = tracks.mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)
@@ -232,7 +232,7 @@ class LibraryRepositoryImpl(
                     incoming.album ?: before.album, incoming.thumbnail)
             }
         }
-        val refs = tracks.mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)
@@ -323,7 +323,9 @@ class HistoryRepositoryImpl(
             .flowOn(Dispatchers.Default)
     }
 
-    override suspend fun addToHistory(track: Track): Unit = withContext(Dispatchers.IO) {
+    override suspend fun addToHistory(track: Track) = addToHistoryAt(track, System.currentTimeMillis())
+
+    suspend fun addToHistoryAt(track: Track, playedAt: Long): Unit = withContext(Dispatchers.IO) {
         if (track.id.isBlank()) return@withContext
         trackDao.upsertTrackPreservingFavorite(track.toEntity())
 
@@ -345,7 +347,7 @@ class HistoryRepositoryImpl(
         }
 
         // Upsert current track at the latest timestamp so it appears at index 0 (the very top)
-        historyDao.upsertHistory(HistoryEntity(trackId = track.id, playedAt = System.currentTimeMillis()))
+        historyDao.upsertHistory(HistoryEntity(trackId = track.id, playedAt = playedAt))
         historyDao.pruneHistoryToCap()
     }
 

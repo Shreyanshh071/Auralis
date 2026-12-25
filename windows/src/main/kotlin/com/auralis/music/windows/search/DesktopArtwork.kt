@@ -22,7 +22,7 @@ import coil3.compose.AsyncImage
  */
 @Composable
 fun DesktopArtwork(url: String?, modifier: Modifier, cornerRadius: Dp, contentDescription: String?,
-    contentScale: ContentScale = ContentScale.Crop, highRes: Boolean = false) {
+    contentScale: ContentScale = ContentScale.Crop, highRes: Boolean = false, thumbnailSize: Dp? = null) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
@@ -38,10 +38,17 @@ fun DesktopArtwork(url: String?, modifier: Modifier, cornerRadius: Dp, contentDe
             // A fixed decode size: sizing to the first layout decoded covers that start tiny (the
             // Now playing panel animating open) at a few pixels, and they stayed pixelated.
             val context = coil3.compose.LocalPlatformContext.current
-            val request = androidx.compose.runtime.remember(source, highRes) {
-                val renderer = com.auralis.music.ui.components.DesktopArtworkRenderer
+            val renderer = com.auralis.music.ui.components.DesktopArtworkRenderer
+            val pixels = when {
+                thumbnailSize != null -> with(androidx.compose.ui.platform.LocalDensity.current) {
+                    thumbnailSize.roundToPx().coerceAtLeast(renderer.ROW_PX)
+                }
+                highRes -> renderer.LARGE_PX
+                else -> renderer.TILE_PX
+            }
+            val request = androidx.compose.runtime.remember(source, highRes, pixels) {
                 // A large cover shows the thumbnail already in memory until it arrives.
-                renderer.request(context, source, if (highRes) renderer.LARGE_PX else renderer.TILE_PX, crossfade = false,
+                renderer.request(context, source, pixels, crossfade = false,
                     placeholderKey = if (highRes) com.auralis.music.ui.components.getOptimizedThumbnailUrl(raw) ?: raw else null)
             }
             AsyncImage(

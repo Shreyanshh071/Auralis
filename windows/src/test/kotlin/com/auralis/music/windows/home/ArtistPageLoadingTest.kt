@@ -15,7 +15,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 class ArtistPageLoadingTest {
     @Test fun tinyExactNameInArtistFilterDoesNotHideTheEstablishedGeneralSearchArtist() = runBlocking {
-        val official = Artist("UCofficial", "De La Soul", subscribers = "650K subscribers")
+        val official = Artist("UCofficial", "De La Soul", thumbnail = "portrait", subscribers = "650K subscribers")
         val tiny = official.copy(id = "UCfan", subscribers = "11 subscribers")
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val id = org.json.JSONObject(chain.request().body!!.let { body -> okio.Buffer().also { body.writeTo(it) }.readUtf8() }).optString("browseId")
@@ -44,13 +44,20 @@ class ArtistPageLoadingTest {
         }.build()
         val artist = Artist("UCexample", "Example Artist", thumbnail = "https://example.com/portrait.jpg")
         val song = Track("exampleSong", "Example Song", artist.name)
+        var overviewPublished = false
         val tube = object : InnerTubeClient(http) {
-            override suspend fun search(query: String, params: String?) =
-                SearchResults(artists = listOf(artist), songs = listOf(song))
+            override suspend fun search(query: String, params: String?): SearchResults {
+                if (params == FILTER_SONGS) assertTrue(overviewPublished, "Artist header must appear before song recovery")
+                return SearchResults(artists = listOf(artist), songs = listOf(song))
+            }
         }
         YouTubeBackoff.trip(com.auralis.music.data.network.PlaybackFailure(com.auralis.music.data.network.FailureCategory.RATE_LIMITED, retryAfterMs = 60000))
         // Start without a channel ID, as a Familiar Artist with only a portrait does.
-        val page = assertNotNull(tube.getArtistPage(artist.copy(id = "")))
+        val page = assertNotNull(tube.getArtistPage(artist.copy(id = "")) { preview ->
+            assertEquals(artist.id, preview.artist.id)
+            overviewPublished = true
+        })
+        assertTrue(overviewPublished)
         assertEquals(listOf(song), page.topSongs)
         assertEquals(artist.id, page.artist.id)
         assertEquals(1, requests, "The explicit artist browse must reach the transport")
@@ -88,10 +95,10 @@ class ArtistPageLoadingTest {
             response
         }.build()
         com.auralis.music.data.network.YouTubeBackoff.trip(com.auralis.music.data.network.PlaybackFailure(com.auralis.music.data.network.FailureCategory.RATE_LIMITED, retryAfterMs = 60000))
-        for (name in listOf("Tame Impala", "TV Girl", "Sidney Gish")) {
+        for (name in listOf("Suki Waterhouse", "Tame Impala", "TV Girl", "Sidney Gish")) {
             val start = System.nanoTime()
             val page = assertNotNull(InnerTubeClient(http).getArtistPage(Artist("", name)) { preview ->
-                println("$name overview ${(System.nanoTime() - start) / 1_000_000}ms: ${preview.topSongs.size} songs, ${preview.albums.size} albums")
+                println("$name preview ${(System.nanoTime() - start) / 1_000_000}ms: ${preview.topSongs.size} songs, ${preview.albums.size} albums")
             }, name)
             println("$name complete ${(System.nanoTime() - start) / 1_000_000}ms; fallback=${page.isFallback}")
             println("${page.artist.name}: ${page.topSongs.size} songs, ${page.albums.size} albums")

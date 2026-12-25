@@ -1,0 +1,312 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Signature Auralis warm espresso gradient -->
+    <radialGradient id="bg-espresso" cx="22%" cy="18%" r="92%" fx="18%" fy="15%">
+      <stop offset="0%" stop-color="#4A3327"/>
+      <stop offset="42%" stop-color="#281B15"/>
+      <stop offset="78%" stop-color="#18110E"/>
+      <stop offset="100%" stop-color="#100B09"/>
+    </radialGradient>
+
+    <radialGradient id="hearth-aura" cx="50%" cy="49%" r="45%">
+      <stop offset="0%" stop-color="#87482E" stop-opacity="0.26"/>
+      <stop offset="65%" stop-color="#402218" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#18110E" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="snow-bokeh" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#F2F7FB" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#F2F7FB" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="snow-flurry" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="76%" stop-color="#EEF5FA" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#EEF5FA" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="snow-ridge-back" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#DCEAF4"/>
+      <stop offset="100%" stop-color="#A6C1D4"/>
+    </linearGradient>
+
+    <!-- Tailored velvet crimson fabric gradients -->
+    <linearGradient id="cap-crimson-main" x1="22%" y1="12%" x2="86%" y2="88%">
+      <stop offset="0%" stop-color="#E34247"/>
+      <stop offset="50%" stop-color="#B32127"/>
+      <stop offset="100%" stop-color="#6F1015"/>
+    </linearGradient>
+
+    <linearGradient id="cap-crimson-fold" x1="15%" y1="0%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#8E171D"/>
+      <stop offset="55%" stop-color="#6A0F14"/>
+      <stop offset="100%" stop-color="#48080C"/>
+    </linearGradient>
+
+    <linearGradient id="cap-highlight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F7817D" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#D93B40" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Warm shearling cream cuff & pom-pom -->
+    <linearGradient id="shearling-cuff" x1="30%" y1="0%" x2="62%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#F2ECE3"/>
+      <stop offset="100%" stop-color="#CFC2B3"/>
+    </linearGradient>
+
+    <radialGradient id="shearling-pom" cx="36%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#F4EEE6"/>
+      <stop offset="100%" stop-color="#C6B9AC"/>
+    </radialGradient>
+
+    <!-- Crisp high-contrast snow drift gradient -->
+    <linearGradient id="snow-horizon" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="48%" stop-color="#ECF4FA"/>
+      <stop offset="100%" stop-color="#BBD3E4"/>
+    </linearGradient>
+
+    <linearGradient id="snow-powder" x1="35%" y1="0%" x2="55%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#F0F6FA"/>
+      <stop offset="100%" stop-color="#BED7E8"/>
+    </linearGradient>
+
+    <!-- High-legibility holly pin (brighter emerald-sage for small icon contrast) -->
+    <linearGradient id="holly-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#58A87E"/>
+      <stop offset="100%" stop-color="#296649"/>
+    </linearGradient>
+    <linearGradient id="holly-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3E8561"/>
+      <stop offset="100%" stop-color="#1E4D37"/>
+    </linearGradient>
+    <radialGradient id="berry-grad" cx="35%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#FF696D"/>
+      <stop offset="52%" stop-color="#D42F36"/>
+      <stop offset="100%" stop-color="#8A171C"/>
+    </radialGradient>
+
+    <filter id="logo-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#070403" flood-opacity="0.52"/>
+    </filter>
+
+    <filter id="hat-shadow" x="-20%" y="-20%" width="145%" height="145%">
+      <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#0A0504" flood-opacity="0.54"/>
+    </filter>
+
+    <filter id="cuff-cast-blur" x="-15%" y="-15%" width="130%" height="140%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+
+    <filter id="snow-drift-shadow" x="-15%" y="-25%" width="130%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#260A0B" flood-opacity="0.34"/>
+    </filter>
+
+    <clipPath id="logo-stroke-clip">
+      <path d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698" fill="none" stroke="#000" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+    </clipPath>
+    </defs>
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#bg-espresso)"/>
+    <rect width="1024" height="1024" fill="url(#hearth-aura)"/>
+    <circle cx="288" cy="128" r="14.9" fill="url(#snow-flurry)" opacity="0.92"/>
+    <circle cx="110" cy="420" r="18.9" fill="url(#snow-flurry)" opacity="0.88"/>
+    <circle cx="216" cy="560" r="11.5" fill="url(#snow-flurry)" opacity="0.78"/>
+    <circle cx="292" cy="896" r="16.9" fill="url(#snow-flurry)" opacity="0.88"/>
+    <circle cx="736" cy="114" r="15.5" fill="url(#snow-flurry)" opacity="0.9"/>
+    <circle cx="918" cy="480" r="18.9" fill="url(#snow-flurry)" opacity="0.85"/>
+    <circle cx="744" cy="898" r="13.5" fill="url(#snow-flurry)" opacity="0.82"/>
+    <circle cx="514" cy="922" r="14.2" fill="url(#snow-flurry)" opacity="0.74"/>
+    <g stroke="#FFFFFF" stroke-width="6.6" stroke-linecap="round" opacity="0.8">
+    <line x1="154.0" y1="212.0" x2="154.0" y2="170.0"/>
+    <line x1="154.0" y1="188.9" x2="145.3" y2="181.0"/>
+    <line x1="154.0" y1="188.9" x2="162.7" y2="181.0"/>
+    <line x1="154.0" y1="212.0" x2="190.4" y2="191.0"/>
+    <line x1="174.0" y1="200.4" x2="176.5" y2="188.9"/>
+    <line x1="174.0" y1="200.4" x2="185.2" y2="204.1"/>
+    <line x1="154.0" y1="212.0" x2="190.4" y2="233.0"/>
+    <line x1="174.0" y1="223.6" x2="185.2" y2="219.9"/>
+    <line x1="174.0" y1="223.6" x2="176.5" y2="235.1"/>
+    <line x1="154.0" y1="212.0" x2="154.0" y2="254.0"/>
+    <line x1="154.0" y1="235.1" x2="162.7" y2="243.0"/>
+    <line x1="154.0" y1="235.1" x2="145.3" y2="243.0"/>
+    <line x1="154.0" y1="212.0" x2="117.6" y2="233.0"/>
+    <line x1="134.0" y1="223.6" x2="131.5" y2="235.1"/>
+    <line x1="134.0" y1="223.6" x2="122.8" y2="219.9"/>
+    <line x1="154.0" y1="212.0" x2="117.6" y2="191.0"/>
+    <line x1="134.0" y1="200.4" x2="122.8" y2="204.1"/>
+    <line x1="134.0" y1="200.4" x2="131.5" y2="188.9"/>
+    <circle cx="154.0" cy="212.0" r="4.8" fill="#FFFFFF" stroke="none"/>
+  </g>
+    <g stroke="#FFFFFF" stroke-width="6.2" stroke-linecap="round" opacity="0.74">
+    <line x1="872.0" y1="224.0" x2="872.0" y2="190.0"/>
+    <line x1="872.0" y1="205.3" x2="864.9" y2="198.9"/>
+    <line x1="872.0" y1="205.3" x2="879.1" y2="198.9"/>
+    <line x1="872.0" y1="224.0" x2="901.4" y2="207.0"/>
+    <line x1="888.2" y1="214.7" x2="890.2" y2="205.3"/>
+    <line x1="888.2" y1="214.7" x2="897.2" y2="217.6"/>
+    <line x1="872.0" y1="224.0" x2="901.4" y2="241.0"/>
+    <line x1="888.2" y1="233.3" x2="897.2" y2="230.4"/>
+    <line x1="888.2" y1="233.3" x2="890.2" y2="242.7"/>
+    <line x1="872.0" y1="224.0" x2="872.0" y2="258.0"/>
+    <line x1="872.0" y1="242.7" x2="879.1" y2="249.1"/>
+    <line x1="872.0" y1="242.7" x2="864.9" y2="249.1"/>
+    <line x1="872.0" y1="224.0" x2="842.6" y2="241.0"/>
+    <line x1="855.8" y1="233.3" x2="853.8" y2="242.7"/>
+    <line x1="855.8" y1="233.3" x2="846.8" y2="230.4"/>
+    <line x1="872.0" y1="224.0" x2="842.6" y2="207.0"/>
+    <line x1="855.8" y1="214.7" x2="846.8" y2="217.6"/>
+    <line x1="855.8" y1="214.7" x2="853.8" y2="205.3"/>
+    <circle cx="872.0" cy="224.0" r="4.5" fill="#FFFFFF" stroke="none"/>
+  </g>
+    <g stroke="#FFFFFF" stroke-width="7.0" stroke-linecap="round" opacity="0.78">
+    <line x1="862.0" y1="742.0" x2="862.0" y2="696.0"/>
+    <line x1="862.0" y1="716.7" x2="852.4" y2="708.1"/>
+    <line x1="862.0" y1="716.7" x2="871.6" y2="708.1"/>
+    <line x1="862.0" y1="742.0" x2="901.8" y2="719.0"/>
+    <line x1="883.9" y1="729.4" x2="886.6" y2="716.8"/>
+    <line x1="883.9" y1="729.4" x2="896.2" y2="733.3"/>
+    <line x1="862.0" y1="742.0" x2="901.8" y2="765.0"/>
+    <line x1="883.9" y1="754.6" x2="896.2" y2="750.7"/>
+    <line x1="883.9" y1="754.6" x2="886.6" y2="767.2"/>
+    <line x1="862.0" y1="742.0" x2="862.0" y2="788.0"/>
+    <line x1="862.0" y1="767.3" x2="871.6" y2="775.9"/>
+    <line x1="862.0" y1="767.3" x2="852.4" y2="775.9"/>
+    <line x1="862.0" y1="742.0" x2="822.2" y2="765.0"/>
+    <line x1="840.1" y1="754.6" x2="837.4" y2="767.2"/>
+    <line x1="840.1" y1="754.6" x2="827.8" y2="750.7"/>
+    <line x1="862.0" y1="742.0" x2="822.2" y2="719.0"/>
+    <line x1="840.1" y1="729.4" x2="827.8" y2="733.3"/>
+    <line x1="840.1" y1="729.4" x2="837.4" y2="716.8"/>
+    <circle cx="862.0" cy="742.0" r="5.0" fill="#FFFFFF" stroke="none"/>
+  </g>
+    <g stroke="#FFFFFF" stroke-width="6.0" stroke-linecap="round" opacity="0.7">
+    <line x1="156.0" y1="796.0" x2="156.0" y2="764.0"/>
+    <line x1="156.0" y1="778.4" x2="149.3" y2="772.4"/>
+    <line x1="156.0" y1="778.4" x2="162.7" y2="772.4"/>
+    <line x1="156.0" y1="796.0" x2="183.7" y2="780.0"/>
+    <line x1="171.2" y1="787.2" x2="173.1" y2="778.4"/>
+    <line x1="171.2" y1="787.2" x2="179.8" y2="790.0"/>
+    <line x1="156.0" y1="796.0" x2="183.7" y2="812.0"/>
+    <line x1="171.2" y1="804.8" x2="179.8" y2="802.0"/>
+    <line x1="171.2" y1="804.8" x2="173.1" y2="813.6"/>
+    <line x1="156.0" y1="796.0" x2="156.0" y2="828.0"/>
+    <line x1="156.0" y1="813.6" x2="162.7" y2="819.6"/>
+    <line x1="156.0" y1="813.6" x2="149.3" y2="819.6"/>
+    <line x1="156.0" y1="796.0" x2="128.3" y2="812.0"/>
+    <line x1="140.8" y1="804.8" x2="138.9" y2="813.6"/>
+    <line x1="140.8" y1="804.8" x2="132.2" y2="802.0"/>
+    <line x1="156.0" y1="796.0" x2="128.3" y2="780.0"/>
+    <line x1="140.8" y1="787.2" x2="132.2" y2="790.0"/>
+    <line x1="140.8" y1="787.2" x2="138.9" y2="778.4"/>
+    <circle cx="156.0" cy="796.0" r="4.3" fill="#FFFFFF" stroke="none"/>
+  </g>
+  </g>
+  
+  <g id="auralis-mark" transform="translate(-82.24, -22.40) scale(1.16)">
+    <g id="logo-mark" filter="url(#logo-shadow)">
+      <path
+        fill="none"
+        stroke="#F6F3EF"
+        stroke-width="38"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M628,330 A105,105 0,1 0,471,445 L376,606 M324,515 A105,105 0,1 0,481,606 L653,606 M527,356 L616,506 A105,105 0,1 1,598,698"/>
+      <path
+        fill="#F6F3EF"
+        d="M559,356 A32,32 0,1 1,495,356 A32,32 0,1 1,559,356 M408,606 A32,32 0,1 1,344,606 A32,32 0,1 1,408,606 M685,606 A32,32 0,1 1,621,606 A32,32 0,1 1,685,606"/>
+    </g>
+
+    <g clip-path="url(#logo-stroke-clip)">
+      <path
+        d="M 412,276 C 464,250 562,256 620,300 L 624,324 C 562,280 464,274 410,298 Z"
+        fill="#1F120D"
+        opacity="0.32"
+        filter="url(#cuff-cast-blur)"/>
+    </g>
+
+    <g id="christmas-elements" filter="url(#hat-shadow)">
+      <path
+        d="M 564,154 C 636,144 704,184 730,254 C 738,278 738,302 732,324 C 712,332 690,324 678,302 C 658,264 622,232 574,214 Z"
+        fill="url(#cap-crimson-fold)"/>
+
+      <path
+        d="M 434,256 C 438,188 486,130 554,124 C 606,120 650,140 680,182 C 698,208 708,236 708,264 C 678,240 636,226 590,228 C 540,232 486,246 434,256 Z"
+        fill="url(#cap-crimson-main)"/>
+
+      <path
+        d="M 450,238 C 456,184 498,138 556,132 C 594,128 628,138 652,160 C 612,150 564,156 526,182 C 492,204 468,222 450,238 Z"
+        fill="url(#cap-highlight)"/>
+
+      <path
+        d="M 572,192 C 616,192 658,218 686,260"
+        fill="none"
+        stroke="#48080C"
+        stroke-width="4.5"
+        stroke-linecap="round"
+        opacity="0.48"/>
+
+      <path
+        d="M 730,302 C 745,300 759,309 763,323 C 770,332 770,347 761,356 C 756,369 742,377 728,374 C 713,378 699,369 696,355 C 688,345 689,329 698,320 C 702,306 716,298 730,302 Z"
+        fill="url(#shearling-pom)"/>
+      
+      <!-- Sculpted fresh matte snow resting naturally along the top-left crown of the crimson cap -->
+      <g filter="url(#snow-drift-shadow)">
+        <path
+          d="M 452,188
+             C 452,168 470,152 490,150
+             C 506,130 534,120 562,122
+             C 588,118 616,126 632,140
+             C 648,144 658,158 650,172
+             C 640,184 622,182 608,172
+             C 588,156 556,154 528,164
+             C 502,174 480,192 464,196
+             C 456,198 452,194 452,188 Z"
+          fill="url(#snow-powder)"/>
+      </g>
+
+      <path
+        d="M 420,276
+           C 408,266 410,246 426,240
+           C 436,226 458,220 474,226
+           C 492,210 518,208 538,216
+           C 562,208 588,214 604,228
+           C 622,230 638,244 638,260
+           C 648,272 644,290 628,296
+           C 614,302 596,296 584,284
+           C 566,270 546,262 524,260
+           C 496,258 470,264 450,278
+           C 437,286 426,284 420,276 Z"
+        fill="url(#shearling-cuff)"/>
+
+      <path
+        d="M 434,274 C 472,254 538,252 586,276 C 602,284 616,290 628,288"
+        fill="none"
+        stroke="#B4A596"
+        stroke-width="3.2"
+        stroke-linecap="round"
+        opacity="0.52"/>
+
+      <!-- Scaled-up high-contrast holly pin (readable down to 32px-48px) -->
+      <g transform="translate(450, 248) rotate(-14) scale(1.32)">
+        <path
+          d="M 0,0 Q -14,-14 -28,-8 Q -24,-24 -42,-26 Q -32,-10 -42,4 Q -24,6 -20,16 Q -10,6 0,0 Z"
+          fill="url(#holly-dark)"/>
+        <path
+          d="M -2,-2 Q -8,-22 -24,-28 Q -16,-38 -28,-50 Q -12,-42 2,-48 Q 4,-32 14,-28 Q 4,-16 -2,-2 Z"
+          fill="url(#holly-light)"/>
+        <circle cx="-4" cy="-3" r="8.6" fill="url(#berry-grad)"/>
+        <circle cx="8.5" cy="-8" r="7.8" fill="url(#berry-grad)"/>
+        <circle cx="-12.5" cy="7.5" r="7.6" fill="url(#berry-grad)"/>
+        <circle cx="-6.5" cy="-5.8" r="2.2" fill="#FFE2E2" opacity="0.85"/>
+        <circle cx="6.2" cy="-10.5" r="2.0" fill="#FFE2E2" opacity="0.80"/>
+        <circle cx="-14.6" cy="5.0" r="2.0" fill="#FFE2E2" opacity="0.80"/>
+      </g>
+    </g>
+  </g>
+</svg>

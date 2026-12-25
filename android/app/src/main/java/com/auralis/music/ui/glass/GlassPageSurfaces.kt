@@ -15,12 +15,13 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import com.auralis.music.ui.theme.dynamicPrimary
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.auralis.music.ui.components.rememberPageHeaderGlass
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
@@ -96,6 +98,28 @@ internal fun pageBackgroundGlass(): LiquidGlassContext? = LocalPageCardGlass.cur
 /** Blur for a small button over artwork: heavier averages everything under it into one colour. */
 internal val ARTWORK_GLASS_BLUR = 3.dp
 
+/** Record an opaque page beneath the list so gaps and transparent rows cannot leak raw content. */
+@Composable
+internal fun rememberDetailHeaderBackdrop(background: Color, listState: LazyListState): LayerBackdrop {
+    val pageGlow = LocalPageGlow.current
+    val record: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = remember(background, listState, pageGlow) {
+        {
+            // Invalidate the recording even when a lazy list moves an already-recorded item.
+            listState.firstVisibleItemIndex
+            listState.firstVisibleItemScrollOffset
+            drawRect(background)
+            // The layer is also drawn as the visible page, so preserve its themed glow.
+            pageGlow?.takeIf { it.enabled }?.let { glow ->
+                glow.image?.let { image ->
+                    drawImage(image, dstSize = glow.pageSize, filterQuality = FilterQuality.Low)
+                }
+            }
+            drawContent()
+        }
+    }
+    return rememberLayerBackdrop(onDraw = record)
+}
+
 @Composable
 internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modifier = Modifier,
     /** Keeps the glow on the normal theme too, for pages that would otherwise read as flat. */
@@ -105,10 +129,11 @@ internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modif
     content: @Composable BoxScope.() -> Unit) {
     val backdrop = rememberLayerBackdrop()
     val glass = rememberPageHeaderGlass(backdrop)
+    val glassStyleFrame = rememberUpdatedState(glass?.let { it.frost to it.light })
     val pageGlow = remember { PageGlow() }
     pageGlow.enabled = glass != null || glowWithoutGlass
     pageGlow.topOffsetPx = if (glowBehindStatusBar)
-        androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current) else 0
+        com.auralis.music.ui.player.playerStatusBarInsets.getTop(androidx.compose.ui.platform.LocalDensity.current) else 0
     if (glowBehindStatusBar) DisposableEffect(pageGlow) {
         onDispose { StatusBarGlow.release(pageGlow) }
     }
@@ -128,7 +153,7 @@ internal fun OptionalGlassPage(background: Color, accent: Color, modifier: Modif
                 val behindBar = if (glowBehindStatusBar) Modifier.underStatusBar() else Modifier
                 if (glowBehindStatusBar) Box(Modifier.fillMaxSize().then(behindBar).background(background))
                 if (pageGlow.enabled) Box(Modifier.fillMaxSize().then(behindBar)
-                    .then(if (glass != null) Modifier.layerBackdrop(backdrop) else Modifier).drawWithCache {
+                    .then(if (glass != null && isLiquidGlassSupported()) Modifier.layerBackdrop(backdrop, glassStyleFrame) else Modifier).drawWithCache {
                     val image = renderPageGlow(size, background, accent)
                     val pageSize = IntSize(size.width.toInt(), size.height.toInt())
                     pageGlow.image = image
@@ -171,7 +196,7 @@ internal object StatusBarGlow {
  */
 @Composable
 internal fun Modifier.clipToBoundsBelowStatusBar(): Modifier {
-    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
+    val inset = com.auralis.music.ui.player.playerStatusBarInsets.getTop(androidx.compose.ui.platform.LocalDensity.current).toFloat()
     return drawWithContent {
         clipRect(left = 0f, top = -inset, right = size.width, bottom = size.height) { this@drawWithContent.drawContent() }
     }
@@ -313,6 +338,15 @@ internal fun Modifier.pageCardSurface(shape: CornerBasedShape, color: Color, bor
     return if (glass == null) clip(shape).background(color).border(1.dp,border,shape)
     else liquidGlass(glass,shape,tint=glassSurfaceTint(glass.isDark).copy(alpha=if(glass.isDark) .30f else .48f),
         blurRadius=20.dp,lensDepth=8.dp,rimLens=true)
+}
+
+/** Insets share the outer card's frost finish without capturing a second backdrop. */
+@Composable
+internal fun Modifier.frostInset(shape: CornerBasedShape, fallback: Color, selected: Boolean = false): Modifier {
+    val frost = LocalPageCardGlass.current?.takeIf { it.frost }
+    val surface = clip(shape)
+    if (frost == null) return surface.background(fallback)
+    return surface.frostFinish(shape, MaterialTheme.dynamicPrimary, frost.isDark, selected, inset = true)
 }
 
 /** Keeps the existing Material surface byte-for-byte in the off branch. */

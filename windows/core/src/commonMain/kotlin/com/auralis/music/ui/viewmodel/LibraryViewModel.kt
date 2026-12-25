@@ -314,6 +314,7 @@ class LibraryViewModel(
                 libraryRepository.removeArtist(artist.id)
             } else {
                 libraryRepository.saveArtist(artist)
+                platform?.showSuccess("Subscribed to ${artist.name}")
             }
         }
     }
@@ -522,7 +523,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             val playlist = libraryRepository.createPlaylist(title.trim(), description?.trim())
             libraryRepository.addTrackToPlaylist(playlist.id, track)
-            platform?.showPill(str(Strings.created_and_added_to_x, playlist.title))
+            platform?.showSuccess(str(Strings.created_and_added_to_x, playlist.title))
         }
     }
 
@@ -771,7 +772,7 @@ class LibraryViewModel(
                     state.copy(playlists = updatedPlaylists, selectedPlaylist = updatedSelected)
                 }
                 val msg = if (!playlistTitle.isNullOrBlank()) str(Strings.added_to_x, playlistTitle) else str(Strings.added_to_playlist)
-                platform?.showPill(msg)
+                platform?.showSuccess(msg)
             } else {
                 val msg = if (!playlistTitle.isNullOrBlank()) str(Strings.already_in_x, playlistTitle) else str(Strings.already_in_this_playlist)
                 platform?.showPill(msg)
@@ -801,7 +802,7 @@ class LibraryViewModel(
                     } else state.selectedPlaylist
                     state.copy(playlists = updatedPlaylists, selectedPlaylist = updatedSelected)
                 }
-                platform?.showPill(str(Strings.added_x_tracks, addedCount))
+                platform?.showSuccess(str(Strings.added_x_tracks, addedCount))
             } else {
                 platform?.showPill(str(Strings.tracks_already_in_playlist))
             }

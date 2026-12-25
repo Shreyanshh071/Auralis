@@ -4,7 +4,6 @@ import com.auralis.music.ui.i18n.desktopText
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -143,6 +142,7 @@ internal fun SidebarCreditsCard(track: Track, library: LibraryRepository?, onOpe
     val sessionRevision by YouTubeSession.revision.collectAsState()
     val subscriptions = remember(sessionRevision) { ArtistSubscriptions() }
     var pendingChannel by remember { mutableStateOf<String?>(null) }
+    val success = com.auralis.music.ui.components.LocalActionSuccess.current
     var followError by remember(track.id, sessionRevision) { mutableStateOf<String?>(null) }
     LaunchedEffect(subscriptions, people.mapNotNull { it.channelId }) {
         subscriptions.load(people.mapNotNull { it.channelId })
@@ -171,8 +171,10 @@ internal fun SidebarCreditsCard(track: Track, library: LibraryRepository?, onOpe
                             try {
                                 // Confirm the connected account's subscription before changing the local library.
                                 if (signedIn) subscriptions.setSubscribed(channel, next)
-                                if (next) library.saveArtist(SavedArtist(channel, person.name, null))
-                                else library.removeArtist(channel)
+                                if (next) {
+                                    library.saveArtist(SavedArtist(channel, person.name, null))
+                                    success?.invoke(desktopText("Subscribed to %1\$s", person.name))
+                                } else library.removeArtist(channel)
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) {
                                 followError = e.message ?: "Couldn't update following. Try again."
@@ -206,15 +208,11 @@ internal fun SidebarNextInQueueCard(playback: DesktopPlaybackController, onOpenQ
     val queue by playback.queue.collectAsState()
     val next = queue.tracks.getOrNull(queue.index + 1) ?: return
     SidebarCard("Next in queue", "Open queue", onOpenQueue, modifier) {
-        // A plain filled rounded highlight on hover (as the library sidebar's rows), not the ripple's
-        // hover layer, which sat flush on the cover and read as a thin uneven outline.
         val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        val hovered by hover.collectIsHoveredAsState()
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (hovered) Color.White.copy(alpha = .10f) else Color.Transparent)
-            .hoverable(hover).clickable(interactionSource = hover, indication = null) { playback.next() }.padding(6.dp),
+            .clickable(interactionSource = hover, indication = null) { playback.next() }.padding(6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DesktopArtwork(next.thumbnail, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)), 6.dp, next.title)
+            DesktopArtwork(next.thumbnail, Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)), 6.dp, next.title, thumbnailSize = 44.dp)
             Column(Modifier.weight(1f)) {
                 Text(next.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(next.artist, fontSize = 12.sp, color = Color.White.copy(alpha = .65f), maxLines = 1, overflow = TextOverflow.Ellipsis)

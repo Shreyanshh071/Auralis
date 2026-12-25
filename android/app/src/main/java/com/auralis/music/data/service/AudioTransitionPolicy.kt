@@ -12,6 +12,8 @@ internal object AudioTransitionPolicy {
         return album.equals(next.album?.trim(), true) && current.artist.isNotBlank() && current.artist.equals(next.artist, true)
     }
 
+    fun incomingRate(initial: Double, progress: Float): Float = initial.toFloat() * (1f - progress) + progress
+
     fun gains(progress: Float): Pair<Float, Float> {
         val angle = progress.coerceIn(0f, 1f) * PI / 2.0
         return cos(angle).toFloat() to sin(angle).toFloat()

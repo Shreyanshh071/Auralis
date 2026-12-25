@@ -15,6 +15,30 @@ class SpicyTimingTierTest {
         assertFalse(outranks(LyricsClient.TIER_LINE, LyricsProvider.SPICY_LYRICS, LyricsClient.TIER_WORD, LyricsProvider.BETTER_LYRICS))
     }
 
+    @Test fun remixVersionsStaySeparateEvenWithNoDuration() {
+        val studio = "Example Song"
+        val remix = "Example Song (DJ One Remix)"
+        val otherRemix = "Example Song (DJ Two Remix)"
+        val lyrics = com.auralis.music.domain.model.LyricsData(
+            syncType = com.auralis.music.domain.model.SyncType.LINE_SYNC,
+            provider = LyricsProvider.SPICY_LYRICS,
+            lines = listOf(com.auralis.music.domain.model.LyricLine(2000L, "Example"))
+        )
+        val engine = com.auralis.music.domain.lyrics.LyricsAlignmentEngine
+        assertFalse(engine.isAcceptableMasterMatch(lyrics, 0L, studio, remix))
+        assertFalse(engine.isAcceptableMasterMatch(lyrics, 0L, remix, studio))
+        assertFalse(engine.isAcceptableMasterMatch(lyrics, 0L, remix, otherRemix))
+        assertTrue(engine.isAcceptableMasterMatch(lyrics, 0L, remix, "Example Song - Remix by DJ One"))
+    }
+
+    @Test fun aLongGapDoesNotPromoteSpicyLineTimingOverWordTiming() {
+        assertFalse(LyricsClient.outranks(
+            LyricsClient.TIER_LINE, 100.0, LyricsClient.TIER_WORD, 100.0,
+            provider = LyricsProvider.SPICY_LYRICS, bestProvider = LyricsProvider.BETTER_LYRICS,
+            bestMaxGapMs = 30_000L
+        ))
+    }
+
     @Test fun spicyStillLeadsAtEqualTiming() {
         assertTrue(outranks(LyricsClient.TIER_LINE, LyricsProvider.SPICY_LYRICS, LyricsClient.TIER_LINE, LyricsProvider.LRCLIB))
         assertTrue(outranks(LyricsClient.TIER_WORD, LyricsProvider.SPICY_LYRICS, LyricsClient.TIER_WORD, LyricsProvider.UNISON))

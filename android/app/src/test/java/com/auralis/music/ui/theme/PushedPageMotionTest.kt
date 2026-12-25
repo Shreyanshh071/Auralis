@@ -1,5 +1,7 @@
 package com.auralis.music.ui.theme
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composition
@@ -21,6 +23,33 @@ import org.junit.Test
  * animateFloatAsState on Compose's frame clock (no device needed).
  */
 class PushedPageMotionTest {
+
+    @Test
+    fun tileWindowExpandsFromEitherColumnAndWideCards() {
+        val page = Size(720f, 1600f)
+        val full = Rect(0f, 0f, 720f, 1600f)
+        for (source in listOf(Rect(26f, 450f, 350f, 670f), Rect(370f, 450f, 694f, 670f),
+            Rect(26f, 270f, 694f, 420f))) {
+            assertEquals(source, tileBounds(source, page, 0f))
+            val mid = tileBounds(source, page, .5f)
+            assertEquals(source.left / 2f, mid.left)
+            assertEquals(source.top / 2f, mid.top)
+            assertEquals((source.width + page.width) / 2f, mid.width)
+            assertEquals((source.height + page.height) / 2f, mid.height)
+            assertEquals(full, tileBounds(source, page, 1f))
+        }
+    }
+
+    @Test
+    fun gridIsFullyVisibleThroughoutTheCardHandoff() {
+        for (step in 0 until 100) {
+            val p = step / 100f
+            assertEquals(1f, tileGridAlpha(p))
+            if (p >= TileHandoff) assertEquals(1f, tilePageAlpha(p))
+        }
+        assertEquals(0f, tilePageAlpha(0f))
+        assertEquals(0f, tileGridAlpha(1f))
+    }
 
     private class Harness(scope: TestScope, reducedMotion: Boolean) {
         val frameClock = BroadcastFrameClock()
@@ -66,12 +95,15 @@ class PushedPageMotionTest {
     }
 
     @Test
-    fun pushOpensOver200msAndPopReversesFromTheVisiblePosition() = runTest {
+    fun pushSettlesSmoothlyAndPopReversesFromTheVisiblePosition() = runTest {
         val h = Harness(this, reducedMotion = false)
         try {
             h.frame()
             assertEquals(0f, h.value())
 
+            val owner = h.progress as PushProgress
+            val tile = Rect(20f, 40f, 300f, 220f)
+            owner.tile = tile
             h.pushed.value = true
             h.frame()
             var previous = h.value()
@@ -88,12 +120,22 @@ class PushedPageMotionTest {
             h.pushed.value = false
             h.frame(0)
             assertEquals(before, h.value(), 0.02f)
-            repeat(20) { h.frame() }
+            assertEquals(tile, owner.tile)
+            repeat(30) { h.frame() }
+            // The page has faded, but the original card is still travelling home.
+            assertTrue(h.value() > 0f)
+            assertTrue(tilePageAlpha(h.value()) < .01f)
+            assertEquals(tile, owner.tile)
+            repeat(8) { h.frame() }
             assertEquals(0f, h.value())
 
-            // A full push lands in ~200ms (the reference page transition), well within 20 frames.
+            assertEquals(null, owner.tile)
+
+            // The page is almost in place after 240 ms. Allow the spring tail to settle.
             h.pushed.value = true
             repeat(16) { h.frame() }
+            assertTrue(h.value() in .93f..1f)
+            repeat(14) { h.frame() }
             assertEquals(1f, h.value())
         } finally {
             h.close()

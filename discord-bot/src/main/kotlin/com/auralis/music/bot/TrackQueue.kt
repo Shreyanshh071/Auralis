@@ -5,7 +5,7 @@ import com.auralis.music.domain.model.Track
 enum class LoopMode { OFF, TRACK, QUEUE }
 
 /** A song in a server's queue; [requestedBy] is null for songs autoplay added. */
-data class QueuedTrack(val track: Track, val requestedBy: String?)
+data class QueuedTrack(val track: Track, val requestedBy: String?, val originalLink: String? = null)
 
 /** One server's queue. Not thread-safe: GuildPlayer guards it. */
 class TrackQueue {

@@ -61,6 +61,16 @@ class DesktopJioSaavnAudioTest {
     @Test fun usesARowWithout320WhenItIsTheOnlyRecording() {
         val only = match.copy(has320 = false)
         assertEquals(only, DesktopJioSaavnAudio.pick(track, listOf(only)))
+        assertNull(DesktopJioSaavnAudio.pick(track, listOf(only), require320 = true))
+    }
+
+    @Test fun highQualityRequiresThe320RenditionOfTheExactReprise() {
+        val reprise = Track("LpRby_Osyjc", "Mind Over Matter (Reprise)", "Young the Giant",
+            album = "Mirrorball / Mind Over Matter (Reprise)", duration = 231)
+        val exact = match.copy(track = reprise.copy(id = "saavn", duration = 230))
+        val original = exact.copy(track = exact.track.copy(title = "Mind Over Matter", album = "Mind Over Matter"))
+        assertNull(DesktopJioSaavnAudio.pick(reprise, listOf(original), require320 = true))
+        assertEquals(exact, DesktopJioSaavnAudio.pick(reprise, listOf(original, exact), require320 = true))
     }
 
     @Test fun neverSwapsInAnotherCutOfAVersionedTitle() {

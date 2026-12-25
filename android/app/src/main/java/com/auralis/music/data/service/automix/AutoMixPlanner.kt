@@ -32,6 +32,7 @@ object AutoMixPlanner {
         fallbackFadeMs: Long,
         minFadeMs: Long,
         gaplessAlbum: Boolean,
+        maxBeats: Int = 16,
     ): AutoMixPlan {
         val currentUsable = current?.isUsable == true
         val nextUsable = next?.isUsable == true
@@ -84,6 +85,7 @@ object AutoMixPlanner {
 
         return when {
             beatMatchable -> planBeatMatched(
+                maxBeats = maxBeats,
                 current = current,
                 next = next,
                 currentTrack = currentTrack,
@@ -112,6 +114,7 @@ object AutoMixPlanner {
     }
 
     private fun planBeatMatched(
+        maxBeats: Int,
         current: AutoMixAnalysis,
         next: AutoMixAnalysis,
         currentTrack: AutoMixTrackInfo,
@@ -127,7 +130,7 @@ object AutoMixPlanner {
         }
 
         val overlapBeats =
-            (MAX_OVERLAP_BEATS.coerceAtMost(availableMs / beatMs))
+            minOf(maxBeats.toDouble(), MAX_OVERLAP_BEATS, availableMs / beatMs)
                 .coerceAtLeast(MIN_OVERLAP_BEATS)
         var overlapMs = (overlapBeats * beatMs).roundToLong()
             .coerceAtMost(MAX_OVERLAP_MS)

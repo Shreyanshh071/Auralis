@@ -12,9 +12,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -61,6 +64,10 @@ internal fun CanvasStageBackdrop(motionAura: MotionAura) {
 internal fun PlayerBackdrop(styleKey: String, artworkUrl: String?, palette: ArtworkPalette,
     playbackClock: com.auralis.music.data.service.PlaybackClockSource? = null,
     spotifyTrackId: String? = null, trackDurationSeconds: Long = 0L) {
+    if (com.auralis.music.windows.dev.PerfFlags.off("staticbg")) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0E0D12)))
+        return
+    }
     // "Dynamic" is Spicy Lyrics' full-screen background: the Kawarp warp the sidebar card uses.
     if (styleKey.equals("Dynamic", ignoreCase = true)) {
         // Include the final CSS colour filter, not just the undimmed Kawarp canvas.
@@ -100,28 +107,48 @@ private fun GlowMotion(palette: ArtworkPalette) {
         val base = palette.glowColors.ifEmpty { listOf(palette.primary, palette.secondary, palette.tertiary) }
         if (base.size >= 6) base.take(6) else List(6) { base[it % base.size] }
     }
-    val progress = rememberInfiniteTransition(label = "glow").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(20_000, easing = LinearEasing), RepeatMode.Restart), label = "glowProgress")
+    val blobColors = remember { Array(6) { ArrayList<Color>(3).apply { add(Color.Transparent); add(Color.Transparent); add(Color.Transparent) } } }
+    val active = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalWindowCovered.current
+    val progress = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var prev = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dtSec = ((now - prev).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+            prev = now
+            progress.floatValue = (progress.floatValue + dtSec / 20f) % 1f
+        }
+    }
     Box(Modifier.fillMaxSize().drawBehind {
-        val p = progress.value
+        val p = progress.floatValue
         fun colourAt(index: Int): Color {
             val i = index + p * colours.size
             val a = floor(i).toInt() % colours.size
             return lerp(colours[a], colours[(a + 1) % colours.size], i - floor(i))
         }
         fun osc(min: Float, max: Float, phase: Float) = min + (max - min) * ((sin(2f * PI.toFloat() * (p + phase)) + 1f) / 2f)
-        fun blob(i: Int, peak: Float, mid: Float, x: Pair<Float, Float>, xp: Float, y: Pair<Float, Float>, yp: Float, r: Pair<Float, Float>, rp: Float) {
+        fun blob(
+            i: Int, peak: Float, mid: Float,
+            xMin: Float, xMax: Float, xp: Float,
+            yMin: Float, yMax: Float, yp: Float,
+            rMin: Float, rMax: Float, rp: Float,
+        ) {
             val c = colourAt(i)
-            drawRect(Brush.radialGradient(listOf(c.copy(alpha = peak), c.copy(alpha = mid), Color.Transparent),
-                center = Offset(size.width * osc(x.first, x.second, xp), size.height * osc(y.first, y.second, yp)),
-                radius = size.width * osc(r.first, r.second, rp)))
+            val stops = blobColors[i]
+            stops[0] = c.copy(alpha = peak)
+            stops[1] = c.copy(alpha = mid)
+            drawRect(Brush.radialGradient(stops,
+                center = Offset(size.width * osc(xMin, xMax, xp), size.height * osc(yMin, yMax, yp)),
+                radius = size.width * osc(rMin, rMax, rp)))
         }
-        blob(0, .85f, .5f, 0f to 1f, 0f, 0f to .5f, .07f, .8f to 1.6f, .12f)
-        blob(1, .8f, .45f, 1f to 0f, .2f, .5f to 1f, .25f, .7f to 1.5f, .18f)
-        blob(2, .75f, .4f, .2f to .8f, .33f, .8f to .2f, .36f, .6f to 1.4f, .29f)
-        blob(3, .7f, .35f, .3f to .7f, .44f, .2f to .8f, .41f, .9f to 1.7f, .47f)
-        blob(4, .65f, .3f, .4f to .6f, .55f, 0f to 1f, .51f, .7f to 1.5f, .58f)
-        blob(5, .6f, .25f, 0f to 1f, .66f, .5f to .7f, .62f, .8f to 1.8f, .69f)
+        blob(0, .85f, .5f, 0f, 1f, 0f, 0f, .5f, .07f, .8f, 1.6f, .12f)
+        blob(1, .8f, .45f, 1f, 0f, .2f, .5f, 1f, .25f, .7f, 1.5f, .18f)
+        blob(2, .75f, .4f, .2f, .8f, .33f, .8f, .2f, .36f, .6f, 1.4f, .29f)
+        blob(3, .7f, .35f, .3f, .7f, .44f, .2f, .8f, .41f, .9f, 1.7f, .47f)
+        blob(4, .65f, .3f, .4f, .6f, .55f, 0f, 1f, .51f, .7f, 1.5f, .58f)
+        blob(5, .6f, .25f, 0f, 1f, .66f, .5f, .7f, .62f, .8f, 1.8f, .69f)
     })
 }
 
@@ -132,10 +159,26 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
     Box(Modifier.fillMaxSize().drawBehind {
         drawRect(Brush.verticalGradient(0f to stops.top.copy(alpha = .45f), .5f to stops.mid.copy(alpha = .25f), 1f to Color(0xFF050505)))
     })
-    val transition = rememberInfiniteTransition(label = "mesh")
-    val anchor = transition.animateFloat(0f, -360f, infiniteRepeatable(tween(80_000, easing = LinearEasing), RepeatMode.Restart), label = "anchor")
-    val fast = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(40_000, easing = LinearEasing), RepeatMode.Restart), label = "fast")
-    val slow = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Restart), label = "slow")
+    val active = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current &&
+        !com.auralis.music.ui.player.LocalWindowCovered.current
+    val anchor = remember { mutableFloatStateOf(0f) }
+    val fast = remember { mutableFloatStateOf(0f) }
+    val slow = remember { mutableFloatStateOf(0f) }
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
+    LaunchedEffect(active, quality.meshTickMs) {
+        if (!active) return@LaunchedEffect
+        var prev = withFrameNanos { it }
+        while (true) {
+            val tickMs = quality.meshTickMs
+            if (tickMs > 0L) kotlinx.coroutines.delay(tickMs - System.currentTimeMillis() % tickMs)
+            val now = withFrameNanos { it }
+            val dtSec = ((now - prev).coerceIn(0L, 120_000_000L)) / 1_000_000_000f
+            prev = now
+            anchor.floatValue = (anchor.floatValue - dtSec * (360f / 80f)) % 360f
+            fast.floatValue = (fast.floatValue + dtSec * (360f / 40f)) % 360f
+            slow.floatValue = (slow.floatValue + dtSec * (360f / 60f)) % 360f
+        }
+    }
     // The phone boosts the mesh to 1.8x saturation, or greys it fully for black-and-white covers.
     val saturate = remember(palette.isMonochrome) { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(if (palette.isMonochrome) 0f else 1.8f) }) }
     Crossfade(artworkUrl, animationSpec = tween(900), label = "meshArtwork") { url ->
@@ -143,9 +186,9 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
         Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.7f; scaleY = 1.7f }) {
             // Drawn at half size and scaled up: three full-window blurs per frame are costly.
             Box(Modifier.align(Alignment.Center).fillMaxSize(.5f).graphicsLayer { scaleX = 2f; scaleY = 2f }) {
-                MeshLayer(url, saturate, anchor, 25, Alignment.Center, 1f)
-                MeshLayer(url, saturate, fast, 30, Alignment.TopStart, .6f)
-                MeshLayer(url, saturate, slow, 30, Alignment.BottomEnd, .5f)
+                MeshLayer(url, saturate, anchor, (25f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.Center, 1f)
+                MeshLayer(url, saturate, fast, (30f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.TopStart, .6f)
+                MeshLayer(url, saturate, slow, (30f * quality.meshBlurScale).toInt().coerceAtLeast(1), Alignment.BottomEnd, .5f)
             }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .2f)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .25f)))))
@@ -155,9 +198,10 @@ private fun LiveMesh(artworkUrl: String?, palette: ArtworkPalette) {
 
 @Composable
 private fun MeshLayer(url: String, filter: ColorFilter, rotation: State<Float>, blurDp: Int, alignment: Alignment, alpha: Float) {
+    val blurModifier = if (com.auralis.music.windows.dev.PerfFlags.off("blur")) Modifier else Modifier.blur(blurDp.dp)
     AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, colorFilter = filter,
         alignment = alignment,
-        modifier = Modifier.fillMaxSize().blur(blurDp.dp).graphicsLayer { rotationZ = rotation.value; this.alpha = alpha })
+        modifier = Modifier.fillMaxSize().then(blurModifier).graphicsLayer { rotationZ = rotation.value; this.alpha = alpha })
 }
 
 /** The phone's PlayerGradientPalette stops for the full player, animated between songs. */

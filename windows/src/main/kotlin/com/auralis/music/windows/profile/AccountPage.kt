@@ -1,5 +1,7 @@
 package com.auralis.music.windows.profile
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
 import com.auralis.music.ui.i18n.desktopText
 
 import com.auralis.music.ui.components.Button
@@ -11,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.*
@@ -46,7 +47,7 @@ fun AccountPage(account: DesktopAccount, showBack: Boolean = true, onBack: () ->
     }
 
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = if (showBack) 12.dp else 0.dp).padding(bottom = if (showBack) 24.dp else 0.dp),
+        Modifier.fillMaxWidth().desktopVerticalScroll(rememberScrollState()).padding(horizontal = if (showBack) 12.dp else 0.dp).padding(bottom = if (showBack) 24.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (showBack) {

@@ -182,14 +182,16 @@ class MusicCommands(
         if (joinableChannel(request.guild, request.member) == null) return request.say(NOT_IN_VOICE)
         request.channel.sendTyping().queue(null) {}
         launchFor(request) {
-            val found = runCatching { find() }
-            val selection = found.getOrNull()
-            request.say(when {
-                selection != null -> queueAndDescribe(request, selection, next)
-                found.exceptionOrNull() is PlaylistUnavailableException -> "🔒 I can't open that playlist: it's private or unavailable."
-                found.isFailure -> UNREACHABLE
-                else -> "🔍 Nothing found for that."
-            })
+            val selection = try {
+                find()
+            } catch (_: PlaylistUnavailableException) {
+                return@launchFor request.say("🔒 I can't open that playlist: it's private or unavailable.")
+            } catch (error: MusicLinkException) {
+                return@launchFor request.say("🔗 ${error.message}")
+            } catch (_: java.io.IOException) {
+                return@launchFor request.say(UNREACHABLE)
+            }
+            request.say(selection?.let { queueAndDescribe(request, it, next) } ?: "🔍 Nothing found for that.")
         }
     }
 
@@ -265,11 +267,13 @@ class MusicCommands(
         } catch (e: InsufficientPermissionException) {
             return "🚪 I can't join ${voice.asMention}: I need **Connect** and **Speak** there."
         }
-        val position = player.enqueue(selection.tracks.map { QueuedTrack(it, request.member.effectiveName) }, next)
+        val items = selection.tracks.map { QueuedTrack(it, request.member.effectiveName, selection.originalLink) }
+        val position = player.enqueue(items, next)
         val playlist = selection.playlistTitle
         if (playlist != null) {
             val verb = if (position == 0) "▶️ Playing" else "➕ Queued"
-            return "$verb **${playlist.escapedMarkdown()}**${if (selection.shuffled) " shuffled" else ""}: ${selection.tracks.size} songs."
+            val skipped = if (selection.skipped > 0) " ${selection.skipped} unavailable." else ""
+            return "$verb **${playlist.escapedMarkdown()}**${if (selection.shuffled) " shuffled" else ""}: ${selection.tracks.size} songs.$skipped"
         }
         val track = selection.tracks.first()
         val title = "**${track.title.escapedMarkdown()}** by ${track.artist.escapedMarkdown()}"

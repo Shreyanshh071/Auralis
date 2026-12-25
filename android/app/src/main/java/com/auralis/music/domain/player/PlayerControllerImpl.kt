@@ -1,7 +1,6 @@
 package com.auralis.music.domain.player
 
 import android.content.Context
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import com.auralis.music.data.service.AuralisAudioPlayer
 import com.auralis.music.domain.model.AudioQueueManager
@@ -39,8 +38,7 @@ class PlayerControllerImpl(
     private val queueManager = AudioQueueManager()
     private val sleepTimerManager = SleepTimerManager()
 
-    private val _playbackSpeed = MutableStateFlow(1.0f)
-    override val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+    override val playbackSpeed: StateFlow<Float> = audioPlayer.playbackSpeed
 
     private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
     override val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
@@ -82,7 +80,7 @@ class PlayerControllerImpl(
                 audioPlayer.isBuffering,
                 audioPlayer.playbackPositionMs,
                 audioPlayer.durationMs,
-                _playbackSpeed,
+                playbackSpeed,
                 _repeatMode,
                 _isShuffled,
                 _queue,
@@ -119,12 +117,6 @@ class PlayerControllerImpl(
 
         syncQueueState(qState)
         audioPlayer.play(track)
-
-        // Log track play for local taste profiler and analytics
-        scope.launch {
-            historyRepository.addToHistory(track)
-            historyRepository.recordPlay(track)
-        }
     }
 
     override fun togglePlayPause() {
@@ -148,10 +140,6 @@ class PlayerControllerImpl(
         if (nextTrack != null) {
             syncQueueState(queueManager.state)
             audioPlayer.play(nextTrack)
-            scope.launch {
-                historyRepository.addToHistory(nextTrack)
-                historyRepository.recordPlay(nextTrack)
-            }
         } else {
             audioPlayer.pause()
         }
@@ -166,19 +154,13 @@ class PlayerControllerImpl(
         if (prevTrack != null) {
             syncQueueState(queueManager.state)
             audioPlayer.play(prevTrack)
-            scope.launch {
-                historyRepository.addToHistory(prevTrack)
-                historyRepository.recordPlay(prevTrack)
-            }
         } else {
             seekTo(0L)
         }
     }
 
     override fun setPlaybackSpeed(speed: Float) {
-        val validSpeed = speed.coerceIn(0.25f, 3.0f)
-        _playbackSpeed.value = validSpeed
-        audioPlayer.exoPlayer.playbackParameters = PlaybackParameters(validSpeed)
+        audioPlayer.setPlaybackSpeed(speed)
     }
 
     override fun setRepeatMode(mode: RepeatMode) {

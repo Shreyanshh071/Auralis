@@ -81,6 +81,11 @@ internal fun SidebarLyricsView(lyrics: LyricsData?, position: State<Long>, onSee
 private fun SidebarLyricsContent(lyrics: LyricsData?, position: State<Long>, onSeek: (Long) -> Unit, durationMs: Long?, lineGap: androidx.compose.ui.unit.Dp,
     list: androidx.compose.foundation.lazy.LazyListState, lyricsAnchorFraction: Float, introAnchorFraction: Float) {
     val appearance = LocalAppearanceSettings.current
+    val dotsAlignment = when (appearance.lyricsTextPosition.lowercase()) {
+        "right" -> Alignment.End
+        "center", "centre" -> Alignment.CenterHorizontally
+        else -> Alignment.Start
+    }
     val popupControlsInset = LocalMiniPopupControlsInset.current
     val mode = LyricsAnimationMode.fromDisplayName(appearance.lyricsAnimation)
     val lines = remember(lyrics) {
@@ -222,9 +227,8 @@ private fun SidebarLyricsContent(lyrics: LyricsData?, position: State<Long>, onS
                 }) {
             if (introDurationMs > 0L) item(key = "intro") {
                 androidx.compose.animation.AnimatedVisibility(introActive, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                    // Left, with the lyric text, as Spicy Lyrics places its dots.
-                    InstrumentalIntroIndicator(introTime, introDurationMs, isMetroLyrics = mode == LyricsAnimationMode.METRO_LYRICS, horizontalAlignment = Alignment.Start,
-                        dotSize = 12.dp, compact = true,
+                    InstrumentalIntroIndicator(introTime, introDurationMs, isMetroLyrics = mode == LyricsAnimationMode.METRO_LYRICS, horizontalAlignment = dotsAlignment,
+                        dotSize = 12.dp, compact = true, modifier = Modifier.padding(horizontal = 10.dp),
                         onSkipIntro = { if (appearance.changeLyricsOnTap) { manualScroll = 0; onSeek(introDurationMs) } })
                 }
             }
@@ -247,7 +251,7 @@ private fun SidebarLyricsContent(lyrics: LyricsData?, position: State<Long>, onS
               }
               breaks[index]?.let { (start, end) ->
                 item(key = "break-$start-$end") {
-                    SidebarRestIndicator(start, end, position, mode,
+                    SidebarRestIndicator(start, end, position, mode, dotsAlignment,
                         onSkip = { if (appearance.changeLyricsOnTap) { manualScroll = 0; onSeek(end) } })
                 }
               }
@@ -269,7 +273,8 @@ private fun SidebarLyricsContent(lyrics: LyricsData?, position: State<Long>, onS
 
 /** Keep the frame-rate clock read out of the LazyColumn's item composition. */
 @Composable
-private fun SidebarRestIndicator(start: Long, end: Long, position: State<Long>, mode: LyricsAnimationMode, onSkip: () -> Unit) {
+private fun SidebarRestIndicator(start: Long, end: Long, position: State<Long>, mode: LyricsAnimationMode,
+    dotsAlignment: Alignment.Horizontal, onSkip: () -> Unit) {
     val visible by remember(start, end, position) { derivedStateOf { position.value in start until end } }
     val indicatorPosition by remember(start, end, position) {
         derivedStateOf { position.value.coerceIn(start - 300L, end + 1L) }
@@ -277,7 +282,7 @@ private fun SidebarRestIndicator(start: Long, end: Long, position: State<Long>, 
     // Retain the indicator across its exit so its existing fade/shrink can finish.
     LyricsIntervalIndicator(start, end, indicatorPosition, visible = visible,
         isMetroLyrics = mode == LyricsAnimationMode.METRO_LYRICS,
-        dotsAlignment = Alignment.Start, dotSize = 12.dp, compact = true,
+        dotsAlignment = dotsAlignment, dotSize = 12.dp, compact = true,
         modifier = Modifier.padding(horizontal = 10.dp), onSkip = onSkip)
 }
 
@@ -336,7 +341,7 @@ internal fun SidebarLyricLine(text: String, active: Boolean, synced: Boolean, on
                 compositingStrategy = CompositingStrategy.Offscreen
                 this.alpha = alpha.value
                 val radius = blurAmount.value.toPx()
-                renderEffect = if (radius > .1f) BlurEffect(radius, radius, TileMode.Decal) else null
+                renderEffect = if (radius > .1f && !com.auralis.music.windows.dev.PerfFlags.off("blur")) BlurEffect(radius, radius, TileMode.Decal) else null
                 clip = false
             }.drawWithContent {
                 drawRect(Color.Transparent, blendMode = BlendMode.Clear)

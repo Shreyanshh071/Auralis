@@ -29,15 +29,14 @@ internal object PlayerTransitionMotion {
         target: Float,
         reducedMotion: Boolean,
         initialVelocity: Float = progress.velocity,
+        settleSpec: androidx.compose.animation.core.FiniteAnimationSpec<Float> = spring(
+            dampingRatio = 1f, stiffness = 350f, visibilityThreshold = .0005f
+        ),
         onSettled: (Boolean) -> Unit
     ) {
         progress.animateTo(
             targetValue = target,
-            animationSpec = if (reducedMotion) snap() else spring(
-                dampingRatio = 1f,
-                stiffness = 350f,
-                visibilityThreshold = 0.0005f
-            ),
+            animationSpec = if (reducedMotion) snap() else settleSpec,
             initialVelocity = initialVelocity
         )
         // Cancellation must never commit an obsolete destination during a reversal.

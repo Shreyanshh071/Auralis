@@ -22,7 +22,8 @@ fun BackdropEffectScope.lens(
     @FloatRange(from = 0.0) refractionHeight: Float,
     @FloatRange(from = 0.0) refractionAmount: Float,
     depthEffect: Boolean = false,
-    chromaticAberration: Boolean = false
+    chromaticAberration: Boolean = false,
+    dark: Boolean = true
 ) {
     if (!isRuntimeShaderSupported()) return
     if (refractionHeight <= 0f || refractionAmount <= 0f) return
@@ -35,6 +36,16 @@ fun BackdropEffectScope.lens(
     }
 
     val cornerRadii = cornerRadii
+    if (com.auralis.music.ui.glass.Vitro.enabled && cornerRadii != null) {
+        val material = obtainRuntimeShader("Vitro", com.auralis.music.ui.glass.Vitro.shader)
+        material.setFloatUniform("size", size.width, size.height)
+        material.setFloatUniform("offset", -padding, -padding)
+        material.setFloatUniform("cornerRadii", cornerRadii)
+        material.setFloatUniform("density", density)
+        material.setFloatUniform("dark", if (dark) 1f else 0f)
+        effect(RuntimeShaderEffect(material, "content"))
+        return
+    }
     val effect =
         if (cornerRadii != null) {
             val shader =

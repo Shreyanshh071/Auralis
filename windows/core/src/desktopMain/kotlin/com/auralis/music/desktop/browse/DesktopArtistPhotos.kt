@@ -19,6 +19,11 @@ internal object DesktopArtistPhotos {
         PropertiesFileKeyValueStore(File(desktopAppDataDir(), "cache/apple-artist-photos.properties"))
     }
 
+    suspend fun hasSavedPhoto(name: String): Boolean = withContext(Dispatchers.IO) {
+        val saved = cache.getString(name.trim().lowercase(Locale.ROOT), "")
+        !saved.isNullOrBlank() && AppleArtistPhoto.isArtistPhoto(saved)
+    }
+
     suspend fun resolve(page: ArtistPage): String? = withContext(Dispatchers.IO) {
         val key = page.artist.name.trim().lowercase(Locale.ROOT)
         val saved = cache.getString(key, "")?.takeIf { AppleArtistPhoto.isArtistPhoto(it) }

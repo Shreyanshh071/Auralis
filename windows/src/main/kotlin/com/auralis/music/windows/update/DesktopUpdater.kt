@@ -19,14 +19,13 @@ import java.io.File
 import kotlin.coroutines.coroutineContext
 
 /**
- * Checks the desktop release channel at startup and every 24 hours, quietly. Where this copy can
+ * Checks the desktop release channel at startup and every hour. Where this copy can
  * update itself (the per-user MSI install on Windows, an Auralis.app this user can replace on macOS)
  * it downloads and verifies the newer installer and offers "Restart to update"; other copies get a
  * link to the release instead. See [UpdateInstaller].
  */
 internal object DesktopUpdater {
     private const val TAG = "AuralisUpdate"
-    private const val STARTUP_DELAY_MS = 8_000L
     // Hourly, so a release published while Auralis is open shows its prompt the same hour (a daily
     // check left a running app silent until the next day). GitHub allows 60 unsigned calls an hour.
     private const val CHECK_INTERVAL_MS = 60 * 60_000L
@@ -86,7 +85,6 @@ internal object DesktopUpdater {
             if (installer != null) runCatching { reconcileInstall() }.onFailure { Log.w(TAG, "Couldn't read the last update: ${it.message}") }
             val packaged = System.getProperty("jpackage.app-version") != null
             if (!packaged && System.getProperty(UpdateFeed.PROPERTY).isNullOrBlank()) return@launch
-            delay(STARTUP_DELAY_MS)
             checksEnabled = true
             while (isActive) {
                 if (System.currentTimeMillis() >= nextCheckAt) backgroundCheck()
@@ -167,10 +165,10 @@ internal object DesktopUpdater {
             Log.i(TAG, "${platform.label} ${release.displayVersion} is available")
             return State.Available(release)
         }
+        mutableState.value = State.Downloading(release, 0, release.installer.size)
         val sha256 = downloader.expectedSha256(release)
         downloader.cleanup(keep = downloader.filesFor(release) + pendingInstallFiles)
         downloader.verified(release, sha256)?.let { return State.Ready(release, it, sha256) }
-        mutableState.value = State.Downloading(release, 0, release.installer.size)
         val context = coroutineContext
         val file = downloader.download(release, sha256, checkCancelled = { context.ensureActive() }) { bytes, total ->
             mutableState.value = State.Downloading(release, bytes, total)

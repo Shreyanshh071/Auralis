@@ -23,13 +23,17 @@ internal fun desktopPlaylistSource(playlist: Playlist): LibrarySourceFilter? {
 internal fun savedAlbumEntryId(album: SavedAlbum) = SavedAlbumPrefix + album.id
 
 /** Saved albums are a separate store, while the shared Library grid displays playlist entries. */
-internal fun desktopLibraryItems(playlists: List<Playlist>, albums: List<SavedAlbum>): List<Playlist> =
-    playlists + albums.filterNot { album ->
-        playlists.any { it.id.removePrefix("album-").removePrefix("VL") == album.id.removePrefix("album-").removePrefix("VL") }
+internal fun desktopLibraryItems(playlists: List<Playlist>, albums: List<SavedAlbum>): List<Playlist> {
+    if (albums.isEmpty()) return playlists
+    fun normalizedId(id: String) = id.removePrefix("album-").removePrefix("VL")
+    val playlistIds = playlists.mapTo(HashSet()) { normalizedId(it.id) }
+    return playlists + albums.filterNot { album ->
+        normalizedId(album.id) in playlistIds
     }.map { album ->
         Playlist(savedAlbumEntryId(album), album.title, "Album by ${album.artist.orEmpty()}",
             album.thumbnail, createdAt = album.savedAt, isCustom = false)
     }
+}
 
 /** A saved album as the album page opens it (for callers outside this file's receiver scope). */
 internal fun libraryAlbumAsBrowse(album: SavedAlbum) = album.asBrowseAlbum()

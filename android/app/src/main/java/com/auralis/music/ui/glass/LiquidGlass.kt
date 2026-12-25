@@ -19,12 +19,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.material3.MaterialTheme
+import com.auralis.music.ui.theme.dynamicPrimary
+import com.auralis.music.ui.theme.dynamicSurface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,11 +46,13 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 
 // BitChord LiquidGlass.kt, commit 04a4a83889bb8fa5bd6ee6f6097f0c6608671d68
 // (GPL-3.0): https://github.com/kushagrasinghx/BitChord
 private const val GLASS_RESOLUTION_SCALE = 0.33f
+private const val LIGHT_GLASS_RESOLUTION_SCALE = 0.20f
 
 internal fun glassSurfaceTint(isDark: Boolean): Color =
     (if (isDark) Color(0xFF121212) else Color(0xFFFAFAFA)).copy(alpha = 0.4f)
@@ -71,21 +78,56 @@ class LiquidGlassContext(
     val isDark: Boolean,
     val collapse: State<Float>,
     /** App style Frost: a flat, heavily blurred veil instead of the lens, rim and shadow. */
-    val frost: Boolean = false
+    val frost: Boolean = false,
+    val light: Boolean = false,
+    /** OpenTune-style softly frosted Liquid Glass with deep edge lens, light split, and bright rim. */
+    val frostedLiquid: Boolean = false
 ) {
     /** The same look over another recording (page headers, dialogs, the player overlay). */
-    fun over(backdrop: Backdrop): LiquidGlassContext = LiquidGlassContext(backdrop, isDark, collapse, frost)
+    fun over(backdrop: Backdrop): LiquidGlassContext = LiquidGlassContext(backdrop, isDark, collapse, frost, light, frostedLiquid)
 }
 
 // Frost (after Melo's MeloGlass.kt, aarush-io/melo): heavier blur, a denser flat veil and a
 // hairline edge, with no saturation, lens, highlight or shadow.
-private val FROST_BLUR = 24.dp
+internal val FROST_BLUR = 24.dp
+private val LIGHT_GLASS_BLUR = 14.dp
 private val FROST_EDGE = 0.5.dp
 
 internal fun frostFill(isDark: Boolean, carriesText: Boolean = false): Color {
     val base = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF7F7F9)
     val alpha = if (isDark) 0.65f else 0.6f
     return base.copy(alpha = if (carriesText) alpha + 0.15f else alpha)
+}
+
+/** The matte tint keeps blurred artwork readable behind cards and floating controls. */
+private fun frostVeil(surface: Color, accent: Color, isDark: Boolean, carriesText: Boolean): Color =
+    lerpColor(surface, accent, if (isDark) .12f else .08f)
+        .copy(alpha = if (carriesText) .67f else .53f)
+
+/** A low-contrast palette wash for frosted surfaces and their controls. */
+internal fun Modifier.frostFinish(
+    shape: CornerBasedShape,
+    accent: Color,
+    isDark: Boolean,
+    selected: Boolean = false,
+    inset: Boolean = false
+): Modifier {
+    val face = drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val wash = Brush.linearGradient(
+            colors = listOf(
+                accent.copy(alpha = if (selected) .24f else if (isDark) .11f else .09f),
+                accent.copy(alpha = if (selected) .14f else .025f)
+            ),
+            end = Offset(size.width * .65f, size.height)
+        )
+        onDrawBehind { drawOutline(outline, wash) }
+    }
+    return when {
+        selected -> face.border(FROST_EDGE, accent.copy(alpha = .32f), shape)
+        inset -> face
+        else -> face.border(FROST_EDGE, frostEdgeColor(isDark), shape)
+    }
 }
 
 internal fun frostEdgeColor(isDark: Boolean): Color =
@@ -140,7 +182,7 @@ fun Modifier.liquidGlass(
     // block so the library inverts it and the glass keeps showing what is really behind it.
     val pressLayer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = press?.let { p ->
         {
-            val scale = lerp(1f, pressedScale, p.progress)
+            val scale = lerp(1f, if (glass.frost) minOf(pressedScale, 1.035f) else pressedScale, p.progress)
             scaleX = scale
             scaleY = scale
             // The clip rides inside the scaled layer, so the swollen glass isn't cut to rest size.
@@ -148,24 +190,35 @@ fun Modifier.liquidGlass(
             clip = true
         }
     }
+    val accent = if (glass.frost) MaterialTheme.dynamicPrimary else Color.Unspecified
+    val matteVeil = if (glass.frost) frostVeil(MaterialTheme.dynamicSurface, accent, glass.isDark, tint.alpha >= .6f)
+        else Color.Unspecified
+    val selectedFrost = glass.frost && tint == glassIndicatorTint(glass.isDark)
     if (!isLiquidGlassSupported()) {
+        if (glass.frost) return this
+            .background(matteVeil, shape)
+            .frostFinish(shape, accent, glass.isDark, selectedFrost)
         // Older Android: a translucent fill with the same rim, no live blur.
         return this
             .then(if (pressLayer != null) Modifier.graphicsLayer(pressLayer) else Modifier)
             .background(if (glass.isDark) Color(0xFF1A1A1A).copy(alpha = 0.92f) else Color(0xFFF2F2F2).copy(alpha = 0.94f), shape)
-            .then(if (glass.frost) Modifier.border(FROST_EDGE, frostEdgeColor(glass.isDark), shape)
+            .then(if (glass.light) Modifier.border(FROST_EDGE, frostEdgeColor(glass.isDark), shape)
                 else Modifier.border(0.75.dp, rimBrush(glass.isDark), shape))
     }
     val density = LocalDensity.current
-    if (glass.frost) {
-        val veil = frostFill(glass.isDark, carriesText = tint.alpha >= 0.6f)
+    if (glass.frost || glass.light) {
+        val veil = if (glass.frost) matteVeil
+            else frostFill(glass.isDark, carriesText = tint.alpha >= .6f)
         // Selection pills and accent tints still need to show; grey readability tints don't.
         val overlay = when {
+            selectedFrost -> null
             tint == glassIndicatorTint(glass.isDark) -> frostIndicatorColor(glass.isDark)
             tint.isNeutral() -> null
             else -> tint
         }
-        val frostBlurPx = with(density) { FROST_BLUR.toPx() } * GLASS_RESOLUTION_SCALE
+        val backdropScale = if (glass.light) LIGHT_GLASS_RESOLUTION_SCALE else GLASS_RESOLUTION_SCALE
+        val blurRadius = if (glass.light) LIGHT_GLASS_BLUR else FROST_BLUR
+        val frostBlurPx = with(density) { blurRadius.toPx() } * backdropScale
         return this.drawBackdrop(
             backdrop = glass.backdrop,
             shape = { shape },
@@ -173,13 +226,13 @@ fun Modifier.liquidGlass(
             effects = { blur(frostBlurPx) },
             highlight = null,
             shadow = null,
-            backdropScale = GLASS_RESOLUTION_SCALE,
+            backdropScale = backdropScale,
             onDrawSurface = {
                 val outline = shape.createOutline(size, layoutDirection, this)
                 drawOutline(outline, veil)
                 if (overlay != null) drawOutline(outline, overlay)
                 val pressed = press?.progress ?: 0f
-                if (pressed > 0f) {
+                if (glass.light && pressed > 0f) {
                     val touch = press?.touch?.takeIf { it.isSpecified } ?: center
                     drawOutline(
                         outline,
@@ -191,7 +244,75 @@ fun Modifier.liquidGlass(
                     )
                 }
             }
-        ).border(FROST_EDGE, frostEdgeColor(glass.isDark), shape)
+        ).then(
+            if (glass.frost) Modifier.frostFinish(shape, accent, glass.isDark, selectedFrost)
+            else Modifier.border(FROST_EDGE, frostEdgeColor(glass.isDark), shape)
+        ).then(if (press != null) Modifier.glassPress(press) else Modifier)
+    }
+    if (glass.frostedLiquid) {
+        val frostedBlurPx = with(density) { 18.dp.toPx() } * GLASS_RESOLUTION_SCALE
+        val wantedDepthPx = with(density) { 30.dp.toPx() } * GLASS_RESOLUTION_SCALE
+        val film = if (tint.alpha < 1f) tint else (if (glass.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.20f))
+        val specularRim = Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (glass.isDark) 0.60f else 0.85f),
+            0.45f to Color.White.copy(alpha = if (glass.isDark) 0.14f else 0.30f),
+            1f to Color.White.copy(alpha = if (glass.isDark) 0.44f else 0.65f),
+        )
+        return this.drawBackdrop(
+            backdrop = glass.backdrop,
+            shape = { shape },
+            layerBlock = pressLayer,
+            effects = {
+                if (vibrant) vibrancy()
+                blur(frostedBlurPx)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val minSide = if (size.isSpecified && !size.isEmpty()) size.minDimension * GLASS_RESOLUTION_SCALE else 100f
+                    val depth = minOf(wantedDepthPx, minSide * 0.42f).coerceAtLeast(0f)
+                    val amount = depth * (62f / 30f)
+                    lens(
+                        refractionHeight = depth,
+                        refractionAmount = amount,
+                        depthEffect = true,
+                        chromaticAberration = true
+                    )
+                }
+            },
+            highlight = { edgeHighlight },
+            shadow = { Shadow.Default },
+            innerShadow = { InnerShadow.Default },
+            backdropScale = GLASS_RESOLUTION_SCALE,
+            onDrawSurface = {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline, film)
+                drawOutline(
+                    outline,
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (glass.isDark) 0.10f else 0.18f),
+                        0.5f to Color.Transparent
+                    )
+                )
+                drawOutline(
+                    outline,
+                    Brush.verticalGradient(
+                        0.72f to Color.Transparent,
+                        1f to Color.White.copy(alpha = if (glass.isDark) 0.07f else 0.12f)
+                    )
+                )
+                val pressed = press?.progress ?: 0f
+                if (pressed > 0f) {
+                    val touch = press?.touch?.takeIf { it.isSpecified } ?: center
+                    drawOutline(
+                        outline,
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.20f * pressed), Color.Transparent),
+                            center = touch,
+                            radius = size.minDimension * 1.2f
+                        ),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+            }
+        ).border(1.1.dp, specularRim, shape)
             .then(if (press != null) Modifier.glassPress(press) else Modifier)
     }
     // 8dp blur / 24dp lens at one-third capture resolution.

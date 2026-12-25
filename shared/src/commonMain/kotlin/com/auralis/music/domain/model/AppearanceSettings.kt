@@ -10,9 +10,15 @@ data class AppearanceSettings(
     val colorPalette: String = "Dynamic",
     /** Liquid glass dock and mini player, with scroll-to-minimize. */
     val liquidGlass: Boolean = false,
+    /** OpenTune-style softly frosted Liquid Glass with deep edge lens, light split, and bright rim. */
+    val frostedLiquidGlass: Boolean = false,
     /** App style Frost: the glass surfaces become a flat, heavily blurred veil (no lens, rim or shadow). */
     val frostGlass: Boolean = false,
-    val progressiveHeaderBlur: Boolean = false,
+    /** Low-resolution live blur for the Light Glass style. */
+    val lightGlass: Boolean = false,
+    val progressiveHeaderBlur: Boolean = true,
+    /** Animated winter snowfall overlay across the app. */
+    val snowfallAnimation: Boolean = true,
 
     // ── Mini-player ──
     val miniPlayerDesign: String = "New mini player",
@@ -38,16 +44,17 @@ data class AppearanceSettings(
     val inlineLyricsOldPlayer: Boolean = true,
     val inlineLyricsImmersive: Boolean = true,
     val playerButtonColors: String = "Default",
-    val playerSliderStyle: String = "Wavy",
+    val playerSliderStyle: String = "Slim",
     val immersiveBlendTargets: Set<ImmersiveBlendTarget> = ImmersiveBlendTarget.entries.toSet(),
     val showDownloadButton: Boolean = true,
     val enableSwipeToChangeSong: Boolean = true,
+    val showPlayerAudioStats: Boolean = false,
     val miniPlayerSwipeSensitivity: Int = 73,
     val hideNavigationBarInPlayer: Boolean = false,
 
     // ── Lyrics ──
     val experimentalLyrics: Boolean = false,
-    val lyricsTextPosition: String = "Centre",
+    val lyricsTextPosition: String = "Left",
     val respectAgentPositioning: Boolean = true,
     val changeLyricsOnTap: Boolean = true,
     val autoScrollLyrics: Boolean = true,
@@ -79,12 +86,23 @@ data class AppearanceSettings(
     val showWeeklyMostPlaylist: Boolean = false,
     val showMonthlyMostPlaylist: Boolean = false,
     val showCachedPlaylist: Boolean = true,
-    val showUploadedPlaylist: Boolean = true
+    val showUploadedPlaylist: Boolean = true,
+    val motion: MotionPreferences = MotionPreferences()
 ) {
     /** Only Spicy Lyrics keeps the experimental view; every other style uses the Vivi Music port. */
     val shouldUseExperimentalLyrics: Boolean
         get() = LyricsAnimationMode.fromDisplayName(lyricsAnimation) == LyricsAnimationMode.SPICY_LYRICS
 }
+
+enum class MotionStyle { SMOOTH, EXPRESSIVE, SNAPPY }
+
+data class MotionPreferences(
+    val style: MotionStyle = MotionStyle.SMOOTH,
+    val speed: Float = 1f,
+    val touchFeedback: Boolean = true,
+    val elementBlur: Boolean = true,
+    val reduced: Boolean = false
+)
 
 enum class ImmersiveBlendTarget {
     PLAY_PAUSE,

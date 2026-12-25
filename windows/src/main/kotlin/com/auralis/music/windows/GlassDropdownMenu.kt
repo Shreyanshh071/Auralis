@@ -1,10 +1,7 @@
 package com.auralis.music.windows
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,44 +14,62 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
+import com.auralis.music.ui.components.clickable
 
-/** Anchored dropdown with the same live page blur as the app's other glass popups. */
+/** Anchored dropdown with the same live page blur and smooth open/close motion as the app's other glass popups. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun GlassDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, frosted: Boolean = false,
     /** Open centred directly above the anchor (below only if there's no room), like a device picker. */
     aboveAnchor: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
-    if (!expanded) return
-    com.auralis.music.windows.MacWindowChrome.ModalOverlayEffect()
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val margin = with(density) { 8.dp.roundToPx() }
-    val provider = remember(margin, aboveAnchor) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =
-                if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
-                else glassDropdownPosition(anchorBounds, windowSize, popupContentSize, margin, layoutDirection)
+    AnimatedModalSlot(visible = expanded) { targetVisible, onExitComplete ->
+        MacWindowChrome.ModalOverlayEffect()
+        val density = LocalDensity.current
+        val window = LocalWindowInfo.current.containerSize
+        val margin = with(density) { 8.dp.roundToPx() }
+        var pivot by remember { mutableStateOf(TransformOrigin.Center) }
+        val provider = remember(margin, aboveAnchor) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                    layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                    val position = if (aboveAnchor) glassDropdownAbove(anchorBounds, windowSize, popupContentSize, margin)
+                    else glassDropdownPosition(anchorBounds, windowSize, popupContentSize, margin, layoutDirection)
+                    pivot = menuPivot(anchorBounds.center, position, popupContentSize)
+                    return position
+                }
+            }
         }
-    }
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = true)) {
-        LiquidPopupSurface(Modifier.width(with(density) { (window.width - margin * 2).coerceAtLeast(1).toDp() }.coerceAtMost(280.dp))
-            .heightIn(max = with(density) { (window.height - margin * 2).coerceAtLeast(1).toDp() }),
-            tint = if (frosted) Color(0xFF242428).copy(alpha = .62f) else liquidGlassTint(false),
-            frosted = frosted) {
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f))) {
-                    ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), content = content)
+        val motion = rememberMenuMotion(targetVisible, onExitComplete)
+        Popup(popupPositionProvider = provider, onDismissRequest = { if (targetVisible) onDismissRequest() },
+            properties = PopupProperties(focusable = true)) {
+            Box(
+                Modifier
+                    .notifyFirstOverlayDraw(motion)
+                    .menuPopupMotion(motion) { pivot }
+            ) {
+                LiquidPopupSurface(
+                    Modifier.width(with(density) { (window.width - margin * 2).coerceAtLeast(1).toDp() }.coerceAtMost(280.dp))
+                        .heightIn(max = with(density) { (window.height - margin * 2).coerceAtLeast(1).toDp() }),
+                    tint = if (frosted) Color(0xFF242428).copy(alpha = .62f) else liquidGlassTint(false),
+                    frosted = frosted,
+                    captureBackdrop = targetVisible
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f))) {
+                            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)) {
+                                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), content = content)
+                            }
+                        }
                     }
                 }
             }
@@ -74,32 +89,18 @@ internal fun GlassDropdownMenuItem(
     enabled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val hovered by interactionSource.collectIsHoveredAsState()
     val shape = RoundedCornerShape(8.dp)
 
-    val bgAlpha by animateFloatAsState(
-        targetValue = when {
-            !enabled -> 0f
-            selected && hovered -> 0.16f
-            selected -> 0.12f
-            hovered -> 0.08f
-            else -> 0f
-        },
-        animationSpec = tween(120),
-        label = "itemBgAlpha"
-    )
-
     Surface(
-        onClick = onClick,
-        enabled = enabled,
         shape = shape,
-        color = Color.White.copy(alpha = bgAlpha),
+        color = Color.White.copy(alpha = if (selected && enabled) .12f else 0f),
         border = null,
-        interactionSource = interactionSource,
         modifier = modifier
             .padding(horizontal = 6.dp, vertical = 1.dp)
             .fillMaxWidth()
             .heightIn(min = 36.dp)
+            .clip(shape)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
     ) {
         Row(
             Modifier

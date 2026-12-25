@@ -37,13 +37,36 @@ object LyricsAlignmentEngine {
         "live", "acoustic", "unplugged", "remix", "mix", "club mix", "vip mix",
         "instrumental", "karaoke", "slowed", "slowed + reverb", "slowed and reverb",
         "sped up", "speed up", "nightcore", "orchestral", "piano version",
-        "taylor's version", "taylors version"
+        "taylor's version", "taylors version", "radio edit", "extended", "edit version"
     )
 
     fun isTimingAlteringVersion(version: String?): Boolean {
         if (version == null) return false
         val lower = version.lowercase().trim()
         return TIMING_ALTERING_VERSIONS.any { lower.contains(it) }
+    }
+
+    private val versionSuffix = Regex("(?i)\\(([^()]+)\\)|\\[([^\\[\\]]+)\\]|\\s[-–—:]\\s(.+)$")
+    private val namedMix = Regex("(?i)\\b(?:remix|mix)\\b")
+    private val mixBy = Regex("(?i)\\b(?:remix|mix)\\s+by\\s+")
+
+    private fun mixQualifier(title: String): String? = versionSuffix.findAll(title).firstNotNullOfOrNull { match ->
+        val label = match.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: return@firstNotNullOfOrNull null
+        if (!namedMix.containsMatchIn(label)) return@firstNotNullOfOrNull null
+        namedMix.replace(mixBy.replace(label, ""), "")
+            .lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
+    internal fun isVersionClash(playbackTitle: String, candidateTitle: String?, exactVideo: Boolean = false): Boolean {
+        val queryVersion = com.auralis.music.data.network.TitleCleaner.extractVersion(playbackTitle)
+        val candidateVersion = candidateTitle?.let(com.auralis.music.data.network.TitleCleaner::extractVersion)
+        if (!isTimingAlteringVersion(queryVersion) && !isTimingAlteringVersion(candidateVersion)) return false
+        if (!queryVersion.equals(candidateVersion, ignoreCase = true)) return true
+        val queryMix = mixQualifier(playbackTitle)
+        val candidateMix = candidateTitle?.let(::mixQualifier)
+        if (exactVideo && (queryMix == null || candidateMix == null)) return false
+        return queryMix != candidateMix
     }
 
     /**
@@ -155,36 +178,16 @@ object LyricsAlignmentEngine {
             playbackVideoId.equals(lyrics.matchedVideoId, ignoreCase = true)
 
         if (isGenuineExactVideoMatch) {
-            if (!playbackTitle.isNullOrBlank()) {
-                val qVersion = com.auralis.music.data.network.TitleCleaner.extractVersion(playbackTitle)
-                val cTitle = candidateTitle?.takeIf { it.isNotBlank() } ?: lyrics.trackName ?: ""
-                val cVersion = if (cTitle.isNotBlank()) com.auralis.music.data.network.TitleCleaner.extractVersion(cTitle) else null
-
-                if (isTimingAlteringVersion(qVersion) || isTimingAlteringVersion(cVersion)) {
-                    if (qVersion == null && cVersion != null) return MasterMatchStatus.MASTER_MISMATCH
-                    if (qVersion != null && cVersion == null) return MasterMatchStatus.MASTER_MISMATCH
-                    if (qVersion != null && cVersion != null && !qVersion.equals(cVersion, ignoreCase = true)) return MasterMatchStatus.MASTER_MISMATCH
-                }
+            if (!playbackTitle.isNullOrBlank() && isVersionClash(playbackTitle, candidateTitle ?: lyrics.trackName, exactVideo = true)) {
+                return MasterMatchStatus.MASTER_MISMATCH
             }
             return MasterMatchStatus.EXACT_MATCH
         }
 
         // 1. Version incompatibility check
         if (!playbackTitle.isNullOrBlank()) {
-            val qVersion = com.auralis.music.data.network.TitleCleaner.extractVersion(playbackTitle)
-            val cTitle = candidateTitle?.takeIf { it.isNotBlank() } ?: lyrics.trackName ?: ""
-            val cVersion = if (cTitle.isNotBlank()) com.auralis.music.data.network.TitleCleaner.extractVersion(cTitle) else null
-
-            if (isTimingAlteringVersion(qVersion) || isTimingAlteringVersion(cVersion)) {
-                if (qVersion == null && cVersion != null) {
-                    return MasterMatchStatus.MASTER_MISMATCH
-                }
-                if (qVersion != null && cVersion == null) {
-                    return MasterMatchStatus.MASTER_MISMATCH
-                }
-                if (qVersion != null && cVersion != null && !qVersion.equals(cVersion, ignoreCase = true)) {
-                    return MasterMatchStatus.MASTER_MISMATCH
-                }
+            if (isVersionClash(playbackTitle, candidateTitle?.takeIf { it.isNotBlank() } ?: lyrics.trackName)) {
+                return MasterMatchStatus.MASTER_MISMATCH
             }
 
             // Music video check: if playback is a music video and duration delta exceeds EXACT_MATCH threshold (1.5s),
@@ -308,7 +311,6 @@ object LyricsAlignmentEngine {
         playbackArtist: String? = null,
         candidateArtist: String? = null
     ): Boolean {
-        if (playbackDurationMs <= 0L) return true
         val masterMatch = evaluateMasterMatch(
             lyrics = lyrics,
             playbackDurationMs = playbackDurationMs,

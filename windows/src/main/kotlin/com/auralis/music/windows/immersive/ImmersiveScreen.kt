@@ -1,35 +1,20 @@
 package com.auralis.music.windows.immersive
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import com.auralis.music.windows.PageHost
+import com.auralis.music.windows.PageMotion
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.auralis.music.ui.components.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import com.auralis.music.ui.components.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,32 +33,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -89,12 +70,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -123,8 +102,6 @@ import com.auralis.music.ui.i18n.desktopText
 import com.auralis.music.ui.lyrics.ExperimentalLyricsLine
 import com.auralis.music.ui.lyrics.lyricsBlurLayer
 import com.auralis.music.ui.lyrics.rememberLyricsClock
-import com.auralis.music.ui.player.ClassicPauseGlyph
-import com.auralis.music.ui.player.ClassicPlayGlyph
 import com.auralis.music.ui.player.ClassicSkipGlyph
 import com.auralis.music.ui.theme.ArtworkPalette
 import com.auralis.music.ui.theme.LocalAppearanceSettings
@@ -137,10 +114,11 @@ import com.auralis.music.windows.player.PlayerBackdrop
 import com.auralis.music.windows.player.rememberPlayerLyricsAppearance
 import com.auralis.music.windows.player.rememberShownPosition
 import com.auralis.music.windows.search.DesktopArtwork
+import com.auralis.music.windows.player.QueuePreviews
+import com.auralis.music.windows.player.showPreviews
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import kotlin.math.abs
-import kotlin.math.floor
 
 /** The controls and the pointer hide after this long without the mouse moving. */
 private const val CONTROLS_HIDE_MS = 2_600L
@@ -236,17 +214,11 @@ internal fun ImmersiveScreen(
                     modifier = Modifier.matchParentSize().recordPopupGlass(dockBackdrop)
                 )
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AnimatedContent(
-                        targetState = shown,
-                        transitionSpec = {
-                            // One sideways move, like the bead in the switch: Lyrics sits to the right of Clock.
-                            val toRight = targetState == ImmersiveView.LYRICS
-                            val slide = tween<IntOffset>(420, easing = FastOutSlowInEasing)
-                            (slideInHorizontally(slide) { if (toRight) it else -it } + fadeIn(tween(260, delayMillis = 60)))
-                                .togetherWith(slideOutHorizontally(slide) { if (toRight) -it else it } + fadeOut(tween(200)))
-                        },
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        label = "ImmersiveViewSwitch"
+                    PageHost(
+                        target = shown,
+                        motion = { _, to -> if (to == ImmersiveView.LYRICS) PageMotion.Forward else PageMotion.Back },
+                        reduced = com.auralis.music.ui.theme.LocalReducedMotion.current,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
                     ) { targetView ->
                         Box(Modifier.fillMaxSize()) {
                             when {
@@ -255,14 +227,20 @@ internal fun ImmersiveScreen(
                             }
                         }
                     }
-                    CompositionLocalProvider(LocalPopupGlassSource provides dockBackdrop) {
-                        ImmersiveControls(
-                            track, view, onView, playback, displays, shownDisplays, thisDisplay, onToggleDisplay, onLeave,
-                            Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)
-                                .hoverable(dockInteraction),
-                            artwork = highRes,
-                            onOpenInApp = onOpenInApp
-                        )
+                    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val stack = queue.showPreviews && maxWidth < 1050.dp
+                        val inset = if (queue.showPreviews && !stack) 206.dp else 16.dp
+                        QueuePreviews(queue, playback::playAt, Modifier.align(Alignment.TopCenter).padding(top = 7.dp),
+                            dockSource = dockBackdrop)
+                        CompositionLocalProvider(LocalPopupGlassSource provides dockBackdrop) {
+                            ImmersiveControls(
+                                track, view, onView, playback, displays, shownDisplays, thisDisplay, onToggleDisplay, onLeave,
+                                Modifier.padding(start = inset, end = inset, top = if (stack) 85.dp else 6.dp, bottom = 16.dp)
+                                    .hoverable(dockInteraction),
+                                artwork = highRes,
+                                onOpenInApp = onOpenInApp
+                            )
+                        }
                     }
                 }
             }
@@ -593,7 +571,7 @@ private val DockWidth = 440.dp
 internal fun NowPlayingRow(track: Track, artwork: String?, playback: DesktopPlaybackController) {
     Column(Modifier.width(DockWidth).padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            DesktopArtwork(artwork, Modifier.size(56.dp), 12.dp, track.title, highRes = true)
+            DesktopArtwork(artwork, Modifier.size(56.dp), 12.dp, track.title, highRes = true, thumbnailSize = 56.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = Color.White,
@@ -631,14 +609,14 @@ private fun TransportControls(playback: DesktopPlaybackController, emphasized: B
         if (emphasized) {
             TransportButton(onClick = playback::togglePlayPause, width = 44.dp, height = 44.dp, filled = true) {
                 val ink = Color(0xFF111114)
-                if (isPlaying) ClassicPauseGlyph(color = ink, modifier = Modifier.size(width = 15.dp, height = 18.dp))
-                else ClassicPlayGlyph(color = ink, modifier = Modifier.offset(x = 1.5.dp).size(width = 16.dp, height = 19.dp))
+                com.auralis.music.ui.player.MorphingPlayPauseGlyph(isPlaying, ink,
+                    Modifier.size(width = 16.dp, height = 19.dp))
             }
         } else {
             TransportButton(onClick = playback::togglePlayPause, width = 50.dp, height = 36.dp) { hovered ->
                 val ink = Color.White.copy(alpha = if (hovered) 1f else .95f)
-                if (isPlaying) ClassicPauseGlyph(color = ink, modifier = Modifier.size(width = 22.dp, height = 26.dp))
-                else ClassicPlayGlyph(color = ink, modifier = Modifier.size(width = 23.dp, height = 27.dp))
+                com.auralis.music.ui.player.MorphingPlayPauseGlyph(isPlaying, ink,
+                    Modifier.size(width = 23.dp, height = 27.dp))
             }
         }
         TransportButton(onClick = playback::next, width = skipWidth, enabled = hasNext) { hovered ->
@@ -727,7 +705,7 @@ private val DockControlHeight = 36.dp
  * a 9% white tint, 8dp blur, a 24dp lens over at least 30% of the short side, no dispersion,
  * vibrancy, the directional half-dp rim and Kyant's default shadow.
  */
-private val PhoneGlassTint = Color.White.copy(alpha = .09f)
+private val PhoneGlassTint = Color.White.copy(alpha = .05f)
 /** The phone dock's selected tab: a solid 14% white bead with a faint 10% white edge. */
 private val PhoneIndicatorTint = Color.White.copy(alpha = .14f)
 private val PhoneIndicatorEdge = Color.White.copy(alpha = .10f)
@@ -741,8 +719,8 @@ private fun ImmersiveControls(
 ) {
     LiquidPopupSurface(
         modifier, tint = PhoneGlassTint, cornerRadius = DockRadius,
-        blurDp = 8f, lensHeightDp = 24f, lensAmountDp = 24f, lensBand = .3f, chromaticAberration = 0f,
-        shadowElevation = 12.dp
+        blurDp = 6.5f, lensHeightDp = 24f, lensAmountDp = 36f, lensBand = .48f, chromaticAberration = 0f,
+        shadowElevation = 10.dp, glassScale = 1f
     ) {
         Row(
             Modifier.padding(start = DockInset, top = DockInset, bottom = DockInset, end = DockInset + 4.dp),
@@ -750,7 +728,7 @@ private fun ImmersiveControls(
         ) {
             if (track != null) {
                 // The box's corner minus its inset keeps the cover's corner concentric with the glass.
-                DesktopArtwork(artwork, Modifier.size(60.dp), DockRadius - DockInset, track.title, highRes = true)
+                DesktopArtwork(artwork, Modifier.size(60.dp), DockRadius - DockInset, track.title, highRes = true, thumbnailSize = 60.dp)
                 Spacer(Modifier.width(14.dp))
                 // Shrinks on a narrow (portrait) display rather than pushing the controls off.
                 Column(Modifier.weight(1f, fill = false).widthIn(max = DockTextWidth)) {

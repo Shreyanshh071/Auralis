@@ -67,7 +67,7 @@ class AndroidConnectPlayer(private val context: Context, private val player: Aur
         if (play && warm != null) {
             // The handoff finished before the warm-up: join it rather than resolving the stream
             // twice. Bounded under the engine's settle window, so a slow lookup just starts cold.
-            player.fromConnect { player.loadSilently(tracks, index, positionMs, shuffle, repeat) }
+            player.fromConnect { player.loadSilently(tracks, index, positionMs, shuffle, repeat, context?.type != "artist_radio") }
             pendingLoadPosition = positionMs
             pendingLoad = scope.launch {
                 withTimeoutOrNull(3_500L) { warm.join() }
@@ -85,11 +85,13 @@ class AndroidConnectPlayer(private val context: Context, private val player: Aur
         if (inRoom) return
         player.fromConnect {
             player.connectContext = context
+            val allowAutoplay = context?.type != "artist_radio"
             if (play) {
-                player.playTrack(tracks[index], tracks, index, isUserQueue = true, initialPositionMs = positionMs, preserveQueueSource = true)
+                player.playTrack(tracks[index], tracks, index, isUserQueue = true, initialPositionMs = positionMs,
+                    preserveQueueSource = true, allowAutoplay = allowAutoplay)
                 player.applyConnectQueueFlags(shuffle, repeat)
             } else {
-                player.loadSilently(tracks, index, positionMs, shuffle, repeat)
+                player.loadSilently(tracks, index, positionMs, shuffle, repeat, allowAutoplay)
             }
         }
     }

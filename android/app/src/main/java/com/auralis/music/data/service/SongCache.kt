@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.TreeSet
 
@@ -73,6 +74,10 @@ object SongCache {
     /** Stable key for one song's audio file: the video, plus which format and exact file. */
     fun keyFor(videoId: String, url: String): String {
         val uri = runCatching { Uri.parse(url) }.getOrNull()
+        // Muzo can correct the file behind the same URL. Never reuse pre-validation bytes.
+        if (uri != null && (uri.host == "data.kouzu.in" || uri.path?.startsWith("/muzo/cdn/") == true)) {
+            return "$videoId|muzo-v2|${uri.host}${uri.path}"
+        }
         val itag = uri?.getQueryParameter("itag")
         val clen = uri?.getQueryParameter("clen")
         return if (itag != null) "$videoId|itag=$itag|clen=${clen.orEmpty()}"
@@ -87,6 +92,38 @@ object SongCache {
             val contentLength = ContentMetadata.getContentLength(c.getContentMetadata(cacheKey))
             contentLength > 0L && c.isCached(cacheKey, 0L, contentLength)
         }.getOrDefault(false)
+    }
+
+    /** The upstream file length is recorded when its response is opened, even during buffering. */
+    fun knownContentLength(cacheKey: String): Long? = cache?.let { disk ->
+        runCatching { ContentMetadata.getContentLength(disk.getContentMetadata(cacheKey)) }
+            .getOrNull()?.takeIf { it > 0L }
+    }
+
+    /** Copies an already complete song without creating an upstream network source. */
+    suspend fun copyCompleteTrack(context: Context, url: String, key: String, destination: File): Boolean {
+        if (!hasCompleteTrack(context, key)) return false
+        val disk = get(context)
+        val size = ContentMetadata.getContentLength(disk.getContentMetadata(key))
+        if (size <= 0L) return false
+        val source = CacheDataSource.Factory().setCache(disk).createDataSource()
+        return try {
+            source.open(androidx.media3.datasource.DataSpec.Builder().setUri(url).setKey(key).setLength(size).build())
+            destination.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val count = source.read(buffer, 0, buffer.size)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+            }
+            destination.length() == size
+        } catch (e: java.io.IOException) {
+            false
+        } finally {
+            runCatching { source.close() }
+        }
     }
 
     fun sizeBytes(context: Context): Long = runCatching { get(context).cacheSpace }.getOrDefault(0L)

@@ -1,8 +1,11 @@
 package com.auralis.music.ui.library
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 
@@ -97,8 +100,9 @@ fun DownloadedHubView(
         downloadedJobs.filter { it.status == "COMPLETE" && it.offlineEnabled }.forEach { job ->
             val playlist = userPlaylists.firstOrNull { it.id == job.playlistId } ?: return@forEach
             val saved = PlaylistDownloadCoordinator.tracks(job).mapTo(mutableSetOf()) { it.id }
-            if (playlist.tracks.any { it.id !in saved && !it.id.startsWith("unavailable:") }) {
-                PlaylistDownloadCoordinator.enqueue(appContext, job.playlistId, playlist.title, playlist.tracks, askFirst = false)
+            val current = playlist.tracks.filterNot { it.id.startsWith("unavailable:") }
+            if (current.mapTo(mutableSetOf()) { it.id } != saved) {
+                PlaylistDownloadCoordinator.enqueue(appContext, job.playlistId, playlist.title, current, askFirst = false)
             }
         }
     }
@@ -147,20 +151,20 @@ fun DownloadedHubView(
                         id = job.jobId,
                         title = job.playlistName,
                         subtitle = when (job.status) {
-                            "DOWNLOADING" -> str(R.string.downloading_x_of_x_songs, job.completedCount, allTracks.size)
-                            PlaylistDownloadCoordinator.PAUSED -> str(R.string.paused_x_of_x_songs, job.completedCount, allTracks.size)
+                            "DOWNLOADING" -> str(R.string.downloading_x_of_x_songs, downloadedForJob.size, allTracks.size)
+                            PlaylistDownloadCoordinator.PAUSED -> str(R.string.paused_x_of_x_songs, downloadedForJob.size, allTracks.size)
                             "PARTIAL_FAILURE" -> when {
                                 notOnYouTube == 0 -> str(R.string.x_of_x_downloaded_x_failed, downloadedForJob.size, allTracks.size, job.failedCount)
                                 notOnYouTube >= job.failedCount -> str(R.string.x_of_x_downloaded_x_not_on_youtube, downloadedForJob.size, allTracks.size, notOnYouTube)
                                 else -> str(R.string.x_of_x_downloaded_x_failed_x_not_on_youtube, downloadedForJob.size, allTracks.size, job.failedCount - notOnYouTube, notOnYouTube)
                             }
-                            else -> "${downloadedForJob.size} songs • Offline"
+                            else -> "${downloadedForJob.size} songs â€¢ Offline"
                         },
                         totalCount = allTracks.size,
                         downloadedTracks = DownloadTrackOrder.apply(
                             downloadedForJob, downloadTrackOrders["smart_downloaded_folder_${job.jobId}"]),
                         status = job.status,
-                        completedCount = job.completedCount,
+                        completedCount = downloadedForJob.size,
                         failedCount = job.failedCount,
                         worthRetrying = job.failedCount > notOnYouTube,
                         jobId = job.jobId,
@@ -303,12 +307,12 @@ fun DownloadedHubView(
         }
     }
     Box(
-        modifier = Modifier.fillMaxSize().statusBarsPadding()
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(playerStatusBarInsets)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (!floatHeader) header()
 
-            // ── EMPTY STATE ──
+            // â”€â”€ EMPTY STATE â”€â”€
             if (downloadedTracks.isEmpty() && downloadedJobs.none { it.status == "DOWNLOADING" || it.status == PlaylistDownloadCoordinator.PAUSED }) {
                 Box(
                     modifier = Modifier
@@ -351,12 +355,15 @@ fun DownloadedHubView(
                     if (shuffleControl != null) shuffleControl.shufflePlay(list, onPlayTracks)
                     else list.shuffled().firstOrNull()?.let { onPlayTracks(it, list) }
                 }
+                val downloadsScroll = rememberLazyListState()
                 LazyColumn(
+                    state = downloadsScroll,
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = if (floatHeader) headerHeight else 0.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize().scrollHeaderSource(headerBlur.takeIf { floatHeader })
+                        .rubberBandOverscroll(downloadsScroll)
                 ) {
-                    // ── QUICK PLAY BANNER: ALL DOWNLOADED SONGS ──
+                    // â”€â”€ QUICK PLAY BANNER: ALL DOWNLOADED SONGS â”€â”€
                     if (searchQuery.isBlank() && downloadedTracks.isNotEmpty()) {
                         item(key = "all_downloaded_banner") {
                             AllDownloadedSongsCard(
@@ -378,7 +385,7 @@ fun DownloadedHubView(
                         }
                     }
 
-                    // ── SECTION HEADER: FOLDERS & PLAYLISTS ──
+                    // â”€â”€ SECTION HEADER: FOLDERS & PLAYLISTS â”€â”€
                     if (filteredFolders.isNotEmpty()) {
                         item(key = "folders_header") {
                             Row(
@@ -403,7 +410,7 @@ fun DownloadedHubView(
                             }
                         }
 
-                        // ── FOLDER ITEMS ──
+                        // â”€â”€ FOLDER ITEMS â”€â”€
                         items(filteredFolders, key = { it.id }) { folder ->
                             FolderCardItem(
                                 folder = folder,
@@ -442,7 +449,7 @@ fun DownloadedHubView(
 
     }
 
-    // ── CLEAR ALL DOWNLOADS DIALOG ──
+    // â”€â”€ CLEAR ALL DOWNLOADS DIALOG â”€â”€
     if (showClearDialog) {
         val anyRunning = downloadedJobs.any { it.status == "DOWNLOADING" }
         com.auralis.music.ui.components.AuralisConfirmDialog(
@@ -458,7 +465,7 @@ fun DownloadedHubView(
         )
     }
 
-    // ── DELETE SINGLE PLAYLIST FOLDER DIALOG ──
+    // â”€â”€ DELETE SINGLE PLAYLIST FOLDER DIALOG â”€â”€
     jobToDelete?.let { jobId ->
         // Still downloading: say so, and name the two outcomes instead of Delete / Cancel.
         val running = downloadedJobs.firstOrNull { it.jobId == jobId }?.status == "DOWNLOADING"
@@ -587,6 +594,9 @@ private fun FolderCardItem(
     onPause: () -> Unit = {},
     onResume: () -> Unit = {}
 ) {
+    val art = com.auralis.music.ui.theme.rememberArtworkOpeningSource("download:${folder.id}")
+    val displayArt = folder.coverUrl
+        ?: folder.downloadedTracks.firstOrNull { it.thumbnail.isNotBlank() && it.thumbnail != com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN }?.thumbnail
     var showMenu by remember { mutableStateOf(false) }
     val isDownloading = folder.status == "DOWNLOADING"
     val isPaused = folder.status == PlaylistDownloadCoordinator.PAUSED
@@ -620,7 +630,19 @@ private fun FolderCardItem(
                 else MaterialTheme.dynamicPrimary.copy(alpha = 0.20f),
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable { onClick() },
+            .clickable {
+                if (folder.playlist != null || !displayArt.isNullOrBlank()) {
+                    val key = com.auralis.music.ui.theme.playlistArtworkKey("smart_downloaded_folder_${folder.id}")
+                    art.start(key, 10.dp) {
+                        if (folder.playlist != null) {
+                            PlaylistCoverArt(folder.playlist, emptyList(), 0.dp, crossfade = false)
+                        } else {
+                            ArtworkCard(displayArt, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                        }
+                    }
+                }
+                onClick()
+            },
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.dynamicSurface)
     ) {
@@ -635,16 +657,15 @@ private fun FolderCardItem(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // ── FOLDER ARTWORK / ICON ──
+                    // â”€â”€ FOLDER ARTWORK / ICON â”€â”€
                     Box(
                         modifier = Modifier
                             .size(54.dp)
+                            .then(art.modifier)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.dynamicPrimary.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        val displayArt = folder.coverUrl
-                            ?: folder.downloadedTracks.firstOrNull { it.thumbnail.isNotBlank() && it.thumbnail != com.auralis.music.data.download.DownloadArtworkPolicy.HIDDEN }?.thumbnail
                         // A playlist's folder wears the playlist's cover from the first moment, as its
                         // page shows it, not the art of whichever songs have finished so far.
                         if (folder.playlist != null || !displayArt.isNullOrBlank()) {
@@ -683,7 +704,7 @@ private fun FolderCardItem(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    // ── FOLDER TITLE & SUBTITLE ──
+                    // â”€â”€ FOLDER TITLE & SUBTITLE â”€â”€
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = folder.title,
@@ -707,7 +728,7 @@ private fun FolderCardItem(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // ── STATUS INDICATOR OR RETRY ──
+                    // â”€â”€ STATUS INDICATOR OR RETRY â”€â”€
                     if (isDownloading) {
                         Icon(
                             imageVector = Icons.Default.Sync,
@@ -728,7 +749,7 @@ private fun FolderCardItem(
                         }
                     }
 
-                    // ── OVERFLOW MENU ──
+                    // â”€â”€ OVERFLOW MENU â”€â”€
                     Box {
                         IconButton(onClick = { showMenu = true }, modifier = Modifier.size(32.dp)) {
                             Icon(
@@ -803,10 +824,10 @@ private fun FolderCardItem(
                     }
                 }
 
-                // ── LIVE PROGRESS BAR (if currently downloading) ──
+                // â”€â”€ LIVE PROGRESS BAR (if currently downloading) â”€â”€
                 if ((isDownloading || isPaused) && folder.totalCount > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    val progress = (folder.completedCount.toFloat() / folder.totalCount.toFloat()).coerceIn(0.02f, 1f)
+                    val progress = (folder.completedCount.toFloat() / folder.totalCount.toFloat()).coerceIn(0f, 1f)
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier

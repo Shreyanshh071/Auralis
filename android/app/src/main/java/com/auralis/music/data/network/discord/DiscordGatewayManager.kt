@@ -3,6 +3,7 @@ package com.auralis.music.data.network.discord
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.auralis.music.BuildConfig
 import com.auralis.music.data.datastore.DiscordRpcDataStore
 import com.auralis.music.domain.model.DiscordRpcSettings
 import com.auralis.music.domain.model.Track
@@ -103,6 +104,10 @@ class DiscordGatewayManager private constructor(private val context: Context) {
     }
 
     fun beginAuthorization(onResult: (success: Boolean, username: String, detail: String) -> Unit) {
+        if (BuildConfig.DEBUG) {
+            onResult(false, "", "Discord Rich Presence is disabled in debug builds.")
+            return
+        }
         if (!initializeSdk()) {
             onResult(false, "", "Discord could not start on this device.")
             return
@@ -308,6 +313,8 @@ class DiscordGatewayManager private constructor(private val context: Context) {
     }
 
     private fun initializeSdk(): Boolean {
+        // The native Discord WebSocket can abort the process during Android test runs.
+        if (BuildConfig.DEBUG) return false
         if (sdkInitialized) return true
         val initialized = runCatching { DiscordSocialClient.initialize(context) }
             .onFailure { Log.e(TAG, "Unable to initialize Discord Social SDK", it) }

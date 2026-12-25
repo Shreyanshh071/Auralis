@@ -124,9 +124,12 @@ internal fun TourLiquidGlassPreview(
 
     val isDark = MaterialTheme.dynamicSurface.luminance() < .5f
 
-    val plainGlass = remember(backdrop, isDark) { LiquidGlassContext(backdrop, isDark = isDark, collapse = collapse) }
-    val glass = remember(plainGlass, appearance.frostGlass) {
-        if (appearance.frostGlass) LiquidGlassContext(backdrop, isDark = isDark, collapse = collapse, frost = true) else plainGlass
+    val miniPlayerGlass = remember(backdrop, isDark, appearance.lightGlass) {
+        LiquidGlassContext(backdrop, isDark, collapse, light = appearance.lightGlass)
+    }
+    val glass = remember(miniPlayerGlass, appearance.frostGlass) {
+        if (appearance.frostGlass) LiquidGlassContext(backdrop, isDark, collapse, frost = true)
+        else miniPlayerGlass
     }
 
     val demoAppearance = appearance.copy(
@@ -248,7 +251,7 @@ internal fun TourLiquidGlassPreview(
                 LocalLiquidGlass provides if (appearance.liquidGlass) glass else null,
 
                 LocalMiniPlayerGlass provides if (com.auralis.music.ui.player.MiniPlayerBackgrounds.surface(demoAppearance) ==
-                    com.auralis.music.ui.player.MiniPlayerBackgrounds.Surface.LIQUID_GLASS) plainGlass else null,
+                    com.auralis.music.ui.player.MiniPlayerBackgrounds.Surface.LIQUID_GLASS) miniPlayerGlass else null,
                 com.auralis.music.ui.player.LocalFrostedMiniPlayer provides
                     (com.auralis.music.ui.player.MiniPlayerBackgrounds.surface(demoAppearance) ==
                         com.auralis.music.ui.player.MiniPlayerBackgrounds.Surface.FROSTED)

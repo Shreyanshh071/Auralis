@@ -1,6 +1,7 @@
 package com.auralis.music.data.datastore
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,6 +14,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.preferencesDataStore
 import com.auralis.music.domain.model.AppearanceSettings
+import com.auralis.music.domain.model.MotionPreferences
+import com.auralis.music.domain.model.MotionStyle
 import com.auralis.music.domain.model.ImmersiveBlendTarget
 import com.auralis.music.domain.model.LyricsAnimationMode
 import kotlinx.coroutines.Dispatchers
@@ -24,12 +27,42 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
+internal val APPEARANCE_DEFAULTS_1146 = booleanPreferencesKey("appearance_defaults_1146_applied")
+
+internal object AppearanceDefaults1146Migration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[APPEARANCE_DEFAULTS_1146] != true
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            this[AppearanceSettingsDataStore.LYRICS_TEXT_POSITION] = "Left"
+            this[AppearanceSettingsDataStore.PLAYER_SLIDER_STYLE] = "Slim"
+            this[APPEARANCE_DEFAULTS_1146] = true
+        }
+
+    override suspend fun cleanUp() = Unit
+}
+
 val Context.appearanceSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "auralis_appearance_settings",
+    produceMigrations = { listOf(AppearanceDefaults1146Migration) },
     corruptionHandler = ReplaceFileCorruptionHandler {
         emptyPreferences()
     }
 )
+
+internal enum class AppSurfaceStyle {
+    SOLID, GLASS, FROSTED_LIQUID, FROST, LIGHT
+}
+
+internal val AppearanceSettings.appSurfaceStyle: AppSurfaceStyle
+    get() = when {
+        !liquidGlass -> AppSurfaceStyle.SOLID
+        lightGlass -> AppSurfaceStyle.LIGHT
+        frostGlass -> AppSurfaceStyle.FROST
+        frostedLiquidGlass -> AppSurfaceStyle.FROSTED_LIQUID
+        else -> AppSurfaceStyle.GLASS
+    }
 
 class AppearanceSettingsDataStore(
     private val context: Context
@@ -57,12 +90,21 @@ class AppearanceSettingsDataStore(
             }
 
             return AppearanceSettings(
+                motion = MotionPreferences(
+                    style = MotionStyle.entries.find { it.name == preferences[MOTION_STYLE] } ?: defaults.motion.style,
+                    speed = preferences[MOTION_SPEED]?.takeIf { it.isFinite() }?.coerceIn(.5f, 2f) ?: 1f,
+                    touchFeedback = preferences[MOTION_TOUCH] ?: defaults.motion.touchFeedback,
+                    elementBlur = preferences[MOTION_BLUR] ?: defaults.motion.elementBlur,
+                    reduced = preferences[MOTION_REDUCED] ?: defaults.motion.reduced
+                ),
                 highRefreshRate = preferences[HIGH_REFRESH_RATE] ?: defaults.highRefreshRate,
                 landscapeScaling = preferences[LANDSCAPE_SCALING] ?: defaults.landscapeScaling,
                 dynamicTheme = preferences[DYNAMIC_THEME] ?: defaults.dynamicTheme,
                 dynamicIconColors = preferences[DYNAMIC_ICON_COLORS] ?: defaults.dynamicIconColors,
                 liquidGlass = preferences[LIQUID_GLASS] ?: defaults.liquidGlass,
+                frostedLiquidGlass = preferences[FROSTED_LIQUID_GLASS] ?: defaults.frostedLiquidGlass,
                 frostGlass = preferences[FROST_GLASS] ?: defaults.frostGlass,
+                lightGlass = preferences[LIGHT_GLASS] ?: defaults.lightGlass,
                 progressiveHeaderBlur = preferences[PROGRESSIVE_HEADER_BLUR] ?: defaults.progressiveHeaderBlur,
                 appTheme = preferences[APP_THEME] ?: defaults.appTheme,
                 colorPalette = preferences[COLOR_PALETTE] ?: defaults.colorPalette,
@@ -117,6 +159,7 @@ class AppearanceSettingsDataStore(
                 },
                 showDownloadButton = preferences[SHOW_DOWNLOAD_BUTTON] ?: defaults.showDownloadButton,
                 enableSwipeToChangeSong = preferences[ENABLE_SWIPE_TO_CHANGE_SONG] ?: defaults.enableSwipeToChangeSong,
+                showPlayerAudioStats = preferences[SHOW_PLAYER_AUDIO_STATS] ?: defaults.showPlayerAudioStats,
                 miniPlayerSwipeSensitivity = preferences[MINI_PLAYER_SWIPE_SENSITIVITY] ?: defaults.miniPlayerSwipeSensitivity,
 
                 experimentalLyrics = legacyExpLyrics,
@@ -129,6 +172,7 @@ class AppearanceSettingsDataStore(
                 lyricsAnimation = resolvedAnimation,
                 enableGlowingLyricsEffect = preferences[ENABLE_GLOWING_LYRICS] ?: defaults.enableGlowingLyricsEffect,
                 standardLyricsBlur = preferences[STANDARD_LYRICS_BLUR] ?: defaults.standardLyricsBlur,
+                snowfallAnimation = preferences[SNOWFALL_ANIMATION] ?: defaults.snowfallAnimation,
                 reduceEffects = preferences[REDUCE_EFFECTS] ?: defaults.reduceEffects,
                 reduceEffectsOnBatterySaver = preferences[REDUCE_EFFECTS_ON_BATTERY_SAVER] ?: defaults.reduceEffectsOnBatterySaver,
                 lyricsTextSize = preferences[LYRICS_TEXT_SIZE] ?: defaults.lyricsTextSize,
@@ -153,13 +197,21 @@ class AppearanceSettingsDataStore(
             )
         }
 
+        private val MOTION_STYLE = stringPreferencesKey("motion_style")
+        private val MOTION_SPEED = floatPreferencesKey("motion_speed")
+        private val MOTION_TOUCH = booleanPreferencesKey("motion_touch")
+        private val MOTION_BLUR = booleanPreferencesKey("motion_blur")
+        private val MOTION_REDUCED = booleanPreferencesKey("motion_reduced")
+
         // Theme
         val HIGH_REFRESH_RATE = booleanPreferencesKey("high_refresh_rate")
         val LANDSCAPE_SCALING = booleanPreferencesKey("landscape_scaling")
         val DYNAMIC_THEME = booleanPreferencesKey("dynamic_theme")
         val DYNAMIC_ICON_COLORS = booleanPreferencesKey("dynamic_icon_colors")
         val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
+        val FROSTED_LIQUID_GLASS = booleanPreferencesKey("frosted_liquid_glass")
         val FROST_GLASS = booleanPreferencesKey("frost_glass")
+        val LIGHT_GLASS = booleanPreferencesKey("light_glass")
         val PROGRESSIVE_HEADER_BLUR = booleanPreferencesKey("progressive_header_blur")
         val APP_THEME = stringPreferencesKey("app_theme")
         val COLOR_PALETTE = stringPreferencesKey("color_palette")
@@ -189,6 +241,7 @@ class AppearanceSettingsDataStore(
         val IMMERSIVE_BLEND_TARGETS = stringSetPreferencesKey("immersive_blend_targets")
         val SHOW_DOWNLOAD_BUTTON = booleanPreferencesKey("show_download_button")
         val ENABLE_SWIPE_TO_CHANGE_SONG = booleanPreferencesKey("enable_swipe_to_change_song")
+        val SHOW_PLAYER_AUDIO_STATS = booleanPreferencesKey("show_player_audio_stats")
         val MINI_PLAYER_SWIPE_SENSITIVITY = intPreferencesKey("mini_player_swipe_sensitivity")
 
         // Lyrics
@@ -202,6 +255,7 @@ class AppearanceSettingsDataStore(
         val LYRICS_ANIMATION = stringPreferencesKey("lyrics_animation")
         val ENABLE_GLOWING_LYRICS = booleanPreferencesKey("enable_glowing_lyrics")
         val STANDARD_LYRICS_BLUR = booleanPreferencesKey("standard_lyrics_blur")
+        val SNOWFALL_ANIMATION = booleanPreferencesKey("snowfall_animation")
         val REDUCE_EFFECTS = booleanPreferencesKey("reduce_effects")
         val REDUCE_EFFECTS_ON_BATTERY_SAVER = booleanPreferencesKey("reduce_effects_on_battery_saver")
         val LYRICS_TEXT_SIZE = floatPreferencesKey("lyrics_text_size")
@@ -227,6 +281,22 @@ class AppearanceSettingsDataStore(
         val SHOW_UPLOADED_PLAYLIST = booleanPreferencesKey("show_uploaded_playlist")
     }
 
+    // Update only motion keys, so a simultaneous style or speed change cannot overwrite its neighbour.
+    suspend fun editMotion(transform: MotionPreferences.() -> MotionPreferences) {
+        try {
+            dataStore.edit { preferences ->
+                val motion = fromPreferences(preferences).motion.transform()
+                preferences[MOTION_STYLE] = motion.style.name
+                preferences[MOTION_SPEED] = motion.speed
+                preferences[MOTION_TOUCH] = motion.touchFeedback
+                preferences[MOTION_BLUR] = motion.elementBlur
+                preferences[MOTION_REDUCED] = motion.reduced
+            }
+        } catch (error: IOException) {
+            android.util.Log.e("AppearanceSettings", "Failed to save motion preferences", error)
+        }
+    }
+
     val settingsFlow: Flow<AppearanceSettings> = dataStore.data
         .catch { exception ->
             if (exception is IOException || exception is androidx.datastore.core.CorruptionException) {
@@ -237,15 +307,19 @@ class AppearanceSettingsDataStore(
         }
         .map { preferences -> fromPreferences(preferences) }
 
-    suspend fun updateSettings(settings: AppearanceSettings) {
+    suspend fun updateSettings(settings: AppearanceSettings, preserveAppStyle: Boolean = false) {
         try {
             dataStore.edit { preferences ->
                 preferences[HIGH_REFRESH_RATE] = settings.highRefreshRate
                 preferences[LANDSCAPE_SCALING] = settings.landscapeScaling
                 preferences[DYNAMIC_THEME] = settings.dynamicTheme
                 preferences[DYNAMIC_ICON_COLORS] = settings.dynamicIconColors
-                preferences[LIQUID_GLASS] = settings.liquidGlass
-                preferences[FROST_GLASS] = settings.frostGlass
+                if (!preserveAppStyle) {
+                    preferences[LIQUID_GLASS] = settings.liquidGlass
+                    preferences[FROSTED_LIQUID_GLASS] = settings.frostedLiquidGlass
+                    preferences[FROST_GLASS] = settings.frostGlass
+                    preferences[LIGHT_GLASS] = settings.lightGlass
+                }
                 preferences[PROGRESSIVE_HEADER_BLUR] = settings.progressiveHeaderBlur
                 preferences[APP_THEME] = settings.appTheme
                 preferences[COLOR_PALETTE] = settings.colorPalette
@@ -272,6 +346,7 @@ class AppearanceSettingsDataStore(
                 preferences[PLAYER_SLIDER_STYLE] = settings.playerSliderStyle
                 preferences[SHOW_DOWNLOAD_BUTTON] = settings.showDownloadButton
                 preferences[ENABLE_SWIPE_TO_CHANGE_SONG] = settings.enableSwipeToChangeSong
+                preferences[SHOW_PLAYER_AUDIO_STATS] = settings.showPlayerAudioStats
                 preferences[MINI_PLAYER_SWIPE_SENSITIVITY] = settings.miniPlayerSwipeSensitivity
 
                 preferences[EXPERIMENTAL_LYRICS] = settings.experimentalLyrics
@@ -284,6 +359,7 @@ class AppearanceSettingsDataStore(
                 preferences[LYRICS_ANIMATION] = settings.lyricsAnimation
                 preferences[ENABLE_GLOWING_LYRICS] = settings.enableGlowingLyricsEffect
                 preferences[STANDARD_LYRICS_BLUR] = settings.standardLyricsBlur
+                preferences[SNOWFALL_ANIMATION] = settings.snowfallAnimation
                 preferences[REDUCE_EFFECTS] = settings.reduceEffects
                 preferences[REDUCE_EFFECTS_ON_BATTERY_SAVER] = settings.reduceEffectsOnBatterySaver
                 preferences[LYRICS_TEXT_SIZE] = settings.lyricsTextSize
@@ -308,6 +384,19 @@ class AppearanceSettingsDataStore(
             }
         } catch (e: Exception) {
             android.util.Log.e("AppearanceSettings", "Failed to update appearance settings", e)
+        }
+    }
+
+    internal suspend fun setAppSurfaceStyle(style: AppSurfaceStyle) {
+        try {
+            dataStore.edit { preferences ->
+                preferences[LIQUID_GLASS] = style != AppSurfaceStyle.SOLID
+                preferences[FROSTED_LIQUID_GLASS] = style == AppSurfaceStyle.FROSTED_LIQUID
+                preferences[FROST_GLASS] = style == AppSurfaceStyle.FROST
+                preferences[LIGHT_GLASS] = style == AppSurfaceStyle.LIGHT
+            }
+        } catch (error: IOException) {
+            android.util.Log.e("AppearanceSettings", "Failed to save app style", error)
         }
     }
 

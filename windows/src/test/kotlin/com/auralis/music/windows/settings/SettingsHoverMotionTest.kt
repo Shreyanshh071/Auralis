@@ -10,12 +10,61 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.unit.dp
 import com.auralis.music.ui.components.SmoothHoverIndication
 import kotlinx.coroutines.*
 import org.jetbrains.skia.Bitmap
 import kotlin.test.*
 
 class SettingsHoverMotionTest {
+    @Test fun hoverAndPressStayInsetWhileEdgesRemainClickable() {
+        var clicks = 0
+        val scene = ImageComposeScene(320, 88, coroutineContext = Dispatchers.Unconfined) {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Column(Modifier.fillMaxSize().background(Color.Black)) {
+                    repeat(2) {
+                        SettingsHoverSurface({ clicks++ }, color = Color.Transparent, contentColor = Color.White) {
+                            Box(Modifier.fillMaxWidth().height(44.dp))
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            var time = 0L
+            fun render(): Bitmap {
+                repeat(16) { scene.render(time++ * 16_666_667L).close() }
+                return scene.render(time++ * 16_666_667L).use { Bitmap.makeFromImage(it) }
+            }
+            fun pointer(event: PointerEventType) {
+                scene.sendPointerEvent(event, Offset(2f, 22f), type = PointerType.Mouse)
+            }
+            render().use { idle ->
+                pointer(PointerEventType.Enter)
+                pointer(PointerEventType.Move)
+                var previous = idle.getColor(160, 22) and 255
+                repeat(2) { state ->
+                    if (state == 1) pointer(PointerEventType.Press)
+                    render().use { active ->
+                        val center = active.getColor(160, 22) and 255
+                        assertTrue(center > previous)
+                        previous = center
+                        for (y in 0 until 88) for (x in 0 until 320) {
+                            if (x !in 4..315 || y !in 4..39 || (x < 7 && y < 7)) {
+                                assertEquals(idle.getColor(x, y), active.getColor(x, y), "Spill at ($x, $y)")
+                            }
+                        }
+                    }
+                }
+                pointer(PointerEventType.Release)
+                assertEquals(1, clicks)
+            }
+        } finally { scene.close() }
+    }
+
     @Test fun hoverEntryExitAndReversalUseIntermediateFrames() = runBlocking {
         val source = MutableInteractionSource()
         val scene = ImageComposeScene(100, 100, coroutineContext = Dispatchers.Unconfined) {

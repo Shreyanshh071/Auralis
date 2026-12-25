@@ -3,10 +3,13 @@ package com.auralis.music
 import com.auralis.music.data.network.AudioStreamResolver
 import com.auralis.music.data.network.InnerTubePlayerResolver
 import com.auralis.music.data.network.PlayerJsCache
+import com.auralis.music.data.network.YouTubeSession
+import com.auralis.music.domain.model.AudioQuality
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,10 +22,29 @@ class InnerTubePlayerResolverTest {
         val formats = JSONArray()
             .put(JSONObject().put("itag", 251).put("mimeType", "audio/webm").put("bitrate", 160_000).put("url", "standard"))
         assertNull(InnerTubePlayerResolver.pickSignedInAudio(formats, premiumOnly = true))
+        assertTrue(InnerTubePlayerResolver.hasPlayableStandardAudio(formats))
 
         formats.put(JSONObject().put("itag", 774).put("mimeType", "audio/webm").put("bitrate", 290_000))
         formats.put(JSONObject().put("itag", 141).put("mimeType", "audio/mp4").put("bitrate", 256_000).put("signatureCipher", "cipher"))
         assertEquals(141, InnerTubePlayerResolver.pickSignedInAudio(formats, premiumOnly = true)?.getInt("itag"))
+    }
+
+    @Test
+    fun testNonPremiumConfirmationSkipsFuturePremiumChecksUntilReset() {
+        try {
+            YouTubeSession.save("LOGIN_INFO=login; SAPISID=test", "visitor", "0", "Free User")
+            assertTrue(AudioStreamResolver.prefersPremium(AudioQuality.HIGH))
+            YouTubeSession.recordStandardOnlyAudio("video-1")
+            assertFalse(YouTubeSession.isKnownNonPremium)
+            YouTubeSession.recordStandardOnlyAudio("video-2")
+            assertTrue(YouTubeSession.isKnownNonPremium)
+            assertFalse(AudioStreamResolver.prefersPremium(AudioQuality.HIGH))
+            YouTubeSession.recordPremiumAudioFound()
+            assertFalse(YouTubeSession.isKnownNonPremium)
+            assertTrue(AudioStreamResolver.prefersPremium(AudioQuality.HIGH))
+        } finally {
+            YouTubeSession.signOut()
+        }
     }
 
     @Test

@@ -29,6 +29,11 @@ internal data class WindowGeometry(
 
 // Both rectangles are in physical screen coordinates, including on secondary monitors.
 private fun setFullscreenBounds(hwnd: HWND, rect: WinDef.RECT) {
+    val current = WinDef.RECT()
+    if (User32.INSTANCE.GetWindowRect(hwnd, current) &&
+        current.left == rect.left && current.top == rect.top &&
+        current.right == rect.right && current.bottom == rect.bottom
+    ) return
     check(User32.INSTANCE.SetWindowPos(hwnd, null, rect.left, rect.top,
         rect.right - rect.left, rect.bottom - rect.top,
         WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE))

@@ -17,8 +17,25 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class GlassLensRenderTest {
+    @Test fun vitroLightsTheRimAndLeavesTheCentreEven() {
+        val effect = DockGlassEffect(vitro = true)
+        val scene = ImageComposeScene(180, 44, coroutineContext = Dispatchers.Unconfined) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = effect.create(180f, 44f, 0f, 1f, 12f)
+            }) { drawRect(Color(0xFF262626)) }
+        }
+        try {
+            val image = scene.render(0L).use {
+                it.encodeToData(EncodedImageFormat.PNG)!!.use { data -> ImageIO.read(data.bytes.inputStream()) }
+            }
+            fun level(y: Int) = image.getRGB(90, y) and 255
+            assertTrue(level(0) > level(22) + 12, "Vitro should light the top edge")
+            assertTrue(level(15) == level(22), "Bevel should end before the field text")
+        } finally { scene.close(); effect.close() }
+    }
+
     @Test fun tallSurfaceBendsTheGridBeyondTheOldNarrowRim() {
-        val effects = listOf(DockGlassEffect(), DockGlassEffect())
+        val effects = listOf(DockGlassEffect(vitro = false), DockGlassEffect(vitro = false))
         val scene = ImageComposeScene(480, 400, coroutineContext = Dispatchers.Unconfined) {
             Row {
                 for (index in 0..1) Canvas(Modifier.size(240.dp, 400.dp).graphicsLayer {

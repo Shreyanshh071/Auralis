@@ -18,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.withLock
@@ -297,6 +298,43 @@ internal object CanvasLookup {
         return null
     }
 
+    suspend fun artistMotion(name: String): String? = withContext(Dispatchers.IO) {
+        val key = "artist-motion|${name.trim().lowercase()}"
+        lookupLocks[key.hashCode().ushr(1) % lookupLocks.size].withLock {
+            found[key]?.let { return@withLock it.ifBlank { null } }
+            val search = get("https://itunes.apple.com/search?term=${enc(name)}&entity=musicArtist&limit=8")
+                ?: return@withLock null
+            val results = JSONObject(search).optJSONArray("results") ?: return@withLock null
+            val artist = (0 until results.length()).mapNotNull { results.optJSONObject(it) }
+                .firstOrNull { it.optString("artistName").trim().equals(name.trim(), ignoreCase = true) }
+                ?: return@withLock null
+            val page = artist.optString("artistLinkUrl").substringBefore('?')
+            if (!page.startsWith("https://music.apple.com/")) return@withLock null
+            val id = artist.optString("artistId")
+            if (id.isBlank() || page.substringAfterLast('/') != id) return@withLock null
+            val html = get(page) ?: return@withLock null
+            val data = html.substringAfter("id=\"serialized-server-data\"", "")
+                .substringAfter('>', "").substringBefore("</script>")
+            if (data.isBlank()) return@withLock null
+            val sections = JSONObject(data).optJSONArray("data")?.optJSONObject(0)
+                ?.optJSONObject("data")?.optJSONArray("sections") ?: return@withLock null
+            for (index in 0 until sections.length()) {
+                val header = sections.optJSONObject(index)?.optJSONArray("items")?.optJSONObject(0) ?: continue
+                val headerId = header.optJSONObject("contentDescriptor")?.optJSONObject("identifiers")
+                    ?.optString("storeAdamID")
+                if (headerId != id) continue
+                val wide = header.optJSONObject("wideVideoArtwork")?.optJSONObject("dictionary")
+                val square = header.optJSONObject("videoArtwork")?.optJSONObject("dictionary")
+                val url = listOf(wide?.optJSONObject("motionArtistFullscreen16x9"),
+                    wide?.optJSONObject("motionArtistWide16x9"), square?.optJSONObject("motionArtistSquare1x1"))
+                    .firstNotNullOfOrNull { it?.optString("video")?.takeIf { link -> link.startsWith("https://") } }
+                found[key] = url.orEmpty()
+                return@withLock url
+            }
+            null
+        }
+    }
+
     private fun apple(track: Track, preferTall: Boolean = false): String? {
         val token = appleToken() ?: return null
         val auth = mapOf("Authorization" to "Bearer $token", "Origin" to "https://music.apple.com", "Referer" to "https://music.apple.com/")
@@ -440,6 +478,9 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
     stageChoice: StagePlaybackChoice? = null,
     artwork: @Composable BoxScope.() -> Unit) {
     val prefs by CanvasSettings.prefs.collectAsState()
+    val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+    val visibleNow by rememberUpdatedState(visualsActive)
+    val paused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
     val visual = songVisual ?: prefs.stageVisual
     val trackKey = if (stage) track?.id else track
     var lookupHint by remember(track?.id, stageChoice, prefs, songVisual) { mutableStateOf(spotifyCanvasId) }
@@ -472,6 +513,8 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
         val spotifyAllowed = stage && prefs.spotifyCanvas
         val allowed = enabled && (prefs.enabled || spotifyAllowed || (stage && albumChosen))
         if (track != null && allowed && !com.auralis.music.windows.dev.PerfFlags.off("animatedcover")) coroutineScope {
+            // Keep cold VLC startup and artwork lookups out of the opening frames.
+            snapshotFlow { visibleNow && !paused.value }.first { it }
             val engineAvailable = async(Dispatchers.IO) {
                 com.auralis.music.desktop.playback.CanvasVideoEngine.available
             }
@@ -519,11 +562,15 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
     Box(modifier) {
         artwork()
         val video = url
-        val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
-        val visibleNow by rememberUpdatedState(visualsActive)
         var retainDecoder by remember(trackKey, video, stageChoice) { mutableStateOf(false) }
-        if (video != null && (visualsActive || (stage && retainDecoder))) key(track?.id, video, stageChoice) {
-            var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+        // Keep the sidebar warm across a quick fullscreen toggle, then give
+        // its VLC buffers back while the fullscreen decoder owns playback.
+        if (!stage && retainDecoder && !visualsActive) LaunchedEffect(trackKey, video) {
+            kotlinx.coroutines.delay(12_000L)
+            retainDecoder = false
+        }
+        if (video != null && (retainDecoder || (visualsActive && !paused.value))) key(track?.id, video, stageChoice) {
+            val frame = remember { mutableStateOf<ImageBitmap?>(null) }
             val firstFrame = remember { CompletableDeferred<VideoStart>() }
             val decodedFrame = remember { CompletableDeferred<Unit>() }
             // First play of a stage Canvas: compare its frames with the
@@ -539,7 +586,7 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
                 } finally { coverPending.set(false) }
             }
             LaunchedEffect(video, motionAura, stage, stageSpotifyId, playbackClock) {
-                if (stage) retainDecoder = true
+                retainDecoder = true
                 val active = java.util.concurrent.atomic.AtomicBoolean(true)
                 var stop: (() -> Unit)? = null
                 try {
@@ -547,16 +594,18 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
                         stop = com.auralis.music.desktop.playback.CanvasVideoEngine.play(
                             video, clock = playbackClock, frameShortSide = if (stage) 1440 else 960,
                             loop = true, canPause = { firstFrame.isCompleted },
-                            videoVisible = if (stage) ({ visibleNow }) else null
+                            // VLC checks this before copying pixels and pauses the decoder.
+                            // Keep the current frame and aura until the transition settles.
+                            videoVisible = { visibleNow && !paused.value }
                         ) {
                             synchronized(active) {
                                 if (active.get()) {
                                     // Stage slots require ~9:16 portrait video (allowing slight VLC macroblock padding).
                                     if (stageSpotifyId == null || isStageCanvasAspect(it.width, it.height)) {
                                         decodedFrame.complete(Unit)
-                                        if (!firstFrame.isCompleted || frame != null) when (gate.allow(it)) {
+                                        if (!firstFrame.isCompleted || frame.value != null) when (gate.allow(it)) {
                                             true -> {
-                                                frame = it
+                                                frame.value = it
                                                 motionAura?.offer(it)
                                                 firstFrame.complete(VideoStart.READY)
                                             }
@@ -609,11 +658,18 @@ internal fun AnimatedCover(track: Track?, modifier: Modifier = Modifier,
                     } else null
                 showStageVideo(replacement)
             }
-            CanvasVideoFrame(frame, stage)
+            LiveCoverFrame(frame, stage)
         }
     }
 }
 
+
+// Only this small subtree observes decoded pixels. The lookup and decoder
+// lifecycle above do not have to recompose on every VLC callback.
+@Composable
+private fun BoxScope.LiveCoverFrame(frame: State<ImageBitmap?>, stage: Boolean) {
+    CanvasVideoFrame(frame.value, stage)
+}
 
 /**
  * Decides, from a stage Canvas's own frames, whether it is only the cover on a blur. [allow] says

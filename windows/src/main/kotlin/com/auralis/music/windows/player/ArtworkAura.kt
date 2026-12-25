@@ -21,6 +21,7 @@ import coil3.toBitmap
 import com.auralis.music.ui.components.DesktopArtworkRenderer
 import com.auralis.music.ui.theme.ArtworkPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,9 +42,9 @@ internal enum class AuraPresentation(val brightness: Float, val saturation: Floa
 private const val AURA_TICK_MS = 33L
 
 private val auraTextureCache = java.util.Collections.synchronizedMap(
-    object : java.util.LinkedHashMap<String, ImageBitmap>(128, 0.75f, true) {
+    object : java.util.LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
-            return size > 160
+            return size > 64
         }
     }
 )
@@ -65,7 +66,7 @@ internal suspend fun loadAuraTexture(artwork: String): ImageBitmap? = withContex
                 val texture = if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
                     val request = DesktopArtworkRenderer.request(context, candidate, DesktopArtworkRenderer.TILE_PX, crossfade = false)
                     val result = loader.execute(request) as? SuccessResult ?: continue
-                    withContext(Dispatchers.Default) {
+                    withContext(com.auralis.music.windows.settings.DesktopCaches.artworkDecoders) {
                         runCatching { motionAuraTexture(result.image.toBitmap().asComposeImageBitmap()) }.getOrNull()
                     }
                 } else {
@@ -122,25 +123,34 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
     val time = remember { mutableFloatStateOf(0f) }
     val zoom = remember { mutableFloatStateOf(1f) }
     val motion = remember { ArtworkMotionClock() }
-    val auraOff = com.auralis.music.windows.dev.PerfFlags.off("aura")
+    val auraOff = com.auralis.music.windows.dev.PerfFlags.off("aura") ||
+        com.auralis.music.windows.dev.PerfFlags.off("staticbg")
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+    val transientPaused = com.auralis.music.ui.player.LocalTransientVisualsPaused.current
     val analysis = produceState<ArtworkEnergy?>(null, spotifyTrackId, trackDurationSeconds, visualsActive, auraOff) {
         value = null
         if (visualsActive && !auraOff) value = DynamicArtworkAnalysis.find(spotifyTrackId, trackDurationSeconds)
     }
     val covered by com.auralis.music.windows.media.WindowOcclusion.covered
-    LaunchedEffect(visualsActive, auraOff, playbackClock, covered) {
+    val quality = com.auralis.music.windows.AdaptiveRenderQuality.profile
+    LaunchedEffect(visualsActive, auraOff, playbackClock, covered, transientPaused, quality.auraTickMs) {
         if (auraOff || !visualsActive || covered) return@LaunchedEffect
+        val tickMs = quality.auraTickMs.coerceAtLeast(AURA_TICK_MS)
         var previous = 0L
         while (true) {
+            if (transientPaused.value) {
+                previous = 0L
+                snapshotFlow { transientPaused.value }.first { !it }
+            }
             // Slow colour drift needs 30 updates/s, even on a 120 Hz display. Every aura wakes on the
             // same 33ms wall-clock grid, so all of them (sidebar, shortcuts, player) update in one
             // frame: each waking on its own 25ms timer drew ~40 frames a second between them.
-            kotlinx.coroutines.delay(AURA_TICK_MS - System.currentTimeMillis() % AURA_TICK_MS)
+            kotlinx.coroutines.delay(tickMs - System.currentTimeMillis() % tickMs)
+            if (transientPaused.value) continue
             withFrameNanos { now ->
                 if (previous != 0L) {
                     val elapsed = (now - previous) / 1_000_000_000f
-                    if (playbackClock == null) time.floatValue += elapsed.coerceAtMost(.05f)
+                    if (playbackClock == null) time.floatValue += elapsed.coerceAtMost(.08f)
                     else {
                         val energy = analysis.value?.at(playbackClock.rawPositionMs() / 1000.0 + .6)
                         motion.step(elapsed, playbackClock.isPlaying(), energy)
@@ -206,7 +216,7 @@ internal fun ArtworkAura(palette: ArtworkPalette, modifier: Modifier, artwork: S
                     // The source is already blurred to 128px. Evaluate the noise on a smaller GPU
                     // layer and upscale it, rather than shading every Retina pixel on every frame.
                     // Video and sharp lyric glyphs remain at the window's native resolution.
-                    val renderScale = if (presentation == AuraPresentation.FULL_PLAYER) .25f else .5f
+                    val renderScale = (if (presentation == AuraPresentation.SHORTCUT) .5f else .25f) * quality.auraScaleRatio
                     Canvas(Modifier.fillMaxSize(renderScale).graphicsLayer {
                         scaleX = 1f / renderScale
                         scaleY = 1f / renderScale
@@ -301,7 +311,9 @@ internal fun auraTexture(source: BufferedImage): ImageBitmap {
 }
 
 /** The aura shader, compiled once and shared: compiling it per renderer cost a hitch for every animated-cover frame. */
-private val sharedAuraEffect: RuntimeEffect by lazy { RuntimeEffect.makeForShader("""
+private val sharedAuraEffect: RuntimeEffect by lazy {
+    com.auralis.music.windows.dev.PerformanceProfiler.count("skia.runtime_effect_compile")
+    RuntimeEffect.makeForShader("""
         uniform shader cover;
         uniform float2 resolution;
         uniform float time;
@@ -376,7 +388,9 @@ internal class AuraRenderer(image: ImageBitmap,
     private var raster: Surface? = null
     private var frame: Image? = null
     private var frameTick = Long.MIN_VALUE
+    init { com.auralis.music.windows.dev.PerformanceProfiler.count("effect.aura_renderer_create") }
     fun draw(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, seconds: Float) {
+        com.auralis.music.windows.dev.PerformanceProfiler.count("effect.aura_draw")
         if (software) {
             // This background is already heavily blurred. Rasterize its warp at a small
             // resolution so backdrop filters sample an image instead of re-evaluating
@@ -399,6 +413,7 @@ internal class AuraRenderer(image: ImageBitmap,
     private fun drawWarp(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, seconds: Float) {
         builder.uniform("resolution", width, height); builder.uniform("time", seconds)
         builder.uniform("brightness", brightness); builder.uniform("saturation", saturation)
+        com.auralis.music.windows.dev.PerformanceProfiler.count("skia.runtime_shader_make")
         builder.makeShader().use { shader ->
             paint.shader = shader
             canvas.drawRect(Rect.makeWH(width, height), paint)

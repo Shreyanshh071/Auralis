@@ -9,6 +9,15 @@ import java.text.Normalizer
  */
 object IndicScriptNormalizer {
 
+    private val DIACRITIC_MARKS_REGEX = Regex("""[\u0300-\u036F]""")
+    private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
+    private val STRAY_MARKS_REGEX = Regex("""[\u0300-\u036F\u25CC\u093C\u093D]""")
+    private val INDIC_STRIP_REGEX = Regex("""[\u0300-\u036F\u0900-\u0DFF\u25CC]""")
+    private val SINGH_WORD_REGEX = Regex("""(?i)\bsingh\b""")
+    private val SINH_WORD_REGEX = Regex("""(?i)\bsinh\b""")
+    private val REPEATED_CHAR_REGEX = Regex("""(.)\1+""")
+    private val NON_ALNUM_SPACE_REGEX = Regex("""[^\p{L}\p{Nd}\s]""")
+
     private val VOWEL_MAP = mapOf(
         // Devanagari Independent Vowels
         "अ" to "a", "आ" to "a", "इ" to "i", "ई" to "i", "उ" to "u", "ऊ" to "u",
@@ -98,8 +107,8 @@ object IndicScriptNormalizer {
             .replace("\u200D", "")  // Zero Width Joiner (ZWJ)
             .replace('\uFEFF', ' ') // Byte Order Mark
             .replace("\u25CC", "")  // Dotted circle placeholder
-            .replace(Regex("""[\u0300-\u036F]"""), "") // Combining diacritical marks
-            .replace(Regex("""\s+"""), " ")
+            .replace(DIACRITIC_MARKS_REGEX, "") // Combining diacritical marks
+            .replace(MULTI_WHITESPACE_REGEX, " ")
             .trim()
         return result
     }
@@ -119,7 +128,7 @@ object IndicScriptNormalizer {
         if (text.isBlank()) return text
         if (!containsIndicScript(text)) {
             // Strip any stray combining marks or dotted circles that might have leaked from external lyrics
-            return text.replace(Regex("""[\u0300-\u036F\u25CC\u093C\u093D]"""), "").trim()
+            return text.replace(STRAY_MARKS_REGEX, "").trim()
         }
 
         val normalized = normalizeIndicText(text)
@@ -219,7 +228,7 @@ object IndicScriptNormalizer {
         }
 
         val raw = sb.toString()
-            .replace(Regex("""[\u0300-\u036F\u0900-\u0DFF\u25CC]"""), "")
+            .replace(INDIC_STRIP_REGEX, "")
             .replace("  ", " ")
             .trim()
 
@@ -233,8 +242,8 @@ object IndicScriptNormalizer {
      */
     fun toPhoneticCanonical(text: String): String {
         return text.lowercase()
-            .replace(Regex("""(?i)\bsingh\b"""), "sing")
-            .replace(Regex("""(?i)\bsinh\b"""), "sing")
+            .replace(SINGH_WORD_REGEX, "sing")
+            .replace(SINH_WORD_REGEX, "sing")
             .replace("pawn", "pavn")
             .replace("pawan", "pavn")
             .replace("pavan", "pavn")
@@ -252,9 +261,9 @@ object IndicScriptNormalizer {
             .replace("dh", "d")
             .replace("th", "t")
             .replace("ph", "f")
-            .replace(Regex("""(.)\1+"""), "$1") // deduplicate repeated letters like ll -> l
-            .replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(REPEATED_CHAR_REGEX, "$1") // deduplicate repeated letters like ll -> l
+            .replace(NON_ALNUM_SPACE_REGEX, " ")
+            .replace(MULTI_WHITESPACE_REGEX, " ")
             .trim()
     }
 }

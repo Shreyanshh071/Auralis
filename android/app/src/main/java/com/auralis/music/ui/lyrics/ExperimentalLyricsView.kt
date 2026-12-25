@@ -1,5 +1,8 @@
 package com.auralis.music.ui.lyrics
 
+import androidx.compose.runtime.collectAsState
+import com.auralis.music.data.datastore.ContentSettingsStore
+
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -116,6 +119,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -737,8 +742,16 @@ fun ExperimentalLyricsView(
         isAutoScrollEnabled = appearance.autoScrollLyrics
     }
 
-    val activeListIndexState = remember(mergedLyricsList, hasWordTimings, isSynced) {
+    val tvDots = LocalDesktopDots.current
+    val dotsAlignment = when (appearance.lyricsTextPosition.lowercase()) {
+        "right" -> Alignment.CenterEnd
+        "left" -> Alignment.CenterStart
+        else -> Alignment.Center
+    }
+    val activeListIndexState = remember(mergedLyricsList, hasWordTimings, isSynced, tvDots, isIntroActiveState) {
         derivedStateOf {
+            // Seeking into the intro has no active lyric. Drop the previous line as the scroll anchor.
+            if (tvDots && isIntroActiveState.value) return@derivedStateOf 0
             val isLineOnlyFallback = !hasWordTimings && isSynced
             val curPos = currentPositionState.longValue
             val curIdx = if (isLineOnlyFallback || authoritativeTargetIndex < 0) {
@@ -1079,7 +1092,7 @@ fun ExperimentalLyricsView(
                     .then(if (resyncGlass != null && shouldShowResyncButton) Modifier.layerBackdrop(resyncBackdrop) else Modifier)
                     .fillMaxSize()
                     .stationaryLyricsBlur(
-                        enabled = standardLyricsBlur && isSynced && isAutoScrollEnabled && !isUserInteracting && !isSelectionModeActive,
+                        enabled = !LocalDesktopDots.current && standardLyricsBlur && isSynced && isAutoScrollEnabled && !isUserInteracting && !isSelectionModeActive,
                         focusFraction = LYRICS_ANCHOR_RATIO,
                         clearHalfHeightPx = {
                             val info = listState.layoutInfo
@@ -1134,10 +1147,16 @@ fun ExperimentalLyricsView(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (index == 0 && isIntroActiveState.value) {
-                                    InstrumentalIntroIndicator(
+                                    if (LocalDesktopDots.current) {
+                                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = dotsAlignment) {
+                                            RestDots(introTimeState.value, 0L, introDurationMs)
+                                        }
+                                    } else InstrumentalIntroIndicator(
                                         currentTimeMsState = introTimeState,
                                         introDurationMs = introDurationMs,
                                         isMetroLyrics = true,
+                                        horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                         onSkipIntro = { onSeekTo(introDurationMs) }
                                     )
                                 }
@@ -1169,11 +1188,8 @@ fun ExperimentalLyricsView(
                                     }
                                 }
 
-                                val prevLineItem = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
-                                val nextLineItem = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
-                                val isPrevSelected = prevLineItem != null && selectedIndices.contains(prevLineItem.index)
-                                val isNextSelected = nextLineItem != null && selectedIndices.contains(nextLineItem.index)
-
+                                val previous = mergedLyricsList.getOrNull(listIndex - 1) as? ExperimentalLyricsListItem.Line
+                                val next = mergedLyricsList.getOrNull(listIndex + 1) as? ExperimentalLyricsListItem.Line
                                 ExperimentalLyricsLine(
                                     index = index,
                                     line = line,
@@ -1181,8 +1197,8 @@ fun ExperimentalLyricsView(
                                     isActiveLine = isActiveLine,
                                     bgVisible = bgVisible,
                                     isSelected = selectedIndices.contains(index),
-                                    isPrevSelected = isPrevSelected,
-                                    isNextSelected = isNextSelected,
+                                    isPrevSelected = previous?.index in selectedIndices,
+                                    isNextSelected = next?.index in selectedIndices,
                                     isSelectionModeActive = isSelectionModeActive,
                                     currentPositionState = currentPositionState,
                                     lyricsTextSize = 34f * (appearance.lyricsTextSize / 22f).coerceIn(0.8f, 1.4f),
@@ -1192,7 +1208,7 @@ fun ExperimentalLyricsView(
                                     isAutoScrollEnabled = isAutoScrollEnabled,
                                     displayedCurrentLineIndex = deferredCurrentLineIndex,
                                     syncType = lyrics?.syncType ?: SyncType.PLAIN,
-                                    standardBlur = false, // Progressive blur is fixed to the viewport, not this row.
+                                    standardBlur = LocalDesktopDots.current && standardLyricsBlur && isAutoScrollEnabled && !isUserInteracting,
                                     speakerStyle = speakerStyle,
                                     useAgentSides = hasMultipleVocalists,
                                     onSizeChanged = { },
@@ -1240,13 +1256,21 @@ fun ExperimentalLyricsView(
                             val indicatorVisible = isAutoScrollEnabled &&
                                 currentPositionState.longValue >= (listItem.gapStartMs - 300L) &&
                                 currentPositionState.longValue <= listItem.gapEndMs
-                            LyricsIntervalIndicator(
+                            if (LocalDesktopDots.current) {
+                                if (indicatorVisible) {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = dotsAlignment) {
+                                        RestDots(currentPositionState.longValue, listItem.gapStartMs, listItem.gapEndMs)
+                                    }
+                                }
+                            } else LyricsIntervalIndicator(
                                 gapStartMs = listItem.gapStartMs,
                                 gapEndMs = listItem.gapEndMs,
                                 currentPositionMs = currentPositionState.longValue,
                                 visible = indicatorVisible,
                                 color = Color.White,
                                 isMetroLyrics = true,
+                                horizontalAlignment = lyricsDotsAlignment(appearance.lyricsTextPosition),
+                                modifier = Modifier.padding(horizontal = 16.dp),
                                 onSkip = { onSeekTo(listItem.gapEndMs) }
                             )
                         }
@@ -1307,9 +1331,10 @@ fun ExperimentalLyricsView(
     }
 
     com.auralis.music.ui.lyrics.share.LyricSharePanel(
+        spotifyId = lyrics?.spotifyTrackId,
         visible = isSelectionModeActive && selectedIndices.isNotEmpty(),
         track = track,
-        lines = selectedIndices.sorted().mapNotNull { effectiveLines.getOrNull(it)?.text?.takeIf(String::isNotBlank) },
+        lines = selectedIndices.sorted().mapNotNull { effectiveLines.getOrNull(it)?.takeIf { line -> line.text.isNotBlank() } },
         liveClip = com.auralis.music.ui.lyrics.share.liveLyricClip(
             effectiveLines, selectedIndices, isSynced, offsetMs, playbackDurationMs
         ),
@@ -1374,31 +1399,29 @@ internal fun ExperimentalLyricsLine(
         MetroSpeakerChangeGap
     } else 0.dp
 
-    val isLineSelected = isSelected && isSelectionModeActive
+    val showSelection = isSelected && isSelectionModeActive
     val selectionShape = RoundedCornerShape(
-        topStart = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
-        topEnd = if (isLineSelected && isPrevSelected) 0.dp else 18.dp,
-        bottomStart = if (isLineSelected && isNextSelected) 0.dp else 18.dp,
-        bottomEnd = if (isLineSelected && isNextSelected) 0.dp else 18.dp
+        topStart = if (showSelection && isPrevSelected) 0.dp else 18.dp,
+        topEnd = if (showSelection && isPrevSelected) 0.dp else 18.dp,
+        bottomStart = if (showSelection && isNextSelected) 0.dp else 18.dp,
+        bottomEnd = if (showSelection && isNextSelected) 0.dp else 18.dp
     )
-    val selectionBgAlpha by animateFloatAsState(
-        targetValue = if (isLineSelected) 0.16f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "expSelectionBg"
+    val selectionAlpha by animateFloatAsState(
+        if (showSelection) .16f else 0f,
+        tween(180, easing = FastOutSlowInEasing),
+        label = "lyric share selection"
     )
 
     val itemModifier = modifier
         .fillMaxWidth()
         .onSizeChanged { onSizeChanged(it.height) }
-        .then(if (isSpicyStyle && !isLineSelected) Modifier else Modifier.clip(selectionShape))
+        .then(if (isSpicyStyle && !showSelection) Modifier else Modifier.clip(selectionShape))
         .combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
         )
-        .background(
-            if (selectionBgAlpha > 0.005f) Color.White.copy(alpha = selectionBgAlpha) else Color.Transparent,
-            selectionShape
-        )
+        .background(Color.White.copy(alpha = selectionAlpha), selectionShape)
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         .then(
             if (speakerSide != null) {
                 // Keep the far side clear so a long line still visibly hugs its speaker's edge.
@@ -1485,14 +1508,22 @@ internal fun ExperimentalLyricsLine(
     ) {
         @Composable
         fun LineContent() {
-            val targetBlur = if (!standardBlur || !isSynced || isSelected || isSelectionModeActive || isActiveLine) {
+            val targetBlur = if (!standardBlur || !isSynced || isSelectionModeActive || isActiveLine) {
                 0f
             } else {
-                computeLyricsProgressiveBlur(
+                if (LocalDesktopDots.current) {
+                    // ViVi Music's per-line falloff, independent of the TV viewport height.
+                    when (abs(index - displayedCurrentLineIndex)) {
+                        0 -> 0f
+                        1, 2 -> 1f
+                        3 -> 1.7f
+                        else -> 2.4f
+                    }
+                } else computeLyricsProgressiveBlur(
                     standardBlur = true,
                     isSynced = isSynced,
                     isPlain = syncType == SyncType.PLAIN,
-                    isSelected = isSelected,
+                    isSelected = false,
                     isCurrent = isActiveLine,
                     isUserInteracting = !isAutoScrollEnabled,
                     lineCenterPx = lineCenterPx,
@@ -1504,7 +1535,9 @@ internal fun ExperimentalLyricsLine(
 
             val animatedBlur by animateFloatAsState(
                 targetValue = targetBlur,
-                animationSpec = if (!standardBlur) snap() else tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                animationSpec = if (!standardBlur) snap() else if (LocalDesktopDots.current)
+                    tween(400, easing = androidx.compose.animation.core.CubicBezierEasing(.41f, 0f, .12f, .99f))
+                else tween(durationMillis = 480, easing = FastOutSlowInEasing),
                 label = "expLineBlur"
             )
 
@@ -1524,9 +1557,7 @@ internal fun ExperimentalLyricsLine(
                 val hasStarted by remember(line.time, currentPositionState) { derivedStateOf { currentPositionState.value >= line.time } }
                 val activeAlpha = 1.0f
                 val focusedAlpha = if (line.isBackground) 0.50f else 0.30f
-                val targetAlpha = if (isLineSelected) {
-                    if (line.isBackground) 0.85f else activeAlpha
-                } else if (!isSynced) {
+                val targetAlpha = if (!isSynced) {
                     0.85f
                 } else if (isSpicyStyle) {
                     if (isActiveLine) { if (line.isBackground) 1f else .85f }
@@ -1632,7 +1663,13 @@ internal fun ExperimentalLyricsLine(
                     presentationWordTimestamps(effectiveWords)
                 }
 
-                if (isSynced && isSpicy && mainText.isNotBlank()) {
+                val japaneseReadings = rememberJapaneseLyricReadings(mainText)
+                if (japaneseReadings.isNotEmpty()) {
+                    JapaneseLyricReadings(
+                        mainText, japaneseReadings, line.words, { currentPositionState.value },
+                        isSynced && isActiveLine, lyricStyle, if (isActiveLine) expressiveAccent else lineColor
+                    )
+                } else if (isSynced && isSpicy && mainText.isNotBlank()) {
                     com.auralis.music.ui.lyrics.renderers.SpicyLyricsLine(line.copy(text = mainText),
                         if (syncType == SyncType.RICHSYNC) line.words else null, currentPositionState,
                         lyricStyle, isActiveLine, inactiveColor = lineColor)
@@ -1652,19 +1689,23 @@ internal fun ExperimentalLyricsLine(
                 } else {
                     Text(
                         text = mainText,
-                        style = lyricStyle.copy(color = if (isActiveLine || isLineSelected) expressiveAccent else lineColor),
+                        style = lyricStyle.copy(color = if (isActiveLine) expressiveAccent else lineColor),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                RomanizedLine(
+                if (japaneseReadings.isEmpty()) RomanizedLine(
                     text = line.text,
                     color = (if (isActiveLine) expressiveAccent else lineColor).copy(alpha = 0.65f),
                     fontSize = 13.sp,
                     textAlign = agentTextAlign
                 )
 
-                line.translatedText?.let { trans ->
+                val containsTranscription = LocalLyricsContainTranscription.current
+                val settings by ContentSettingsStore.current.collectAsState()
+                line.translatedText?.takeIf {
+                    showLyricSubtitle(settings.romanizationEnabled, japaneseReadings.isNotEmpty(), containsTranscription)
+                }?.let { trans ->
                     Text(
                         text = trans,
                         fontSize = 13.sp,

@@ -73,7 +73,9 @@ fun AiLyricsTranslationScreen(
                 AiSettingRow(
                     icon = Icons.Default.Explore,
                     title = str(R.string.provider),
-                    subtitle = com.auralis.music.ui.i18n.UiLabels.of(settings.provider),
+                    subtitle = if (settings.provider == "Google Translate")
+                        str(R.string.google_lyrics_translation_hint)
+                    else com.auralis.music.ui.i18n.UiLabels.of(settings.provider),
                     onInfoClick = { activeDialog = AiTranslationDialog.PROVIDER_INFO },
                     onClick = { activeDialog = AiTranslationDialog.PROVIDER }
                 )
@@ -81,7 +83,7 @@ fun AiLyricsTranslationScreen(
         }
 
         // ════ 2. API CREDENTIALS ════
-        item {
+        if (settings.provider != "Google Translate") item {
             SettingsGroup(str(R.string.api_credentials)) {
                 AiSettingRow(
                     icon = Icons.Default.VpnKey,
@@ -128,6 +130,7 @@ fun AiLyricsTranslationScreen(
     when (activeDialog) {
         AiTranslationDialog.PROVIDER -> {
             val providers = listOf(
+                "Google Translate",
                 "OpenRouter",
                 "OpenAI",
                 "Perplexity",

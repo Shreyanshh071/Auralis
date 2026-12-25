@@ -1,6 +1,5 @@
 package com.auralis.music.ui.library
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -36,7 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.auralis.music.ui.components.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -248,9 +247,8 @@ private fun CollectionCard(row: LibraryPaneRow, modifier: Modifier, onOpen: () -
 private fun CoverCard(row: LibraryPaneRow, savedAlbums: List<SavedAlbum>, onOpen: () -> Unit, onPlay: () -> Unit, onMenu: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val fill by animateColorAsState(if (hovered) faint(.08f) else Color.Transparent, tween(140), label = "coverCardFill")
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
             .hoverable(hover).secondaryClick(onMenu)
             .clickable(interactionSource = hover, indication = null, onClick = onOpen)
             .padding(10.dp)
@@ -271,10 +269,8 @@ private fun CoverCard(row: LibraryPaneRow, savedAlbums: List<SavedAlbum>, onOpen
 @Composable
 private fun ArtistCard(artist: SavedArtist, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    val fill by animateColorAsState(if (hovered) faint(.08f) else Color.Transparent, tween(140), label = "artistCardFill")
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill).hoverable(hover)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
             .clickable(interactionSource = hover, indication = null, onClick = onClick).padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -358,6 +354,7 @@ private fun SortButton(sortOrder: String, sortOptions: List<String>, onSortChang
             Icon(Icons.AutoMirrored.Filled.Sort, str(Strings.sort_playlists_by), tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(19.dp))
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
+            com.auralis.music.ui.components.DesktopModalEffect()
             sortOptions.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(UiLabels.of(option)) },

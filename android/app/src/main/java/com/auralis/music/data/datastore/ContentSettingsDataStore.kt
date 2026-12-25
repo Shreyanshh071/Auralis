@@ -1,6 +1,7 @@
 package com.auralis.music.data.datastore
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
@@ -29,9 +30,22 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.IOException
 
+private val legacySpicyLyricsKey = stringPreferencesKey("spicy_lyrics_api_key")
+
 val Context.contentSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "auralis_content",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    produceMigrations = {
+        listOf(object : DataMigration<Preferences> {
+            override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+                currentData.contains(legacySpicyLyricsKey)
+
+            override suspend fun migrate(currentData: Preferences): Preferences =
+                currentData.toMutablePreferences().apply { remove(legacySpicyLyricsKey) }
+
+            override suspend fun cleanUp() = Unit
+        })
+    }
 )
 
 class ContentSettingsDataStore(context: Context) {
@@ -49,7 +63,6 @@ class ContentSettingsDataStore(context: Context) {
         val PROXY_URL = stringPreferencesKey("proxy_url")
         val PROXY_USERNAME = stringPreferencesKey("proxy_username")
         val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
-        val SPICY_LYRICS_KEY = stringPreferencesKey("spicy_lyrics_api_key")
         val DISABLED_LYRICS_PROVIDERS = stringPreferencesKey("disabled_lyrics_providers")
         val ROMANIZATION_ENABLED = booleanPreferencesKey("romanization_enabled")
         val ROMANIZED_SCRIPTS = stringPreferencesKey("romanized_scripts")
@@ -67,7 +80,6 @@ class ContentSettingsDataStore(context: Context) {
     suspend fun update(transform: (ContentSettings) -> ContentSettings) {
         dataStore.edit { prefs ->
             val next = transform(prefs.toContentSettings())
-            prefs[SPICY_LYRICS_KEY] = next.spicyLyricsApiKey.trim()
             prefs[CONTENT_LANGUAGE] = next.contentLanguage
             prefs[CONTENT_COUNTRY] = next.contentCountry
             prefs[ADD_TO_PLAYLIST_POSITION] = next.addToPlaylistPosition.name
@@ -93,7 +105,6 @@ class ContentSettingsDataStore(context: Context) {
     private fun Preferences.toContentSettings(): ContentSettings {
         val d = ContentSettings()
         return ContentSettings(
-            spicyLyricsApiKey = this[SPICY_LYRICS_KEY] ?: "",
             contentLanguage = this[CONTENT_LANGUAGE] ?: d.contentLanguage,
             contentCountry = this[CONTENT_COUNTRY] ?: d.contentCountry,
             addToPlaylistPosition = enumOr(this[ADD_TO_PLAYLIST_POSITION], d.addToPlaylistPosition),

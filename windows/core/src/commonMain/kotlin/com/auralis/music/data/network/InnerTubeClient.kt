@@ -1103,10 +1103,12 @@ open class InnerTubeClient(
                         ?: channels.filter { matcher.isAuthorMatch(it.name, artist.name) }
                             .maxByOrNull { followerCount(it.subscribers) }
                 }
-                val filtered = search(artist.name, FILTER_ARTISTS).artists
-                // The artist filter can return an exact-name fan channel. Compare
-                // the general-search artist card as well before accepting it.
-                val match = pick(filtered + search(artist.name).artists)
+                // Compare both result sets before accepting an exact-name channel.
+                val match = coroutineScope {
+                    val filtered = async { search(artist.name, FILTER_ARTISTS).artists }
+                    val general = async { search(artist.name).artists }
+                    pick(filtered.await() + general.await())
+                }
                 if (match != null) {
                     effectiveChannelId = match.id
                     resolvedArtist = match
@@ -1116,6 +1118,10 @@ open class InnerTubeClient(
                 if (!effectiveChannelId.startsWith("UC")) throw java.io.IOException("Artist identity not resolved")
             }
 
+            // Start drawing the search portrait while the artist overview is in flight.
+            if (artist.thumbnail.isNullOrBlank() && !resolvedArtist.thumbnail.isNullOrBlank()) {
+                onPreview(ArtistPage(artist = resolvedArtist, bannerUrl = resolvedArtist.thumbnail))
+            }
             val requestBody = createBrowseContext(effectiveChannelId)
             val request = Request.Builder()
                 .url("$YT_MUSIC_API/browse?prettyPrint=false")
@@ -1168,17 +1174,10 @@ open class InnerTubeClient(
                     ?.optJSONArray("thumbnails")
             var bannerUrl = getBestThumbnailUrl(bannerThumbs, null).ifBlank { resolvedArtist.thumbnail }
 
-            // If banner is missing or the known all-black Donda square, resolve HD portrait via Wikipedia
-            if (bannerUrl.isNullOrBlank() ||
+            val needsPortrait = bannerUrl.isNullOrBlank() ||
                 bannerUrl.contains("IFlc3sf6sHV3TAZ_5vhyHQiKb9D4AdSlDkiTSgsRiicnzLASXwVr1n22EEg6Vtd2XBlyJslm8xlYiA") ||
                 artistName.equals("Kanye West", ignoreCase = true) ||
                 artistName.equals("Ye", ignoreCase = true)
-            ) {
-                val wikiPortrait = kotlinx.coroutines.withTimeoutOrNull(800L) { fetchWikipediaArtistPortrait(artistName) }
-                if (!wikiPortrait.isNullOrBlank()) {
-                    bannerUrl = wikiPortrait
-                }
-            }
 
             // Radio Endpoint
             val radioEndpoint = header?.optJSONObject("startRadioButton")
@@ -1291,36 +1290,18 @@ open class InnerTubeClient(
             }
             parseShelves()
 
-            val targetName = artistName.lowercase().trim()
-
-            val resolvedTopSongs = if (topSongs.isNotEmpty()) {
-                // The channel's own curated shelf is authoritative, including collaborations
-                // and official instrumentals. Broad title filters discarded valid releases.
-                topSongs
-            } else {
-                val searchHits = search(artistName, FILTER_SONGS)
-                searchHits.songs.filter { trk ->
-                    val trkArtist = trk.artist.lowercase()
-                    (trkArtist.contains(targetName) || targetName.contains(trkArtist)) &&
-                    !trk.title.contains("cover", ignoreCase = true) &&
-                    !trk.title.contains("karaoke", ignoreCase = true)
-                }
-            }
-
-            val finalArtist = resolvedArtist.copy(
-                id = effectiveChannelId,
-                name = artistName,
-                thumbnail = bannerUrl ?: artist.thumbnail,
-                subscribers = subscribers ?: artist.subscribers
-            )
+            var recoveredSongs = emptyList<Track>()
 
             fun snapshot() = ArtistPage(
-                artist = finalArtist,
+                artist = resolvedArtist.copy(
+                    id = effectiveChannelId, name = artistName,
+                    thumbnail = bannerUrl ?: artist.thumbnail, subscribers = subscribers ?: artist.subscribers
+                ),
                 bannerUrl = bannerUrl,
                 description = description,
                 subscribers = subscribers,
                 monthlyAudience = monthlyAudience,
-                topSongs = topSongs.ifEmpty { resolvedTopSongs }.distinctBy { it.id },
+                topSongs = topSongs.ifEmpty { recoveredSongs }.distinctBy { it.id },
                 albums = albums.distinctBy { it.id },
                 singles = singles.distinctBy { it.id },
                 similarArtists = similarArtists.distinctBy { it.id },
@@ -1334,6 +1315,9 @@ open class InnerTubeClient(
             // Show all overview shelves before waiting for expanded catalogues.
             onPreview(snapshot())
             coroutineScope {
+                val portrait = if (needsPortrait) async {
+                    kotlinx.coroutines.withTimeoutOrNull(800L) { fetchWikipediaArtistPortrait(artistName) }
+                } else null
                 (0 until sectionList.length()).mapNotNull { i ->
                     val sec = sectionList.optJSONObject(i)
                     val shelf = sec?.optJSONObject("musicShelfRenderer") ?: sec?.optJSONObject("musicCarouselShelfRenderer")
@@ -1363,8 +1347,25 @@ open class InnerTubeClient(
                     val items = shelf.optJSONArray("contents") ?: JSONArray().also { shelf.put("contents", it) }
                     for (i in 0 until minOf(more.length(), 100)) items.put(more.optJSONObject(i))
                 }
+                parseShelves()
+                if (topSongs.isEmpty()) {
+                    val target = artistName.lowercase().trim()
+                    val searchSongs = try {
+                        search(artistName, FILTER_SONGS).songs
+                    } catch (e: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        com.auralis.music.util.Log.w("AuralisArtist", "Artist song search failed: ${e.javaClass.simpleName}")
+                        emptyList()
+                    }
+                    recoveredSongs = searchSongs.filter { track ->
+                        val author = track.artist.lowercase()
+                        (author.contains(target) || target.contains(author)) &&
+                            !track.title.contains("cover", ignoreCase = true) &&
+                            !track.title.contains("karaoke", ignoreCase = true)
+                    }
+                }
+                portrait?.await()?.takeIf { it.isNotBlank() }?.let { bannerUrl = it }
             }
-            parseShelves()
             return snapshot()
 
         } catch (e: Exception) {

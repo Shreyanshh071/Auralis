@@ -7,13 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,7 +40,6 @@ fun SettingsScreen(
     onAudioQualityChange: (AudioQuality) -> Unit,
     onToggleGaplessPlayback: (Boolean) -> Unit,
     onToggleSkipSilence: (Boolean) -> Unit,
-    onToggleSpatialAudio: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onNavigateToAccount: () -> Unit,
     onDismiss: () -> Unit,
@@ -83,6 +75,7 @@ fun SettingsScreen(
         SettingsPage(
             progressiveBlur = true,
             title = str(R.string.settings),
+            predictiveBack = activeDialog == null && !showImportedLyrics,
             onBack = onDismiss,
             modifier = Modifier.auralisPushParent(sectionPush)
         ) {
@@ -90,34 +83,40 @@ fun SettingsScreen(
                 SettingsFeatureCard(
                     icon = Icons.Default.Palette,
                     title = str(R.string.appearance),
-                    hint = str(R.string.settings_hint_appearance)
+                    hint = str(R.string.settings_hint_appearance),
+                    destination = sectionPush
                 ) { activeDialog = SettingsDialogType.APPEARANCE }
             }
             item(key = "tiles_player", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsTile(Icons.Default.PlayArrow, str(R.string.player_and_audio), str(R.string.settings_hint_player), Modifier.weight(1f)) { activeDialog = SettingsDialogType.PLAYER_AUDIO }
-                    SettingsTile(Icons.Default.LibraryMusic, str(R.string.content), str(R.string.settings_hint_content), Modifier.weight(1f)) { activeDialog = SettingsDialogType.CONTENT }
+                    SettingsTile(Icons.Default.PlayArrow, str(R.string.player_and_audio), str(R.string.settings_hint_player), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.PLAYER_AUDIO }
+                    SettingsTile(Icons.Default.LibraryMusic, str(R.string.content), str(R.string.settings_hint_content), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.CONTENT }
                 }
             }
             item(key = "tiles_lyrics", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsTile(Icons.Default.Lyrics, "Imported lyrics", str(R.string.settings_hint_imported_lyrics), Modifier.weight(1f)) { showImportedLyrics = true }
-                    SettingsTile(Icons.Default.Translate, str(R.string.ai_lyrics_translation), str(R.string.settings_hint_ai_lyrics), Modifier.weight(1f)) { activeDialog = SettingsDialogType.LYRICS_TRANSLATION }
+                    SettingsTile(Icons.Default.Translate, str(R.string.ai_lyrics_translation), str(R.string.settings_hint_ai_lyrics), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.LYRICS_TRANSLATION }
                 }
             }
             item(key = "tiles_privacy", contentType = "tiles") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsTile(Icons.Default.Security, str(R.string.privacy), str(R.string.settings_hint_privacy), Modifier.weight(1f)) { activeDialog = SettingsDialogType.PRIVACY }
-                    SettingsTile(Icons.Default.Storage, str(R.string.storage), str(R.string.settings_hint_storage), Modifier.weight(1f)) { activeDialog = SettingsDialogType.STORAGE }
+                    SettingsTile(Icons.Default.Security, str(R.string.privacy), str(R.string.settings_hint_privacy), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.PRIVACY }
+                    SettingsTile(Icons.Default.Storage, str(R.string.storage), str(R.string.settings_hint_storage), Modifier.weight(1f), destination = sectionPush) { activeDialog = SettingsDialogType.STORAGE }
                 }
             }
             item(key = "tile_downloads", contentType = "tiles") {
-                SettingsTile(Icons.Default.Download, str(R.string.downloads), str(R.string.settings_hint_downloads), Modifier.fillMaxWidth()) { activeDialog = SettingsDialogType.DOWNLOADS }
+                SettingsTile(Icons.Default.Download, str(R.string.downloads), str(R.string.settings_hint_downloads), Modifier.fillMaxWidth(), destination = sectionPush) { activeDialog = SettingsDialogType.DOWNLOADS }
+            }
+            item(key = "car_settings", contentType = "tiles") {
+                SettingsTile(Icons.Default.DirectionsCar, "Android Auto", "Driving playlists and playback", Modifier.fillMaxWidth(), destination = sectionPush) {
+                    activeDialog = SettingsDialogType.ANDROID_AUTO
+                }
             }
             item(key = "group_system", contentType = "group") {
                 SettingsGroup(str(R.string.system_about)) {
-                    SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings") { activeDialog = SettingsDialogType.BACKUP_RESTORE }
-                    SettingsNavRow(Icons.Default.SystemUpdate, str(R.string.updater), str(R.string.settings_hint_updater)) { activeDialog = SettingsDialogType.UPDATER }
+                    SettingsNavRow(Icons.Default.Backup, "Backup & restore", "Export or restore all app settings", destination = sectionPush) { activeDialog = SettingsDialogType.BACKUP_RESTORE }
+                    SettingsNavRow(Icons.Default.SystemUpdate, str(R.string.updater), str(R.string.settings_hint_updater), destination = sectionPush) { activeDialog = SettingsDialogType.UPDATER }
                     SettingsNavRow(Icons.Default.AppSettingsAlt, str(R.string.system_app_settings), str(R.string.settings_hint_system)) {
                         try {
                             val intent = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -129,13 +128,13 @@ fun SettingsScreen(
                             Toast.makeText(context, str(R.string.unable_to_open_system_settings), Toast.LENGTH_SHORT).show()
                         }
                     }
-                    SettingsNavRow(Icons.Default.Info, str(R.string.about), str(R.string.settings_hint_about)) { activeDialog = SettingsDialogType.ABOUT }
+                    SettingsNavRow(Icons.Default.Info, str(R.string.about), str(R.string.settings_hint_about), destination = sectionPush) { activeDialog = SettingsDialogType.ABOUT }
                 }
             }
         }
 
         // ── FULL-PAGE SECTIONS ──
-        AuralisPushedPage(page = pagedSection) { section ->
+        AuralisPushedPage(page = pagedSection, parent = sectionPush) { section ->
             androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSection provides sectionStyle(section)) {
                 when (section) {
                     SettingsDialogType.APPEARANCE -> AppearanceScreen(onDismiss = { activeDialog = null })
@@ -143,24 +142,29 @@ fun SettingsScreen(
                     SettingsDialogType.PLAYER_AUDIO -> {
                         var showQualityPicker by remember { mutableStateOf(false) }
                         var showLosslessSources by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-                        val losslessPush = rememberPushProgress(showLosslessSources)
+                        var showStudio by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                        val losslessPush = rememberPushProgress(showLosslessSources || showStudio)
 
                         Box(Modifier.fillMaxSize()) {
                             SettingsPage(
                                 title = str(R.string.player_and_audio),
+                                predictiveBack = !showStudio && !showLosslessSources,
                                 onBack = { activeDialog = null },
                                 modifier = Modifier.auralisPushParent(losslessPush),
                                 progressiveBlur = true
                             ) {
                             item(key = "group_player") {
                                 SettingsGroup(str(R.string.player)) {
+                                    SettingsNavRow(Icons.Default.GraphicEq, "Sound Studio", "Audio effects, playback speed, and song transitions", destination = losslessPush) {
+                                        showStudio = true
+                                    }
                                     SettingsRow(
                                         icon = Icons.Default.HighQuality,
                                         title = str(R.string.streaming_quality),
                                         subtitle = com.auralis.music.ui.i18n.UiLabels.of(settings.audioQuality.displayName),
                                         onClick = { showQualityPicker = !showQualityPicker }
                                     ) {
-                                        val rotation by androidx.compose.animation.core.animateFloatAsState(if (showQualityPicker) 180f else 0f, tween(220), label = "qualityChevron")
+                                        val rotation by androidx.compose.animation.core.animateFloatAsState(if (showQualityPicker) 180f else 0f, com.auralis.music.ui.theme.LocalInterfaceMotion.current.control(), label = "qualityChevron")
                                         Icon(
                                             Icons.Default.ExpandMore,
                                             null,
@@ -168,17 +172,7 @@ fun SettingsScreen(
                                             modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = rotation }
                                         )
                                     }
-                                    AnimatedVisibility(
-                                        visible = showQualityPicker,
-                                        enter = fadeIn(animationSpec = tween(220)) + expandVertically(
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                            expandFrom = Alignment.Top
-                                        ),
-                                        exit = fadeOut(animationSpec = tween(160)) + shrinkVertically(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                            shrinkTowards = Alignment.Top
-                                        )
-                                    ) {
+                                    SettingsReveal(showQualityPicker) {
                                         Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                                             AudioQuality.values().forEach { q ->
                                                 val isSel = settings.audioQuality == q
@@ -213,6 +207,7 @@ fun SettingsScreen(
                                         } else {
                                             "Connect your own source or server • Setup Guide"
                                         },
+                                        destination = losslessPush,
                                         onClick = { showLosslessSources = true }
                                     ) {
                                         Surface(
@@ -239,37 +234,11 @@ fun SettingsScreen(
                                             checked = false, onCheckedChange = null
                                         )
                                     }
-                                    SettingsSwitchRow(Icons.Default.SurroundSound, str(R.string.t_3d_spatial_soundstage), str(R.string.android_audio_virtualization_when_suppor), settings.spatialAudio, onToggleSpatialAudio)
                                     SettingsSwitchRow(Icons.Default.GraphicEq, str(R.string.gapless_playback), str(R.string.preload_the_next_track_for_smoother_tran), settings.gaplessPlayback, onToggleGaplessPlayback)
                                     SettingsSwitchRow(Icons.Default.FastForward, str(R.string.skip_silence), str(R.string.skip_quiet_passages_during_playback), settings.skipSilence, onToggleSkipSilence)
                                     val preferAudioOnly by com.auralis.music.data.network.AudioVersionPreference.enabled.collectAsState()
                                     SettingsSwitchRow(Icons.Default.MusicNote, str(R.string.prefer_audio_only_versions), str(R.string.prefer_audio_only_versions_description), preferAudioOnly,
                                         com.auralis.music.data.network.AudioVersionPreference::setEnabled)
-                                }
-                            }
-                            item(key = "group_audio_transitions") {
-                                SettingsGroup(str(R.string.audio_transitions)) {
-                                    SettingsSwitchRow(Icons.Default.BlurOn, str(R.string.audio_crossfade), str(R.string.audio_crossfade_description), settings.crossfadeEnabled && !settings.automixEnabled, { enabled ->
-                                        settingsScope.launch { settingsStore.setCrossfadeEnabled(enabled) }
-                                    })
-                                    SettingsSwitchRow(Icons.Default.AutoAwesome, str(R.string.audio_automix), str(R.string.audio_automix_description), settings.automixEnabled, { enabled ->
-                                        settingsScope.launch { settingsStore.setAutomixEnabled(enabled) }
-                                    })
-                                    if (settings.crossfadeEnabled && !settings.automixEnabled) {
-                                        var seconds by remember(settings.crossfadeSeconds) { mutableFloatStateOf(settings.crossfadeSeconds) }
-                                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                            Text(str(R.string.audio_crossfade_duration, seconds.toInt()), fontWeight = FontWeight.SemiBold)
-                                            Slider(value = seconds, onValueChange = { seconds = it }, valueRange = 1f..12f, steps = 10,
-                                                onValueChangeFinished = { settingsScope.launch { settingsStore.setCrossfadeSeconds(seconds) } })
-                                        }
-                                    }
-                                    if (settings.crossfadeEnabled || settings.automixEnabled) {
-                                        SettingsSwitchRow(Icons.Default.Album, str(R.string.skip_gapless_albums), str(R.string.skip_gapless_albums_description), settings.skipGaplessAlbums, { enabled ->
-                                            settingsScope.launch { settingsStore.setSkipGaplessAlbums(enabled) }
-                                        })
-                                        Text(str(R.string.audio_transitions_availability), modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                            color = onSurfaceVariant, fontSize = 12.sp)
-                                    }
                                 }
                             }
                             item(key = "group_queue") {
@@ -300,7 +269,12 @@ fun SettingsScreen(
                             }
                         }
 
-                            AuralisPushedPage(page = if (showLosslessSources) Unit else null) {
+                            AuralisPushedPage(page = if (showStudio) Unit else null, parent = losslessPush) {
+                                CompositionLocalProvider(LocalSettingsSection provides SettingsSection(Icons.Default.GraphicEq, null)) {
+                                    SoundStudioScreen { showStudio = false }
+                                }
+                            }
+                            AuralisPushedPage(page = if (showLosslessSources) Unit else null, parent = losslessPush) {
                                 LosslessSourcesScreen(onDismiss = { showLosslessSources = false })
                             }
                         }
@@ -312,6 +286,7 @@ fun SettingsScreen(
 
                     SettingsDialogType.LYRICS_TRANSLATION -> AiLyricsTranslationScreen(onDismiss = { activeDialog = null })
 
+                    SettingsDialogType.ANDROID_AUTO -> AndroidAutoSettingsScreen(onBack = { activeDialog = null })
                     SettingsDialogType.CONTENT -> ContentSettingsScreen(onDismiss = { activeDialog = null })
 
                     SettingsDialogType.PRIVACY -> PrivacySettingsScreen(
@@ -321,7 +296,10 @@ fun SettingsScreen(
                     )
 
                     SettingsDialogType.ABOUT -> AboutScreen(
-                        onNavigateToUpdater = { activeDialog = SettingsDialogType.UPDATER },
+                        onNavigateToUpdater = {
+                            sectionPush.tile = null
+                            activeDialog = SettingsDialogType.UPDATER
+                        },
                         hasActiveTrack = hasActiveTrack,
                         onDismiss = { activeDialog = null }
                     )
@@ -337,6 +315,7 @@ fun SettingsScreen(
 
 private enum class SettingsDialogType {
     APPEARANCE,
+    ANDROID_AUTO,
     CONTENT,
     PLAYER_AUDIO,
     LYRICS_TRANSLATION,
@@ -351,6 +330,7 @@ private enum class SettingsDialogType {
 @Composable
 private fun sectionStyle(section: SettingsDialogType): SettingsSection = when (section) {
     SettingsDialogType.APPEARANCE -> SettingsSection(Icons.Default.Palette, str(R.string.settings_hint_appearance))
+    SettingsDialogType.ANDROID_AUTO -> SettingsSection(Icons.Default.DirectionsCar, "Driving playlists and playback")
     SettingsDialogType.CONTENT -> SettingsSection(Icons.Default.LibraryMusic, str(R.string.settings_hint_content))
     SettingsDialogType.PLAYER_AUDIO -> SettingsSection(Icons.Default.PlayArrow, str(R.string.settings_hint_player))
     SettingsDialogType.LYRICS_TRANSLATION -> SettingsSection(Icons.Default.Translate, str(R.string.settings_hint_ai_lyrics))

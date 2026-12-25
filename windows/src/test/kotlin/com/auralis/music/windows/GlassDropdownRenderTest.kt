@@ -36,8 +36,9 @@ class GlassDropdownRenderTest {
             }
         }
         try {
-            repeat(8) { scene.render(it * 16_666_667L).close() }
-            val bytes = scene.render(200_000_000L).use { it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
+            // The 140 ms enter animation starts after the first rendered frame.
+            repeat(20) { scene.render(it * 16_666_667L).close() }
+            val bytes = scene.render(350_000_000L).use { it.encodeToData(EncodedImageFormat.PNG)!!.use { it.bytes } }
             File("build/screens/glass-dropdown.png").writeBytes(bytes)
             val image = ImageIO.read(bytes.inputStream())
             fun variation(y: Int) = (70 until 150).sumOf { x -> kotlin.math.abs((image.getRGB(x, y) shr 16 and 255) - (image.getRGB(x + 1, y) shr 16 and 255)) }

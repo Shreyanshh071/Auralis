@@ -119,7 +119,7 @@ internal fun UpNextCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (collapsed) Arrangement.Center else Arrangement.spacedBy(10.dp)
                 ) {
-                    DesktopArtwork(track.thumbnail, Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), 6.dp, null)
+                    DesktopArtwork(track.thumbnail, Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), 6.dp, null, thumbnailSize = 40.dp)
                     if (!collapsed) {
                         Column(
                             modifier = Modifier.padding(end = 4.dp),

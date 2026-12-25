@@ -2,6 +2,7 @@ package com.auralis.music.ui.lyrics
 
 import com.auralis.music.domain.model.LyricLine
 import kotlin.math.abs
+import com.auralis.music.ui.screens.lyrics.LyricsEngine
 
 /** Presentation measurements from Spicy's regular (non-simple) renderer.
  * CSS shadow blur is a diameter-like radius; the native blur effect takes sigma.
@@ -32,6 +33,9 @@ object SpicyLyricsPresentation {
         if (!line.words.isNullOrEmpty()) return null
         return lines.asSequence().drop(index + 1).firstOrNull { it.time > line.time }?.time ?: Long.MAX_VALUE
     }
+
+    internal fun activeEndExclusive(lines: List<LyricLine>, index: Int): Long =
+        maxOf(presentationEnd(lines, index) ?: 0L, LyricsEngine.visualActiveEndExclusive(lines, index))
 
     /** Lines being sung, plus the last line held across a short rest until the next one starts. */
     fun activeIndices(lines: List<LyricLine>, positionMs: Long): Set<Int> = lines.indices.filterTo(linkedSetOf()) {

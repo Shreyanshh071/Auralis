@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.OptionalGlassCard
 import com.auralis.music.ui.glass.pageGlassSelection
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +31,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -53,7 +56,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -79,8 +81,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -93,6 +98,7 @@ import com.auralis.music.domain.model.SongStat
 import com.auralis.music.domain.model.Track
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.tactileBounce
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.theme.LocalReducedMotion
 import com.auralis.music.ui.glass.LocalLiquidGlass
 import com.auralis.music.ui.glass.LiquidGlassContext
@@ -267,7 +273,7 @@ fun StatsScreen(
                 title = str(R.string.stats),
                 onBack = onDismiss,
                 backdrop = contentBackdrop,
-                modifier = Modifier.statusBarsPadding()
+                modifier = Modifier.windowInsetsPadding(playerStatusBarInsets)
             ) {
                 com.auralis.music.ui.glass.FloatingPageButton(
                     Icons.Rounded.AutoAwesome, str(R.string.your_wrapped), contentBackdrop, onClick = onOpenWrapped
@@ -333,10 +339,14 @@ fun StatsScreen(
 
                     com.auralis.music.ui.components.AuralisDropdownMenu(
                         expanded = showOptionDropdown,
-                        onDismissRequest = { showOptionDropdown = false }
+                        onDismissRequest = { showOptionDropdown = false },
+                        modifier = Modifier.widthIn(min = 152.dp),
+                        offset = DpOffset(0.dp, 6.dp)
                     ) {
                         OptionStats.entries.forEach { opt ->
+                            val isSelected = opt == selectedOption
                             DropdownMenuItem(
+                                modifier = Modifier.semantics { selected = isSelected },
                                 text = {
                                     val name = when (opt) {
                                         OptionStats.CONTINUOUS -> str(R.string.continuous)
@@ -346,8 +356,20 @@ fun StatsScreen(
                                     }
                                     Text(
                                         text = name,
-                                        fontWeight = if (opt == selectedOption) FontWeight.Bold else FontWeight.Normal
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
+                                },
+                                trailingIcon = {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Spacer(Modifier.size(18.dp))
+                                    }
                                 },
                                 onClick = {
                                     viewModel.selectOption(opt)
@@ -395,7 +417,7 @@ fun StatsScreen(
             ) {
                 LazyColumn(
                     state = statsListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().rubberBandOverscroll(statsListState),
                     contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {

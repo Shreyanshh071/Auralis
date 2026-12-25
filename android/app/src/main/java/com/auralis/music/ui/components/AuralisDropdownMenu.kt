@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import com.auralis.music.ui.theme.surfaceEntrance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -16,7 +17,7 @@ import com.auralis.music.ui.glass.liquidGlassDialog
 
 private val MenuShape = RoundedCornerShape(22.dp)
 
-/** The app's dropdown: real glass on liquid glass, a raised rounded card otherwise. */
+/** Use the active Glass, Frost or Light backdrop, and a raised card in Solid mode. */
 @Composable
 internal fun AuralisDropdownMenu(
     expanded: Boolean,
@@ -26,17 +27,22 @@ internal fun AuralisDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val glass = LocalLiquidGlass.current
-    val pageView = LocalView.current
+    val menuModifier = if (glass != null) {
+        modifier.liquidGlassDialog(glass, MenuShape, LocalView.current)
+    } else {
+        modifier
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = if (glass != null) modifier.liquidGlassDialog(glass, MenuShape, pageView) else modifier,
+        modifier = menuModifier,
         offset = offset,
         shape = MenuShape,
         containerColor = if (glass != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
         shadowElevation = if (glass != null) 0.dp else 8.dp,
         border = if (glass != null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        content = content
-    )
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.surfaceEntrance(fromBottom = true)) { content() }
+    }
 }

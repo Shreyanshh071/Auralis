@@ -1128,7 +1128,8 @@
     <string name="current_provider">বর্তমান উৎস</string>
     <string name="tap_to_fetch">আনতে ট্যাপ করুন</string>
     <string name="fetching_lyrics">লিরিক্স আনা হচ্ছে…</string>
-    <string name="lyrics_not_found">লিরিক্স পাওয়া যায়নি</string>
+    <string name="lyrics_not_found">এই গানের লিরিক্স নেই</string>
+    <string name="lyrics_load_failed">লিরিক্স লোড করা যায়নি</string>
     <string name="lyrics_found_tap_to_use">লিরিক্স পাওয়া গেছে · ব্যবহার করতে ট্যাপ করুন</string>
     <string name="hide_lyrics">লিরিক্স লুকান</string>
     <string name="sync_word">শব্দে শব্দে সিঙ্ক</string>

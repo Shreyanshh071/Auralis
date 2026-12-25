@@ -1,5 +1,8 @@
 package com.auralis.music.windows.profile
 
+import com.auralis.music.windows.player.desktopVerticalScroll
+
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.profile.*
 
 import com.auralis.music.ui.i18n.Strings
@@ -35,7 +38,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
@@ -173,7 +175,7 @@ fun DesktopProfileSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
+                .desktopVerticalScroll(rememberScrollState())
         ) {
             // ── TOP HEADER (WITH COMPACT PADDING) ──
             Row(
@@ -293,27 +295,14 @@ fun DesktopProfileSheet(
 
                         if (profile.isGoogleConnected) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF16A34A).copy(alpha = 0.15f))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            val green = Color(0xFF16A34A)
+                            com.auralis.music.windows.DesktopBadge(
+                                str(Strings.cloud_backup_active), color = green,
+                                background = green.copy(alpha = .15f),
+                                shape = RoundedCornerShape(6.dp), minHeight = 20.dp,
+                                style = MaterialTheme.typography.labelSmall,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Color(0xFF16A34A),
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = str(Strings.cloud_backup_active),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF16A34A),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp
-                                )
+                                Icon(Icons.Default.CheckCircle, null, Modifier.size(11.dp), tint = green)
                             }
                         }
                     }
@@ -383,13 +372,15 @@ fun DesktopProfileSheet(
         }
     }
 
-    if (isSettingsOpen) {
+    com.auralis.music.windows.AnimatedModalSlot(visible = isSettingsOpen) { targetVisible, onExitComplete ->
         val stores = com.auralis.music.data.datastore.LocalSettingsStores.current
         com.auralis.music.windows.settings.DesktopSettingsDialog(
             stores = stores,
             history = historyRepository,
             search = searchRepository,
             hasActiveTrack = hasActiveTrack,
+            visible = targetVisible,
+            onExitComplete = onExitComplete,
             onDismiss = { isSettingsOpen = false }
         )
     }
@@ -444,7 +435,7 @@ private fun DeleteAccountDialog(
     onDismiss: () -> Unit
 ) {
     var password by remember { mutableStateOf("") }
-    androidx.compose.material3.AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(str(Strings.delete_your_account)) },
         text = {

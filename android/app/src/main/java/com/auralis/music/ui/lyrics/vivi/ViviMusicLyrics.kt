@@ -5,6 +5,9 @@
 
 package com.auralis.music.ui.lyrics.vivi
 
+import com.auralis.music.ui.lyrics.LocalLyricsContainTranscription
+import com.auralis.music.ui.lyrics.showLyricSubtitle
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,6 +37,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -120,7 +125,7 @@ fun ViviMusicLyricsLine(
 
     // ── Alpha falloff — soft curve ────────────────────────────────────────────
     val targetAlpha = when {
-        !isSynced || (isSelectionModeActive && isSelected) -> 1f
+        !isSynced -> 1f
         lingeredIsActive.value -> 1f
         distanceFromCurrent == 1 -> 0.75f   // was 0.65f
         distanceFromCurrent == 2 -> 0.50f   // was 0.45f
@@ -167,10 +172,10 @@ fun ViviMusicLyricsLine(
             onLongClick = onLongClick
         )
         .background(
-            if (isSelected && isSelectionModeActive)
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            if (isSelectionModeActive && isSelected) MaterialTheme.colorScheme.primary.copy(alpha = .20f)
             else Color.Transparent
         )
+        .semantics { if (isSelectionModeActive) selected = isSelected }
         // Auralis's row spacing: the gap between lines comes from the list, not from the row.
         .padding(horizontal = 4.dp, vertical = (3 * (lineSpacing / 1.3f).coerceIn(0.85f, 1.4f)).dp)
         // No per-line blur: the lyrics list applies Spicy Lyrics' viewport blur to every style.
@@ -204,7 +209,18 @@ fun ViviMusicLyricsLine(
         modifier = itemModifier,
         horizontalAlignment = agentAlignment
     ) {
-        if (wordData != null) {
+        val containsTranscription = LocalLyricsContainTranscription.current
+        val hasAlignedReadings = (showRomanized || containsTranscription) && ViviJapaneseLyricReadings(
+            entry, entry.text, { effectivePlaybackPosition }, isSynced && (isActive || lingeredIsActive.value),
+            TextStyle(
+                fontSize = textSize.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = agentTextAlign,
+                lineHeight = (textSize * lineSpacing.coerceAtMost(1.3f)).sp
+            ),
+            textColor.copy(alpha = if (isActive || lingeredIsActive.value) 1f else .45f)
+        )
+        if (!hasAlignedReadings && wordData != null) {
             // ── WORD-BY-WORD mode — Ocean Wave ────────────────────────────────
             // ONE global wave progress (0→1) sweeps continuously from the first
             // word to the last. Each word just reads where the wave front sits
@@ -328,7 +344,7 @@ fun ViviMusicLyricsLine(
                     }
                 }
             }
-        } else {
+        } else if (!hasAlignedReadings) {
             // ── SENTENCE-LEVEL fallback ───────────────────────────────────────
             // No word timestamps → highlight the whole sentence at once, Apple-style.
             val targetSentenceAlpha = if (isActive || lingeredIsActive.value) 1f else 0.45f
@@ -366,7 +382,7 @@ fun ViviMusicLyricsLine(
         }
 
         // ── Romanized text ────────────────────────────────────────────────────
-        if (showRomanized) {
+        if (showRomanized && !hasAlignedReadings) {
             val romanizedText by entry.romanizedTextFlow.collectAsState()
             romanizedText?.let { romanized ->
                 Text(
@@ -382,7 +398,7 @@ fun ViviMusicLyricsLine(
         }
 
         // ── Translated text ───────────────────────────────────────────────────
-        if (showTranslated) {
+        if (showTranslated && showLyricSubtitle(showRomanized, hasAlignedReadings, containsTranscription)) {
             val translatedText by entry.translatedTextFlow.collectAsState()
             translatedText?.let { translated ->
                 Text(

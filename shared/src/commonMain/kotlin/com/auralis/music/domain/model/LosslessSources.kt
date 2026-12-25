@@ -31,7 +31,7 @@ data class LosslessSourceConfig(
 @Serializable
 data class LosslessSourcesSettings(
     val enabled: Boolean = true,
-    val wifiOnly: Boolean = true,
+    val wifiOnly: Boolean = false,
     val sources: List<LosslessSourceConfig> = emptyList()
 )
 

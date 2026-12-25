@@ -519,10 +519,12 @@ fun ExperimentalLyricsView(
     footerContent: (@Composable () -> Unit)? = null,
     track: Track? = null,
     standardLyricsBlur: Boolean = com.auralis.music.ui.theme.LocalAppearanceSettings.current.standardLyricsBlur,
-    showCredits: Boolean = true
+    showCredits: Boolean = true,
+    bottomInset: Dp = 12.dp
 ) {
     val lyricsUi = LocalLyricsUi.current
     val visualsActive = com.auralis.music.ui.player.LocalPlaybackVisualsActive.current
+    val windowCovered = com.auralis.music.ui.player.LocalWindowCovered.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val appearance = LocalAppearanceSettings.current
@@ -629,9 +631,9 @@ fun ExperimentalLyricsView(
         selectedIndices.clear()
     }
 
-    // Continuous playback clock interpolator
-    LaunchedEffect(lyrics, effectiveLines, isPlaying, isBuffering, lyricsClockSource, offsetMs, spicyStyle, visualsActive) {
-        if (!visualsActive) return@LaunchedEffect
+    // Continuous playback clock interpolator (idles cleanly when paused or window is occluded)
+    LaunchedEffect(lyrics, effectiveLines, isPlaying, isBuffering, lyricsClockSource, offsetMs, spicyStyle, visualsActive, windowCovered) {
+        if (!visualsActive || windowCovered) return@LaunchedEffect
         if (effectiveLines.isEmpty()) {
             activeLineIndices = emptySet()
             return@LaunchedEffect
@@ -642,11 +644,11 @@ fun ExperimentalLyricsView(
         var rawAdvancing = false
 
         while (isActive) {
-            withFrameMillis { }
+            val entryPos = positionState.value
             val now = System.currentTimeMillis()
             val clockSourcePlaying = lyricsClockSource?.isPlaying() ?: isPlaying
             val clockSourceBuffering = isBuffering || (lyricsClockSource?.isBuffering() == true)
-            val rawPos = lyricsClockSource?.rawPositionMs() ?: positionState.value
+            val rawPos = lyricsClockSource?.rawPositionMs() ?: entryPos
             // "Playing" flips on before audio reaches the output (tap-to-seek on a paused song).
             // Until the raw reading actually moves forward, nothing may run ahead of it.
             rawAdvancing = advanceConfirmed(
@@ -658,14 +660,13 @@ fun ExperimentalLyricsView(
             // Prefer positionState.value when actively advancing (smoothly interpolated at 60fps
             // by rememberLyricsClock), falling back to rawPos if clock is uninitialized or lagging.
             val basePos = if (lyricsClockSource != null) {
-                val clockPos = positionState.value
-                if (clockPos > 0L && kotlin.math.abs(clockPos - rawPos) <= 1500L) {
-                    clockPos
+                if (entryPos > 0L && kotlin.math.abs(entryPos - rawPos) <= 1500L) {
+                    entryPos
                 } else {
                     rawPos
                 }
             } else {
-                positionState.value
+                entryPos
             }
 
             // Check pending seek target convergence/timeout:
@@ -741,6 +742,13 @@ fun ExperimentalLyricsView(
                     authoritativeTargetIndex = primaryLine
                     deferredCurrentLineIndex = primaryLine.coerceAtLeast(0)
                 }
+            }
+
+            if (!isSeekingInFlight && !clockSourcePlaying && !clockSourceBuffering && positionState.value == entryPos) {
+                snapshotFlow { positionState.value != entryPos || pendingSeekTarget != null }
+                    .first { it }
+            } else {
+                withFrameMillis { }
             }
         }
     }
@@ -971,7 +979,11 @@ fun ExperimentalLyricsView(
             }
     }
 
-    Column(modifier.fillMaxSize().padding(bottom = 12.dp)) {
+    val playbackActiveForView = isPlaying || isBuffering || (lyricsClockSource?.isPlaying() == true)
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.auralis.music.ui.player.LocalPlaybackActive provides playbackActiveForView
+    ) {
+    Column(modifier.fillMaxSize().padding(bottom = bottomInset)) {
     BoxWithConstraints(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier.weight(1f).fillMaxWidth()
@@ -1318,6 +1330,7 @@ fun ExperimentalLyricsView(
         if (showCredits) {
             LyricsCredits(lyrics, Modifier.align(Alignment.Start).padding(horizontal = 16.dp, vertical = 4.dp))
         }
+    }
     }
 
     val shareSheet = lyricsUi.shareSheet

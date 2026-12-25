@@ -1,5 +1,6 @@
 package com.auralis.music.windows.player
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -17,6 +18,49 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.swing.Swing
 import kotlin.test.*
+
+class SidebarLyricsWheelRoutingTest {
+    @Test fun wheelOverLyricsStaysInLyricsWhileTheRestOfTheSidebarScrolls() {
+        val sidebar = ScrollState(0)
+        val lyrics = LazyListState()
+        val scene = ImageComposeScene(320, 320, coroutineContext = Dispatchers.Unconfined) {
+            Column(Modifier.fillMaxSize().desktopNestedVerticalScroll(sidebar)) {
+                Spacer(Modifier.height(64.dp))
+                LazyColumn(
+                    state = lyrics,
+                    modifier = Modifier.fillMaxWidth().height(160.dp).then(lyricsWheelScroll(lyrics) {})
+                ) {
+                    items(30) { Spacer(Modifier.height(48.dp)) }
+                }
+                Spacer(Modifier.height(400.dp))
+            }
+        }
+        try {
+            var frame = 0L
+            fun frames(count: Int) = repeat(count) { scene.render(frame++ * 16_666_667L).close() }
+            fun wheel(y: Float, delta: Float) = scene.sendPointerEvent(PointerEventType.Scroll, Offset(100f, y),
+                scrollDelta = Offset(0f, delta), timeMillis = frame * 1000 / 60, type = PointerType.Mouse)
+            frames(4)
+            wheel(140f, .5f)
+            frames(35)
+            assertTrue(lyrics.firstVisibleItemScrollOffset > 0)
+            val before = lyrics.firstVisibleItemScrollOffset
+            wheel(140f, 1f)
+            frames(35)
+            assertTrue(lyrics.firstVisibleItemIndex > 0 || lyrics.firstVisibleItemScrollOffset > before)
+            assertEquals(0, sidebar.value)
+            wheel(140f, 100f)
+            frames(50)
+            assertFalse(lyrics.canScrollForward)
+            wheel(140f, 1f)
+            frames(20)
+            assertEquals(0, sidebar.value, "Reaching the end of the lyrics must not scroll the sidebar")
+            wheel(32f, 1f)
+            frames(40)
+            assertTrue(sidebar.value > 0, "Wheel input outside the lyrics should still scroll the sidebar")
+        } finally { scene.close() }
+    }
+}
 
 class LyricsScrollBehaviourTest {
     @Test fun pausedLyricsReturnAfterIdleAndNewWheelInputImmediatelyInterruptsTheReturn() {
@@ -69,13 +113,14 @@ class LyricsScrollBehaviourTest {
         } finally { scene.close() }
     }
 
-    private class WheelScene(val rowHeight: Int) : AutoCloseable {
+    private class WheelScene(val rowHeight: Int, val songList: Boolean = false) : AutoCloseable {
         val list = LazyListState()
         var inputs = 0
         var frame = 0L
         val scene = ImageComposeScene(500,600,coroutineContext=Dispatchers.Unconfined) {
             MaterialTheme {
-                LazyColumn(state=list,modifier=Modifier.fillMaxSize().then(lyricsWheelScroll(list) { inputs++ })) {
+                val scroll = if (songList) desktopListScroll(list) else lyricsWheelScroll(list) { inputs++ }
+                LazyColumn(state=list,modifier=Modifier.fillMaxSize().then(scroll)) {
                     items(100) { Text("Lyric $it",Modifier.height(rowHeight.dp)) }
                 }
             }
@@ -106,6 +151,32 @@ class LyricsScrollBehaviourTest {
             return n - still
         }
         override fun close() = scene.close()
+    }
+
+    @Test fun desktopWheelBuildsSpeedAndReversesWithoutDrifting() {
+        WheelScene(60, songList = true).use { fixture ->
+            fixture.wheel(1f)
+            val positions = fixture.frames(6)
+            val steps = (listOf(0) + positions).zipWithNext { a, b -> b - a }
+            assertTrue(steps.first() < steps.max(), "A notch should ease into motion: $steps")
+            fixture.wheel(-1f)
+            val reverse = fixture.frames(30)
+            assertTrue(reverse.first() <= positions.last())
+            assertTrue(reverse.zipWithNext().all { (a, b) -> a >= b })
+            assertEquals(0, fixture.position())
+        }
+    }
+
+    @Test fun songListEasesWheelStepsWithoutAcceleratingOrLosingTravel() {
+        WheelScene(60, songList = true).use { fixture ->
+            fixture.wheel(1f)
+            val frames = fixture.frames(30)
+            assertTrue(frames.distinct().size > 5)
+            assertTrue(frames.zipWithNext().all { (a, b) -> a <= b })
+            assertTrue(fixture.position() in 47..49)
+            assertTrue(fixture.gesture(1f, count = 4, gapFrames = 1) in 190..194)
+            assertTrue(fixture.gesture(-1f, count = 1, gapFrames = 1) in -49..-47)
+        }
     }
 
     @Test fun wheelTravelIsAnimatedAndIndependentOfLyricRowHeight() {
@@ -209,6 +280,7 @@ class LyricsScrollBehaviourTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun actualLineAndWordSyncedViewsKeepWheelMotionSeparateFromFollowing() {
         for (type in listOf(SyncType.LINE_SYNC,SyncType.RICHSYNC)) {
             val position = mutableLongStateOf(60000L)
@@ -221,7 +293,9 @@ class LyricsScrollBehaviourTest {
             val lines = List(80) { i -> LyricLine(i*2000L,"Line $i in this song",words=if(type==SyncType.RICHSYNC)
                 listOf(LyricWord("Line $i ",i*2000L,900),LyricWord("in this song",i*2000L+900,1000)) else null) }
             val lyrics = LyricsData(type,lines,provider=LyricsProvider.AMLL)
-            val scene = ImageComposeScene(620,600,coroutineContext=Dispatchers.Unconfined) {
+            // Advance the idle timer with the rendered frames, even on slow software renderers.
+            val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+            val scene = ImageComposeScene(620,600,coroutineContext=dispatcher) {
                 MaterialTheme { CompositionLocalProvider(LocalLyricsUi provides ui,
                     LocalAppearanceSettings provides AppearanceSettings(lyricsTextSize=24f)) {
                     ExperimentalLyricsView(lyrics,position,{},isPlaying=false,isBuffering=false,track=Track("scroll-fixture","Fixture","Artist",duration=160))
@@ -229,13 +303,16 @@ class LyricsScrollBehaviourTest {
             }
             try {
                 var frame=0L
-                fun frames(count:Int) = repeat(count) { scene.render(frame++*16_666_667L).close() }
+                fun frames(count: Int) = repeat(count) {
+                    dispatcher.scheduler.advanceTimeBy(frame * 1000L / 60L - dispatcher.scheduler.currentTime)
+                    scene.render(frame++ * 16_666_667L).close()
+                }
                 frames(50)
                 val state=assertNotNull(list)
                 val reference=state.layoutInfo.visibleItemsInfo.last().index
                 val before=state.layoutInfo.visibleItemsInfo.first { it.index==reference }.offset
                 fun offset() = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index==reference }?.offset
-                // Following resumes 1.5s (wall clock) after scrolling stops, so measure as the wheel lands.
+                // Following resumes 1.5s after scrolling stops, so measure as the wheel lands.
                 scene.sendPointerEvent(PointerEventType.Scroll,Offset(310f,300f),scrollDelta=Offset(0f,1f),type=PointerType.Mouse)
                 frames(25)
                 val after=assertNotNull(offset())

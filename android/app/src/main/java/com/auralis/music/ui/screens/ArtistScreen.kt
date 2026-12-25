@@ -3,6 +3,7 @@ package com.auralis.music.ui.screens
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
 import com.auralis.music.ui.glass.headerBlurProgress
 
 import com.auralis.music.ui.components.contextMenuAnchor
@@ -54,8 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.ArtistPage
 import com.auralis.music.domain.model.Playlist
@@ -65,7 +64,7 @@ import com.auralis.music.ui.components.ArtworkCard
 import com.auralis.music.ui.components.SwipeableTrackContainer
 import com.auralis.music.ui.components.TrackOptionsMenu
 import com.auralis.music.ui.components.bottomChromePadding
-import com.auralis.music.ui.components.getHighResArtworkUrl
+import com.auralis.music.ui.components.rememberDetailArtworkPainter
 import com.auralis.music.ui.components.rememberPageHeaderGlass
 import com.auralis.music.ui.components.tactileBounce
 import com.auralis.music.ui.glass.OptionalGlassCard
@@ -73,6 +72,7 @@ import com.auralis.music.ui.glass.OptionalGlassPage
 import com.auralis.music.ui.glass.ARTWORK_GLASS_BLUR
 import com.auralis.music.ui.glass.glassBarTint
 import com.auralis.music.ui.glass.liquidGlass
+import com.auralis.music.ui.glass.rememberDetailHeaderBackdrop
 import com.auralis.music.ui.glass.pageGlassActionColor
 import com.auralis.music.ui.glass.pageGlassSelection
 import com.auralis.music.ui.glass.underStatusBar
@@ -80,8 +80,10 @@ import com.auralis.music.ui.library.CollapsedArtworkTitle
 import com.auralis.music.ui.library.rememberDetailTitlePillVisibility
 import com.auralis.music.ui.theme.dynamicBackground
 import com.auralis.music.ui.theme.dynamicPrimary
+import com.auralis.music.ui.theme.artistArtworkKey
+import com.auralis.music.ui.theme.rememberArtworkOpeningSource
+import com.auralis.music.ui.theme.detailArtworkArrival
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 
 private const val TOP_SONGS_SHOWN = 5
@@ -150,6 +152,7 @@ fun ArtistScreen(
     onBack: () -> Unit,
     isInListenTogetherRoom: Boolean = false,
     onRecommendToRoom: ((Track) -> Unit)? = null,
+    artworkIdentity: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -172,8 +175,6 @@ fun ArtistScreen(
         listTopInRoot = { listTop },
         toolbarBottomInRoot = { barBottom }
     )
-    // Records the list alone, so the pinned bar's glass bends the page without sampling itself.
-    val contentBackdrop = rememberLayerBackdrop()
 
     val openTopSongs = {
         onAlbumClick(
@@ -190,7 +191,7 @@ fun ArtistScreen(
         onBack()
     }
 
-    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusBarHeight = com.auralis.music.ui.player.playerStatusBarInsets.asPaddingValues().calculateTopPadding()
 
     allReleases?.let { shown ->
         // Registered after the page's own handler, so Back closes the grid first.
@@ -211,21 +212,28 @@ fun ArtistScreen(
         )
     }
 
-    if (allReleases == null) OptionalGlassPage(background = pageBackground, accent = accent,
-        modifier = modifier.underStatusBar().fillMaxSize().background(pageBackground)) {
+    if (allReleases == null) OptionalGlassPage(
+        background = pageBackground,
+        accent = accent,
+        glowBehindStatusBar = false,
+        modifier = modifier.underStatusBar().fillMaxSize().background(pageBackground)
+    ) {
+        val contentBackdrop = rememberDetailHeaderBackdrop(pageBackground, listState)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { listTop = it.positionInRoot().y }
                 .layerBackdrop(contentBackdrop)
-                .scrollHeaderSource(headerBlur),
+                .scrollHeaderSource(headerBlur)
+                .rubberBandOverscroll(listState),
             contentPadding = bottomChromePadding(),
             verticalArrangement = Arrangement.spacedBy(26.dp)
         ) {
             item(key = "hero", contentType = "hero") {
                 ArtistHero(
                     artistPage = artistPage,
+                    artworkIdentity = artworkIdentity,
                     audience = listOfNotNull(
                         artistPage.monthlyAudience.takeIf { contentSettings.showMonthlyListeners },
                         artistPage.subscribers.takeIf { contentSettings.showArtistSubscriberCount }
@@ -361,14 +369,20 @@ fun ArtistScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(items = artistPage.similarArtists, key = { it.id }, contentType = { "artist" }) { similar ->
+                                val art = rememberArtworkOpeningSource("similar:${artistPage.artist.id}:${similar.id}")
                                 Column(
                                     modifier = Modifier.width(112.dp).clip(RoundedCornerShape(16.dp))
-                                        .clickable { onOpenArtist(similar) }.padding(6.dp),
+                                        .clickable {
+                                            art.start(artistArtworkKey(similar.id, similar.name), 50.dp) {
+                                                ArtworkCard(similar.thumbnail, Modifier.fillMaxSize(), cornerRadius = 0.dp, crossfade = false)
+                                            }
+                                            onOpenArtist(similar)
+                                        }.padding(6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     ArtworkCard(
                                         url = similar.thumbnail,
-                                        modifier = Modifier.size(100.dp).clip(CircleShape),
+                                        modifier = Modifier.size(100.dp).then(art.modifier).clip(CircleShape),
                                         cornerRadius = 50.dp,
                                         contentDescription = similar.name
                                     )
@@ -515,10 +529,10 @@ fun ArtistScreen(
 @Composable
 private fun ArtistHero(
     artistPage: ArtistPage,
+    artworkIdentity: String?,
     audience: String,
     parallaxOffset: () -> Float
 ) {
-    val context = LocalContext.current
     val isKanye = artistPage.artist.name.equals("Kanye West", ignoreCase = true) || artistPage.artist.name.equals("Ye", ignoreCase = true)
     val defaultKanye = "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg/1280px-Kanye_West_at_the_2009_Tribeca_Film_Festival_%28crop_2%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
     val rawBanner = artistPage.bannerUrl ?: artistPage.artist.thumbnail
@@ -533,20 +547,11 @@ private fun ArtistHero(
     val density = LocalDensity.current
     val photoWidthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
     val photoHeightPx = with(density) { photoHeight.roundToPx().coerceAtLeast(1) }
-    val highResUrl = getHighResArtworkUrl(banner)
-    var useOriginalPhoto by remember(banner) { mutableStateOf(false) }
-    val photoUrl = if (useOriginalPhoto) banner else highResUrl ?: banner
-    val photoRequest = remember(context, photoUrl, photoWidthPx, photoHeightPx) {
-        ImageRequest.Builder(context)
-            .data(photoUrl)
-            .size(photoWidthPx, photoHeightPx)
-            .build()
-    }
-    var displayedPhoto by remember { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
-    rememberAsyncImagePainter(
-        photoRequest,
-        onSuccess = { displayedPhoto = it.painter },
-        onError = { if (photoUrl != banner) useOriginalPhoto = true }
+    val photo = rememberDetailArtworkPainter(
+        artworkIdentity ?: artistPage.artist.id.ifBlank { artistPage.artist.name },
+        banner,
+        photoWidthPx,
+        photoHeightPx
     )
     Box(Modifier.fillMaxWidth()) {
         Box(
@@ -561,7 +566,6 @@ private fun ArtistHero(
                     drawRect(brush = HeroFade, blendMode = BlendMode.DstIn)
                 }
         ) {
-            val photo = displayedPhoto
             if (photo == null) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer))
             } else {
@@ -572,16 +576,29 @@ private fun ArtistHero(
                         contentScale = ContentScale.Crop
                     )
                 }
-                Image(
-                    photo, artistPage.artist.name,
-                    Modifier.fillMaxWidth().height(photoHeight)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
-                        },
-                    contentScale = ContentScale.Crop
-                )
+            }
+            // Measure the final photo slot even while the full-resolution image loads.
+            Box(Modifier.fillMaxWidth().height(photoHeight).then(detailArtworkArrival(
+                artworkIdentity ?: artistArtworkKey(artistPage.artist.id, artistPage.artist.name),
+                corner = 0.dp, active = true, scrim = null
+            ))) {
+                if (photo == null && !artistPage.artist.thumbnail.isNullOrBlank()) {
+                    ArtworkCard(
+                        artistPage.artist.thumbnail, Modifier.matchParentSize(),
+                        cornerRadius = 0.dp, crossfade = false, retainArtworkOnReload = true
+                    )
+                } else if (photo != null) {
+                    Image(
+                        photo, artistPage.artist.name,
+                        Modifier.matchParentSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(brush = HeroPhotoFade, blendMode = BlendMode.DstIn)
+                            },
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
             // Calms a bright blur so the name stays readable.
             Box(
@@ -638,7 +655,7 @@ private fun ArtistHero(
 @Composable
 private fun Modifier.softenWhenLeaving(): Modifier {
     val density = LocalDensity.current
-    val statusBar = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(density).toFloat()
+    val statusBar = com.auralis.music.ui.player.playerStatusBarInsets.getTop(density).toFloat()
     val start = statusBar + with(density) { 170.dp.toPx() }
     val end = statusBar + with(density) { 30.dp.toPx() }
     val maxBlur = with(density) { 14.dp.toPx() }
@@ -1052,7 +1069,8 @@ private fun ArtistAllReleasesPage(
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                 columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
                 state = gridState,
-                modifier = Modifier.fillMaxSize().scrollHeaderSource(gridBlur.takeIf { floatHeader }),
+                modifier = Modifier.fillMaxSize().scrollHeaderSource(gridBlur.takeIf { floatHeader })
+                    .rubberBandOverscroll(gridState),
                 contentPadding = bottomChromePadding(start = 12.dp, end = 12.dp, top = 8.dp + if (floatHeader) topInset + gridHeaderHeight else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1168,14 +1186,14 @@ internal fun BoxScope.ArtworkFloatingButtons(
         onClick = { scope.launch { listState.animateScrollToItem(0) } },
         cover = { ArtworkCard(url = artwork.orEmpty(), modifier = Modifier.fillMaxSize(), cornerRadius = 9.dp, elevation = 0.dp) },
         modifier = Modifier.align(Alignment.TopStart)
-            .statusBarsPadding()
+            .windowInsetsPadding(com.auralis.music.ui.player.playerStatusBarInsets)
             .padding(start = 70.dp, end = 14.dp + trailingButtonsWidth, top = topInset + 12.dp)
     )
     Row(
         Modifier
             .align(Alignment.TopCenter)
             .fillMaxWidth()
-            .statusBarsPadding()
+            .windowInsetsPadding(com.auralis.music.ui.player.playerStatusBarInsets)
             .padding(top = topInset)
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)
             .onGloballyPositioned {

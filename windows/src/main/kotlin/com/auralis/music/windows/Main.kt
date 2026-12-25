@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -21,6 +20,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -66,8 +66,24 @@ private data class ReadyComponents(
     val connect: com.auralis.music.windows.connect.DesktopConnect
 )
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     awaitRestartParent(args)
+    args.firstOrNull { it.startsWith("--data-dir=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.dataDir", it)
+    }
+    args.firstOrNull { it.startsWith("--render-api=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("skiko.renderApi", it)
+    }
+    args.firstOrNull { it.startsWith("--render-quality=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.renderQuality", it)
+    }
+    args.firstOrNull { it.startsWith("--perf-off=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.perfOff", it)
+    }
+    args.firstOrNull { it.startsWith("--perf-out=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }?.let {
+        System.setProperty("auralis.perfOut", it)
+    }
     val syncPilot = System.getProperty("auralis.syncPilot") == "true"
     if (syncPilot) {
         require(System.getProperty("auralis.accountSyncUrl") == "https://auralis-connect-staging.auralis018.workers.dev") {
@@ -94,6 +110,12 @@ fun main(args: Array<String>) {
         System.setProperty("io.netty.handler.ssl.noOpenSsl", "true")
         System.setProperty("io.grpc.netty.shaded.io.netty.transport.noNative", "true")
         System.setProperty("io.netty.transport.noNative", "true")
+    } else if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+        // Default Windows to OpenGL so driver shader caches persist across launches without D3D12 PSO stalls;
+        // Skiko's fallback queue still falls back to DIRECT3D/software if OpenGL initialization fails.
+        if (System.getProperty("skiko.renderApi").isNullOrBlank()) {
+            System.setProperty("skiko.renderApi", "OPENGL")
+        }
     }
     if ("--verify-bundled-runtime" in args) {
         kotlin.system.exitProcess(com.auralis.music.windows.dev.verifyBundledRuntime())
@@ -127,7 +149,9 @@ fun main(args: Array<String>) {
         Log.i(TAG, "Installer step: libVLC plugin cache ready in ${System.currentTimeMillis() - started}ms")
         kotlin.system.exitProcess(0)
     }
-    val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test")
+    val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test") ||
+        args.any { it == "--perf-probe" || it.startsWith("--perf-probe=") } ||
+        !System.getProperty("auralis.perfProbe").isNullOrBlank()
     var singleInstanceLock = if (!allowMultiple) SingleInstanceApp.tryAcquire(dataDir) else null
     if (!allowMultiple && singleInstanceLock == null) {
         Log.i(TAG, "Another instance of Auralis may be running. Attempting to focus existing window...")
@@ -159,8 +183,13 @@ fun main(args: Array<String>) {
     val launchStarted = System.currentTimeMillis()
     val traceLayout = java.io.File(dataDir, "trace-frames").isFile || java.io.File(dataDir, "trace-resize").isFile
     com.auralis.music.windows.dev.FrameLog.enabled = traceLayout
+    com.auralis.music.windows.dev.PerformanceProfiler.init(args, dataDir, launchStarted)
     com.auralis.music.windows.dev.StartupSampler.startIfRequested(dataDir)
-    com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
+    val runningPerfProbe = args.any { it == "--perf-probe" || it.startsWith("--perf-probe=") } ||
+        !System.getProperty("auralis.perfProbe").isNullOrBlank()
+    if (!runningPerfProbe || java.lang.Boolean.getBoolean("auralis.allowCdsBuild")) {
+        com.auralis.music.windows.dev.ClassArchive.maintainIfPackaged()
+    }
     Log.i(TAG, "Starting Auralis for ${if (isMacPlatform) "macOS" else "Windows"} ${System.getProperty("jpackage.app-version") ?: "(dev)"}, args=${args.toList()}")
 
     // Load the icon before initializing the repositories.
@@ -171,6 +200,10 @@ fun main(args: Array<String>) {
 
     // Launch heavy I/O concurrently on background thread pool
     val initScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    initScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        DesktopGlassPrograms.prepare()
+        com.auralis.music.windows.library.prepareOptionsIcons()
+    }
     initScope.launch {
         refreshPackagedWindowsIcon()
         if (!dev && !syncPilot && !allowMultiple) {
@@ -335,7 +368,7 @@ fun main(args: Array<String>) {
         }
         val together = com.auralis.music.windows.together.DesktopTogether(pb, com.auralis.music.windows.together.FirestoreRest.fromResource(), recorderScope)
         together.searchSongs = sRepo::searchSongs
-        val listenRecorder = pb?.let { com.auralis.music.windows.history.DesktopListenRecorder(it, stats, privacyState, recorderScope) }
+        val listenRecorder = pb?.let { com.auralis.music.windows.history.DesktopListenRecorder(it, stats, privacyState, recorderScope, hist) }
         if (pb != null) {
             val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
             appScope.launch {
@@ -358,16 +391,6 @@ fun main(args: Array<String>) {
                     if (desktopPrefs.text("shuffleSourceOrder") != order) desktopPrefs.set("shuffleSourceOrder", order)
                 }
             }
-            appScope.launch {
-                com.auralis.music.windows.history.establishedHistoryPlays(
-                    pb.queue, pb.state, pb.session, pb.establishedTrackId
-                ).collect { (_, track) ->
-                    if (!stores.privacy.settingsFlow.first().pauseListenHistory) {
-                        hist.addToHistory(track)
-                        hist.recordPlay(track)
-                    }
-                }
-            }
         }
         val discord = com.auralis.music.windows.discord.WindowsDiscordPresence(pb, stores.discord, sRepo)
         val homePlatform = com.auralis.music.desktop.home.DesktopHomePlatform(java.io.File(dataDir, "home"), stats)
@@ -383,6 +406,7 @@ fun main(args: Array<String>) {
     }
 
     val selfTest = SelfTest.fromArgs(args, dataDir)
+    val perfProbe = com.auralis.music.windows.dev.PerfProbe.fromArgs(args, dataDir)
     var shortcutHandler: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null
 
     CaptureFrameEcho.installForAllWindows()
@@ -443,6 +467,7 @@ fun main(args: Array<String>) {
             mutableStateOf(isMac && savedWindowState.placement == WindowPlacement.Fullscreen && !launchMinimized)
         }
         var playerFullscreen by remember { mutableStateOf(false) }
+        var playerOverlayOpen by remember { mutableStateOf(false) }
         var nativeFrame by remember { mutableStateOf<NativeWindowFrame?>(null) }
         var previousGeometry by remember { mutableStateOf<FullscreenRestore?>(null) }
         var macPreviousPlacement by remember { mutableStateOf<WindowPlacement?>(null) }
@@ -564,7 +589,10 @@ fun main(args: Array<String>) {
         LaunchedEffect(windowVisible, windowState.isMinimized, immersive.trigger == null) {
             if ((windowVisible && !windowState.isMinimized) || immersive.trigger != null) return@LaunchedEffect
             kotlinx.coroutines.delay(15_000)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.auralis.music.windows.settings.DesktopCaches.trimBackgroundArtwork()
+                com.auralis.music.windows.media.WorkingSetTrim.trim()
+            }
         }
         // Covered entirely by the foreground window, the artwork auras stop (see WindowOcclusion).
         LaunchedEffect(Unit) {
@@ -597,7 +625,10 @@ fun main(args: Array<String>) {
                     now - inactiveSince >= 60_000L) {
                     trimmedThisStretch = true
                     // No full GC here: the window is still on screen (lyrics may be animating).
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim(collect = false) }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.auralis.music.windows.settings.DesktopCaches.trimBackgroundArtwork()
+                        com.auralis.music.windows.media.WorkingSetTrim.trim(collect = false)
+                    }
                 }
             }
         }
@@ -670,6 +701,7 @@ fun main(args: Array<String>) {
 
         val closeApp: () -> Unit = {
             ExitGuard.arm()
+            runCatching { com.auralis.music.windows.dev.PerformanceProfiler.writeReport() }
             runCatching { flushWindowState() }
             runCatching { systemTray?.close() }
             runCatching { composeWindow?.isVisible = false }
@@ -716,10 +748,13 @@ fun main(args: Array<String>) {
                 kotlin.system.exitProcess(0)
             }
         }
+        val hideToTray: () -> Unit = {
+            runCatching { flushWindowState() }
+            windowVisible = false
+        }
         val requestClose: () -> Unit = {
             if (isMac || com.auralis.music.windows.media.shouldCloseToTray(systemSettings.closeToTray, systemTray?.available == true)) {
-                runCatching { flushWindowState() }
-                windowVisible = false
+                hideToTray()
             } else closeApp()
         }
         val restartApp: () -> Unit = {
@@ -734,9 +769,9 @@ fun main(args: Array<String>) {
         }
         // "Restart to update" closes through the same orderly shutdown; its helper reopens Auralis.
         SideEffect { com.auralis.music.windows.update.DesktopUpdater.closeApp = closeApp }
-        // Update checks start once the app is up (off the UI thread, after a short delay of their own).
+        // Check for an update off the UI thread as soon as the app is up.
         LaunchedEffect(components != null) {
-            if (components != null && selfTest == null && !syncPilot) com.auralis.music.windows.update.DesktopUpdater.start()
+            if (components != null && selfTest == null && perfProbe == null && !syncPilot) com.auralis.music.windows.update.DesktopUpdater.start()
         }
 
         // macOS Dock click (reopen) and Application Menu (Preferences, About, Quit) handling
@@ -785,12 +820,21 @@ fun main(args: Array<String>) {
         }
 
         // Install system tray at application scope so it stays present even when the window is hidden/minimized to tray
-        DisposableEffect(systemSettings.closeToTray || systemSettings.songNotifications) {
+        val trayScope = rememberCoroutineScope()
+        val trayReducedMotion = com.auralis.music.ui.theme.rememberReducedMotion()
+        val trayPlayback = remember(components, trayReducedMotion) {
+            components?.let { ready -> ready.playback?.let { player ->
+                com.auralis.music.windows.media.TrayPlayback(player, ready.library, trayScope, trayReducedMotion)
+            } }
+        }
+        DisposableEffect(systemSettings.closeToTray || systemSettings.songNotifications, trayPlayback) {
             val tray = if (systemSettings.closeToTray || systemSettings.songNotifications)
-                com.auralis.music.windows.media.DesktopSystemTray(openWindow, closeApp, onRestart = restartApp).also { it.install() } else null
+                com.auralis.music.windows.media.DesktopSystemTray(openWindow, closeApp, onRestart = restartApp,
+                    onHide = hideToTray, playback = trayPlayback).also { it.install() } else null
             systemTray = tray
             onDispose { tray?.close(); if (systemTray === tray) systemTray = null }
         }
+        LaunchedEffect(systemTray) { systemTray?.observePlayback() }
 
         // Continuously poll for restore requests at application scope so double-clicking the shortcut
         // or clicking the app icon restores the window even when minimized to the tray
@@ -824,16 +868,21 @@ fun main(args: Array<String>) {
             }
         }
 
+        val windowShortcuts = remember { WindowShortcutRouter() }
         Window(
-            onPreviewKeyEvent = {
-                if (embeddedImmersiveNow) false
-                else if (it.key == androidx.compose.ui.input.key.Key.F11 && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
-                    setPlayerFullscreen(!playerFullscreen); true
-                } else shortcutHandler?.invoke(it) ?: false
+            onPreviewKeyEvent = { event ->
+                windowShortcuts.preview(event) {
+                    if (embeddedImmersiveNow) false
+                    else if (it.key == androidx.compose.ui.input.key.Key.F11 && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                        setPlayerFullscreen(!playerFullscreen)
+                        true
+                    } else shortcutHandler?.invoke(it) ?: false
+                }
             },
             onCloseRequest = requestClose,
             visible = windowVisible,
-            undecorated = !isMac,
+            decoration = if (isMac) WindowDecoration.SystemDefault else
+                borderlessDecoration(windowState.placement, playerFullscreen || embeddedCoverActive),
             title = windowTitle,
             icon = icon,
             state = windowState
@@ -848,6 +897,17 @@ fun main(args: Array<String>) {
             LaunchedEffect(Unit) {
                 kotlinx.coroutines.delay(8_000)
                 startupCloaked = false
+                if (perfProbe != null) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = false
+                    java.awt.EventQueue.invokeLater {
+                        runCatching {
+                            window.isAlwaysOnTop = true
+                            window.toFront()
+                            window.requestFocus()
+                            window.isAlwaysOnTop = false
+                        }
+                    }
+                }
             }
             // Created at full size (see startMaximizedOn): once Windows has maximized it, its restore
             // bounds go back to the saved restored size and position.
@@ -863,12 +923,16 @@ fun main(args: Array<String>) {
                 }
             }
             // Revealed, the whole app (title bar too) eases in from slightly small and transparent.
-            // It starts only once frames come smoothly (see appSettled), so the motion itself is smooth.
             val openReveal = remember { androidx.compose.animation.core.Animatable(if (startupCloaked) 0f else 1f) }
             LaunchedEffect(startupCloaked) {
                 if (startupCloaked || openReveal.value >= 1f) return@LaunchedEffect
-                withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
-                openReveal.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                com.auralis.music.windows.dev.PerformanceProfiler.beginSpan("startup_reveal")
+                try {
+                    withFrameNanos { } // the uncloaked window's first frame shows the start of the motion
+                    openReveal.animateTo(1f, androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                } finally {
+                    com.auralis.music.windows.dev.PerformanceProfiler.endSpan("startup_reveal")
+                }
             }
             LaunchedEffect(embeddedImmersive) {
                 if (embeddedImmersive) {
@@ -1013,6 +1077,11 @@ fun main(args: Array<String>) {
                 // Before Compose paints its first frame the window shows its native background:
                 // make that the loading frame's colour rather than whatever was behind it.
                 java.awt.Color(0x0F, 0x0E, 0x13).let { window.background = it; window.contentPane.background = it }
+                // Keep the Direct3D child surface smaller than the monitor even when
+                // the borderless window covers it, so Windows composites the frame.
+                if (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) {
+                    window.rootPane.border = javax.swing.BorderFactory.createMatteBorder(0, 0, 1, 0, window.background)
+                }
                 window.minimumSize = java.awt.Dimension(minWindowWidth(isMac).toInt(), minWindowHeight(isMac).toInt())
                 singleInstanceLock?.recordWindowHandle(window.windowHandle)
                 val frame = if (!isMac) {
@@ -1027,6 +1096,9 @@ fun main(args: Array<String>) {
                 java.awt.EventQueue.invokeLater {
                     Log.i(TAG, "Rendering with ${runCatching { window.renderApi }.getOrNull()}")
                     com.auralis.music.windows.dev.installRenderTiming(window, dataDir)
+                    com.auralis.music.windows.AdaptiveRenderQuality.attachWindow(window)
+                    com.auralis.music.windows.TransitionGpuCacheHost.attachWindow(window)
+                    com.auralis.music.windows.dev.PerformanceProfiler.attachWindow(window, window.windowHandle)
                 }
                 window.addComponentListener(object : java.awt.event.ComponentAdapter() {
                     override fun componentResized(e: java.awt.event.ComponentEvent) {
@@ -1044,6 +1116,9 @@ fun main(args: Array<String>) {
                 window.addWindowFocusListener(object : java.awt.event.WindowAdapter() {
                     override fun windowGainedFocus(e: java.awt.event.WindowEvent) =
                         com.auralis.music.windows.update.DesktopUpdater.onWindowFocused()
+
+                    override fun windowLostFocus(e: java.awt.event.WindowEvent) =
+                        windowShortcuts.clearPressedKeys()
                 })
                 window.addWindowStateListener { e ->
                     val iconified = java.awt.Frame.ICONIFIED
@@ -1111,32 +1186,27 @@ fun main(args: Array<String>) {
                 }
             }
             val ready = components
-            // The app's first frames are slow (cold code, images, shaders): a fade over them stuttered
-            // as a half-transparent ghost. It draws them under an opaque cover below its title bar and
-            // is revealed once frames come smoothly, so the switch is one clean step.
-            var appSettled by remember { mutableStateOf(false) }
+            // Reveal after the first completed layout. Waiting for a long streak of fast frames
+            // can hide a usable window for seconds while artwork and library data arrive.
             LaunchedEffect(ready != null) {
                 if (ready == null) return@LaunchedEffect
-                val first = withFrameNanos { it }
+                com.auralis.music.windows.dev.PerformanceProfiler.mark("compose_ready")
+                withFrameNanos { }
                 Log.i(TAG, "UI shown ${System.currentTimeMillis() - launchStarted}ms after launch")
-                // Settled = every frame under 25ms for 350ms straight (3s ceiling). Four quick frames
-                // weren't enough: late covers and data kept making 60-76ms frames right after, and the
-                // reveal animation stuttered through them (recording + trace-frames, 2026-11-27).
-                var last = first
-                var smoothSince = first
-                while (last - smoothSince < 350_000_000L && last - first < 3_000_000_000L) {
-                    val now = withFrameNanos { it }
-                    if (now - last >= 25_000_000L) smoothSince = now
-                    last = now
-                }
-                Log.i(TAG, "UI settled ${System.currentTimeMillis() - launchStarted}ms after launch")
-                appSettled = true
+                com.auralis.music.windows.dev.PerformanceProfiler.mark("ui_shown")
+                withFrameNanos { }
                 startupCloaked = false
-            }
-            val coverAlpha = androidx.compose.animation.core.animateFloatAsState(if (appSettled) 0f else 1f,
-                androidx.compose.animation.core.tween(160), label = "startupCover")
-            val showStartupCover by remember(coverAlpha) {
-                androidx.compose.runtime.derivedStateOf { coverAlpha.value > 0f }
+                if (perfProbe != null) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = false
+                    java.awt.EventQueue.invokeLater {
+                        runCatching {
+                            window.isAlwaysOnTop = true
+                            window.toFront()
+                            window.requestFocus()
+                            window.isAlwaysOnTop = false
+                        }
+                    }
+                }
             }
             if (ready != null) Box(Modifier.fillMaxSize().background(Color(0xFF0F0E13))
                 .then(if (traceLayout) Modifier.layout { measurable, constraints ->
@@ -1171,7 +1241,9 @@ fun main(args: Array<String>) {
                 }) {
                 CompositionLocalProvider(
                     com.auralis.music.ui.player.LocalPlaybackVisualsActive provides
-                        (windowVisible && !windowState.isMinimized && !embeddedCoverActive && immersive.trigger == null)
+                        (windowVisible && !windowState.isMinimized && !embeddedCoverActive && immersive.trigger == null),
+                    com.auralis.music.ui.player.LocalWindowCovered provides
+                        com.auralis.music.windows.media.WindowOcclusion.covered.value
                 ) {
                 AuralisDesktopApp(
                     searchRepository = ready.searchRepository,
@@ -1191,12 +1263,23 @@ fun main(args: Array<String>) {
                         ready.playback?.release()
                         kotlin.system.exitProcess(if (passed) 0 else 1)
                     },
+                    perfProbe = perfProbe,
+                    windowReadyForProbe = !startupCloaked && openReveal.value >= 1f,
+                    onPerfProbeDone = {
+                        singleInstanceLock?.close()
+                        ready.listenRecorder?.close()
+                        ready.playback?.release()
+                        kotlin.system.exitProcess(0)
+                    },
                     discordControl = ready.discord,
                     listeningStats = ready.listeningStats,
                     together = ready.together,
                     account = ready.account,
                     playerFullscreen = playerFullscreen,
-                    onPlayerFullscreen = ::setPlayerFullscreen,
+                    onPlayerFullscreen = { open ->
+                        playerOverlayOpen = open
+                        setPlayerFullscreen(open)
+                    },
                     onCloseWindow = requestClose,
                     onMinimizeWindow = { nativeFrame?.minimize() ?: run { windowState.isMinimized = true } },
                     openSettingsTrigger = settingsRequestTrigger,
@@ -1218,7 +1301,7 @@ fun main(args: Array<String>) {
                     immersiveBrowse = immersive.browseRequest,
                     onImmersiveBrowseHandled = { immersive.browseRequest = null },
                     titleBar = { actions ->
-                        if (!playerFullscreen) {
+                        if (!playerFullscreen || playerOverlayOpen) {
                             ChromeTitleBar(actions)
                         }
                     }
@@ -1230,10 +1313,6 @@ fun main(args: Array<String>) {
                     val a = 1f - openReveal.value
                     if (a > 0f) drawRect(Color(0xFF0F0E13), alpha = a)
                 })
-                if (showStartupCover) Box(Modifier.fillMaxSize().padding(top = TITLE_BAR_HEIGHT)
-                    .graphicsLayer { alpha = coverAlpha.value }.background(Color(0xFF0F0E13))
-                    // Clicks don't reach controls that aren't visible yet.
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
                 androidx.compose.animation.AnimatedVisibility(
                     visible = embeddedCoverActive,
                     enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
@@ -1290,6 +1369,13 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+// Compose installs its own resize handles independently of native hit testing.
+// Borderless player and immersive modes can still report Floating.
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun borderlessDecoration(placement: WindowPlacement, fullscreen: Boolean): WindowDecoration =
+    if (placement == WindowPlacement.Floating && !fullscreen) WindowDecoration.Undecorated()
+    else WindowDecoration.Undecorated(0.dp)
 
 /** The app tile drawn for each small size (bolder knot, less padding), then the full artwork. */
 private fun appIconImages(): List<java.awt.Image>? = runCatching {

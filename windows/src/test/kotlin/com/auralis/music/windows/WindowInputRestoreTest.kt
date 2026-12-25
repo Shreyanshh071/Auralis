@@ -3,6 +3,8 @@ package com.auralis.music.windows
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
+import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowEvent
 import javax.swing.JFrame
 import javax.swing.JPanel
@@ -11,6 +13,38 @@ import org.jetbrains.skiko.SkiaLayer
 import kotlin.test.*
 
 class WindowInputRestoreTest {
+    @Test fun firstWheelRestoresInputBeforeDeliveryAndPreservesPreciseDelta() = SwingUtilities.invokeAndWait {
+        val received = mutableListOf<Double>()
+        var requested = false
+        val surface = object : SkiaLayer() {
+            override fun requestFocus() { requested = true }
+        }
+        surface.isFocusable = true
+        val frame = JFrame().apply {
+            size = Dimension(400, 300)
+            contentPane.add(surface)
+        }
+        val restore = installWindowInputRestore(frame)
+        try {
+            surface.addMouseWheelListener {
+                assertTrue(requested)
+                received.add(it.preciseWheelRotation)
+            }
+            // Send the wheel before the queued activation work or a physical mouse move.
+            frame.dispatchEvent(WindowEvent(frame, WindowEvent.WINDOW_ACTIVATED))
+            // SkiaLayer delegates its listeners to the native AWT canvas.
+            val canvas = surface.components.filterIsInstance<java.awt.Canvas>().single()
+            canvas.dispatchEvent(MouseWheelEvent(canvas, MouseEvent.MOUSE_WHEEL,
+                System.currentTimeMillis(), 0, 25, 25, 25, 25, 0, false,
+                MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 0, .375))
+            assertEquals(listOf(.375), received)
+        } finally {
+            restore.close()
+            frame.dispose()
+            surface.dispose()
+        }
+    }
+
     @Test fun findsComposeSurfacePastUnrelatedFirstChild() = SwingUtilities.invokeAndWait {
         val root = JPanel()
         root.add(JPanel().apply { add(JPanel()) })

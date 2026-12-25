@@ -9,8 +9,8 @@ Spicy Lyrics v1 endpoint with its Spotify ID. Playback IDs are never changed.
 Official locally configured builds include Auralis's **publishable** native-client
 key, so users do not need to enter a key on either platform. The no-Origin-header
 option must be enabled on this application key. Server secret keys are never
-bundled. Android does not expose a key field in settings. Windows retains an
-optional personal override; leaving it blank selects the included application key.
+bundled. Android and Windows use the included application key. Android removes
+any old personal Spicy key the next time it opens content settings storage.
 Application and per-IP API limits still apply.
 
 Enable Spicy Lyrics in the provider switches. Reopen lyrics or use the Android
@@ -59,9 +59,8 @@ Expired Spicy rows are rejected on read and purged at startup and periodically
 while the repository is alive. Holding a line to select and share it works for
 Spicy API responses on Android, as it does for every other provider.
 
-Without a valid included or personal publishable key the provider is omitted from
-automatic requests and the picker. Personal overrides stay in local content
-settings. Normal provider switches still apply.
+Without a valid bundled publishable key, the provider is omitted from automatic
+requests and the picker. Normal provider switches still apply.
 
 Spotify metadata lookup uses Auralis's existing Spotify session/token resolver.
 For a known Spotify recording ID, Windows first reads the track's public embed

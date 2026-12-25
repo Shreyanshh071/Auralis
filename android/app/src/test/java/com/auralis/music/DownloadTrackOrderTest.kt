@@ -3,11 +3,20 @@ package com.auralis.music
 import com.auralis.music.data.download.DownloadTrackOrder
 import com.auralis.music.domain.library.PlaylistManager
 import com.auralis.music.domain.model.Track
+import com.auralis.music.ui.library.PlaylistSortOption
+import com.auralis.music.ui.library.sortedPlaylistTracks
 import org.junit.Assert.*
 import org.junit.Test
 
 class DownloadTrackOrderTest {
     private val tracks = listOf("a", "b", "c").map { Track(id = it, title = it) }
+
+    @Test fun playlistDownloadUsesTheSelectedOrderWithoutMutatingThePlaylist() {
+        val source = listOf(tracks[1], tracks[2], tracks[0])
+        assertEquals(tracks, sortedPlaylistTracks(source, PlaylistSortOption.ALPHABETICAL))
+        assertEquals(listOf("a", "c", "b"), sortedPlaylistTracks(source, PlaylistSortOption.NEWEST).map { it.id })
+        assertEquals(listOf("b", "c", "a"), sortedPlaylistTracks(source, PlaylistSortOption.CUSTOM).map { it.id })
+    }
 
     @Test fun `download folders support reordering while other smart collections stay protected`() {
         assertTrue(DownloadTrackOrder.supports("smart_downloaded_all"))

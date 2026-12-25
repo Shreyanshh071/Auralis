@@ -1,5 +1,6 @@
 package com.auralis.music.ui.screens
 
+import com.auralis.music.ui.components.DesktopAlertDialog
 import com.auralis.music.ui.components.Switch
 
 import com.auralis.music.ui.i18n.Strings
@@ -82,7 +83,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.ViewCompact
 import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import com.auralis.music.ui.components.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -761,7 +761,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.MINI_PLAYER_SENSITIVITY -> {
             var tempSensitivity by remember { mutableStateOf(settings.miniPlayerSwipeSensitivity.toFloat()) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.mini_player_swipe_sensitivity), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -826,7 +826,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.LYRICS_TEXT_SIZE -> {
             var tempSize by remember { mutableFloatStateOf(settings.lyricsTextSize) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.lyrics_text_size), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -869,7 +869,7 @@ fun AppearanceScreen(
         }
         AppearanceDialogType.LYRICS_LINE_SPACING -> {
             var tempSpacing by remember { mutableFloatStateOf(settings.lyricsLineSpacing) }
-            AlertDialog(
+            DesktopAlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = { Text(str(Strings.lyrics_line_spacing), fontWeight = FontWeight.Bold, color = onBackground) },
@@ -1161,7 +1161,7 @@ private fun AppearanceOptionsDialog(
     val surfaceColor = MaterialTheme.dynamicSurface
     val onSurface = MaterialTheme.colorScheme.onSurface
 
-    AlertDialog(
+    DesktopAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = surfaceColor,
         title = {
@@ -1218,6 +1218,24 @@ fun PlayerSliderStyleChooserDialog(
     onDismiss: () -> Unit,
     containerColor: Color = MaterialTheme.dynamicSurface
 ) {
+    // Wide sheet-like dialog (16dp side margins) with large outlined tiles, each showing the
+    // real, live-animating seekbar so the preview is exactly what the player will draw.
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        com.auralis.music.ui.components.DesktopModalEffect()
+        PlayerSliderStyleChoices(selectedStyle, onSelect, onDismiss, containerColor)
+    }
+}
+
+@Composable
+fun PlayerSliderStyleChoices(
+    selectedStyle: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+    containerColor: Color
+) {
     val haptics = com.auralis.music.ui.components.rememberViewHaptics()
     val normalizedSelected = when (selectedStyle) {
         "Squiggly Waveform", "Squiggly" -> "Squiggly"
@@ -1231,49 +1249,42 @@ fun PlayerSliderStyleChooserDialog(
         listOf("Slim", "Squiggly")
     )
 
-    // Wide sheet-like dialog (16dp side margins) with large outlined tiles, each showing the
-    // real, live-animating seekbar so the preview is exactly what the player will draw.
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    Column(
+        modifier = Modifier
+            .widthIn(max = 560.dp).fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(containerColor)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 560.dp).fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(containerColor)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            styles.forEach { rowStyles ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    rowStyles.forEach { style ->
-                        SliderStylePreviewCard(
-                            style = style,
-                            isSelected = style.equals(normalizedSelected, ignoreCase = true),
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                haptics.tick()
-                                onSelect(style)
-                                onDismiss()
-                            }
-                        )
-                    }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = str(Strings.cancel),
-                        color = MaterialTheme.dynamicPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
+        styles.forEach { rowStyles ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rowStyles.forEach { style ->
+                    SliderStylePreviewCard(
+                        style = style,
+                        isSelected = style.equals(normalizedSelected, ignoreCase = true),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.tick()
+                            onSelect(style)
+                            onDismiss()
+                        }
                     )
                 }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = str(Strings.cancel),
+                    color = MaterialTheme.dynamicPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
             }
         }
     }

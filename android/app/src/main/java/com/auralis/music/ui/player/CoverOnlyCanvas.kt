@@ -60,6 +60,16 @@ internal object CoverOnlyCanvas {
      */
     suspend fun check(context: android.content.Context, spotifyId: String, video: String, fallbackArtwork: String?): Boolean? {
         verdicts[spotifyId]?.let { return it }
+        val disk = context.getSharedPreferences("canvas_verification_v1", android.content.Context.MODE_PRIVATE)
+        val saved = disk.getString(spotifyId, null)
+        if (saved != null) {
+            val time = saved.substringAfter(':').toLongOrNull()
+            val value = saved.substringBefore(':').toBooleanStrictOrNull()
+            if (time != null && value != null && System.currentTimeMillis() - time in 0L..604_800_000L) {
+                verdicts[spotifyId] = value
+                return value
+            }
+        }
         val verdict: Boolean? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val art = spotifyArt(spotifyId) ?: fallbackArtwork?.takeIf { it.isNotBlank() }
@@ -95,7 +105,10 @@ internal object CoverOnlyCanvas {
                 null
             }
         }
-        verdict?.let { verdicts[spotifyId] = it }
+        verdict?.let {
+            verdicts[spotifyId] = it
+            disk.edit().putString(spotifyId, "$it:${System.currentTimeMillis()}").apply()
+        }
         return verdict
     }
 

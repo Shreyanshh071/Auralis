@@ -7,10 +7,6 @@ import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,11 +19,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -312,7 +310,8 @@ fun GlassContextMenu(
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
-    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val motion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
+    val blurSupported = motion.blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // Where the dialog's full-screen root sits on screen, and its size. The dialog window's first
     // layout is at the default dialog size, before it stretches to full screen; animating then
@@ -324,7 +323,7 @@ fun GlassContextMenu(
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            progress.animateTo(0f, motion.control())
             after()
             onDismiss()
         }
@@ -344,7 +343,7 @@ fun GlassContextMenu(
             last = now
         }
         if (!closing) {
-            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+            progress.animateTo(1f, motion.travel(.001f))
         }
     }
 
@@ -352,8 +351,9 @@ fun GlassContextMenu(
     if (blurSupported) {
         val maxBlurPx = with(density) { 26.dp.toPx() }
         LaunchedEffect(pageView) {
-            snapshotFlow { progress.value.coerceIn(0f, 1f) }.collect { p ->
-                val radius = maxBlurPx * p
+            // Only recreate the window effect when the visible radius changes.
+            snapshotFlow { (progress.value.coerceIn(0f, 1f) * 16).toInt() }.collect { step ->
+                val radius = maxBlurPx * step / 16f
                 pageView.setRenderEffect(
                     if (radius < 0.5f) null
                     else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
@@ -416,6 +416,9 @@ fun GlassContextMenu(
             val marginPx = with(density) { 12.dp.toPx() }
             val gapPx = with(density) { 10.dp.toPx() }
             val cardPadPx = with(density) { 6.dp.toPx() }
+            val systemBars = WindowInsets.systemBars
+            val topInsetPx = systemBars.getTop(density).toFloat()
+            val bottomInsetPx = systemBars.getBottom(density).toFloat()
             val menuShape = RoundedCornerShape(22.dp)
             val liftedCardShape = RoundedCornerShape(22.dp)
             val snapshotCornerPx = with(density) { 16.dp.toPx() }
@@ -549,20 +552,23 @@ fun GlassContextMenu(
                 val screenW = constraints.maxWidth.toFloat()
                 val screenH = constraints.maxHeight.toFloat()
                 val edge = marginPx * 3
-                // The card stays in its row; one cut by the screen's side edge slides sideways
-                // just far enough to be fully on screen.
+                val topSafe = maxOf(edge, topInsetPx + marginPx)
+                val bottomSafe = maxOf(edge, bottomInsetPx + marginPx)
+                // A card cut by any screen edge (side, status bar, or bottom) slides just far
+                // enough into the safe frame to be fully visible.
                 val homeX = itemRect.left - cardPadPx
                 val homeY = itemRect.top - cardPadPx
                 val cardX = if (cardW + marginPx * 2 <= screenW) homeX.coerceIn(marginPx, screenW - cardW - marginPx) else homeX
-                val cardY = homeY
-                val below = screenH - (cardY + cardH + gapPx) - edge
-                val above = cardY - gapPx - edge
+                val maxCardY = (screenH - cardH - bottomSafe).coerceAtLeast(topSafe)
+                val cardY = if (cardH + topSafe + bottomSafe <= screenH) homeY.coerceIn(topSafe, maxCardY) else homeY
+                val below = screenH - (cardY + cardH + gapPx) - bottomSafe
+                val above = cardY - gapPx - topSafe
                 val placeBelow = below >= above
                 val room = (if (placeBelow) below else above).roundToInt().coerceAtLeast(0)
                 val menu = measurables[1].measure(
                     constraints.copy(minWidth = 0, minHeight = 0, maxHeight = room.coerceAtLeast(1))
                 )
-                cardShift = Offset(cardX - homeX, 0f)
+                cardShift = Offset(cardX - homeX, cardY - homeY)
                 val cardLeft = cardX + cardPadPx
                 val menuX = cardLeft.coerceIn(marginPx, (screenW - menu.width - marginPx).coerceAtLeast(marginPx))
                 val menuY = if (placeBelow) cardY + cardH + gapPx else cardY - gapPx - menu.height

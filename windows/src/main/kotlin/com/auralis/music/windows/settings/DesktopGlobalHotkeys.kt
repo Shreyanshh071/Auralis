@@ -1,6 +1,7 @@
 package com.auralis.music.windows.settings
 
 import com.auralis.music.desktop.playback.DesktopPlaybackController
+import com.auralis.music.ui.components.DesktopModalInput
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinUser
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,28 +39,35 @@ internal class DesktopGlobalHotkeys(private val playback: DesktopPlaybackControl
     @Volatile private var active = true
     private val thread = if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) Thread({
         val user = User32.INSTANCE
-        var revision = ""
+        var revision: Pair<String, Boolean>? = null
         val registered = mutableSetOf<Int>()
         val message = WinUser.MSG()
         try {
             while (active) {
                 val prefs = DesktopPreferences.store
-                val next = prefs.changes.value.toString()
+                val modal = DesktopModalInput.top != null || hasFocusedNativeDialog()
+                val next = prefs.changes.value.toString() to modal
                 if (next != revision) {
                     registered.forEach { user.UnregisterHotKey(null, it) }; registered.clear()
-                    val errors = mutableMapOf<String, String>()
-                    if (prefs.bool("hotkeysEnabled")) hotkeyActions.forEachIndexed { index, action ->
-                        val combo = prefs.text("hotkey.${action.id}", action.default)
-                        if (combo.isNotBlank()) runCatching {
-                            val (mods, key) = parseHotkey(combo)
-                            check(user.RegisterHotKey(null, index + 1, mods, key)) { "Shortcut is already used by the system or another app." }
-                            registered += index + 1
-                        }.onFailure { errors[action.id] = it.message ?: "Couldn't register shortcut." }
+                    if (!modal) {
+                        val errors = mutableMapOf<String, String>()
+                        if (prefs.bool("hotkeysEnabled")) hotkeyActions.forEachIndexed { index, action ->
+                            val combo = prefs.text("hotkey.${action.id}", action.default)
+                            if (combo.isNotBlank()) runCatching {
+                                val (mods, key) = parseHotkey(combo)
+                                check(user.RegisterHotKey(null, index + 1, mods, key)) { "Shortcut is already used by the system or another app." }
+                                registered += index + 1
+                            }.onFailure { errors[action.id] = it.message ?: "Couldn't register shortcut." }
+                        }
+                        mutableErrors.value = errors
                     }
-                    mutableErrors.value = errors; revision = next
+                    revision = next
                 }
                 while (user.PeekMessage(message, null, 0, 0, 1)) {
-                    if (message.message == 0x0312) hotkeyActions.getOrNull(message.wParam.toInt() - 1)?.let { action ->
+                    val id = message.wParam.toInt()
+                    if (message.message == 0x0312 && id in registered &&
+                        DesktopModalInput.top == null && !hasFocusedNativeDialog()
+                    ) hotkeyActions.getOrNull(id - 1)?.let { action ->
                         when (action.id) {
                             "play_pause" -> playback?.togglePlayPause(); "next_track" -> playback?.next(); "prev_track" -> playback?.previous()
                             "seek_forward" -> playback?.let { it.seekTo(it.positionMs.value + 5000) }
@@ -68,7 +76,9 @@ internal class DesktopGlobalHotkeys(private val playback: DesktopPlaybackControl
                             "volume_up" -> playback?.let { it.setVolume((it.volume.value + .05f).coerceAtMost(1f)) }
                             "volume_down" -> playback?.let { it.setVolume((it.volume.value - .05f).coerceAtLeast(0f)) }
                             "mute" -> playback?.toggleMute()
-                            "show_app" -> java.awt.EventQueue.invokeLater(show)
+                            "show_app" -> java.awt.EventQueue.invokeLater {
+                                if (DesktopModalInput.top == null && !hasFocusedNativeDialog()) show()
+                            }
                         }
                     }
                 }
@@ -78,3 +88,6 @@ internal class DesktopGlobalHotkeys(private val playback: DesktopPlaybackControl
     }, "auralis-global-hotkeys").apply { isDaemon = true; start() } else null
     override fun close() { active = false; thread?.join(500) }
 }
+
+private fun hasFocusedNativeDialog(): Boolean =
+    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusedWindow is java.awt.Dialog

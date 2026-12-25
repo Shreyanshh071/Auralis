@@ -1,8 +1,11 @@
 package com.auralis.music.ui.history
 
+import com.auralis.music.ui.player.playerStatusBarInsets
 import com.auralis.music.ui.glass.ScrollHeaderBlur
 import com.auralis.music.ui.glass.rememberScrollHeaderBlur
 import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.components.rubberBandOverscroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import com.auralis.music.R
 import com.auralis.music.ui.i18n.str
@@ -10,6 +13,7 @@ import com.auralis.music.ui.i18n.str
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -154,7 +157,7 @@ fun HistorySheet(
         modifier = modifier.fillMaxSize().background(pageBackground),
         glowWithoutGlass = true
     ) {
-    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(playerStatusBarInsets)) {
         val headerBlur = rememberScrollHeaderBlur()
         if (history.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(top = HistoryBarHeight)) {
@@ -199,9 +202,12 @@ fun HistorySheet(
         } else {
             val currentTrackFp = remember(currentTrack) { currentTrack?.let { TrackDeduplicator.getSongFingerprint(it) } }
             val days = remember(history) { history.groupBy { startOfDay(it.playedAt) }.toList() }
+            val historyScroll = rememberLazyListState()
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur),
+                state = historyScroll,
+                modifier = Modifier.fillMaxSize().layerBackdrop(listBackdrop).scrollHeaderSource(headerBlur)
+                    .rubberBandOverscroll(historyScroll),
                 contentPadding = bottomChromePadding(start = 16.dp, end = 16.dp, top = HistoryBarHeight + 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {

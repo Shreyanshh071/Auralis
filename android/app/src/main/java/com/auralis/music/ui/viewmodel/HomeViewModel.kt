@@ -172,13 +172,19 @@ class HomeViewModel(
     private val audioPlayer: com.auralis.music.data.service.AuralisAudioPlayer? = null,
     private val isOnline: StateFlow<Boolean> = com.auralis.music.data.network.ConnectivityMonitor.isOnline,
     private val listeningTimes: Flow<Map<String, Long>>? = null,
-    private val speedDialListens: Flow<List<SpeedDialListen>>? = null
+    private val speedDialListens: Flow<List<SpeedDialListen>>? = null,
+    private val requiresArtistPicker: Boolean = true
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     private val cachedHomeReady = kotlinx.coroutines.CompletableDeferred<Unit>()
     private val _initialContentReady = MutableStateFlow(false)
     val initialContentReady: StateFlow<Boolean> = _initialContentReady.asStateFlow()
+    // TV has its own guest/sign-in flow and never opens the phone artist picker.
+    private val canLoadRecommendations: Boolean
+        get() = isOnline.value && (!requiresArtistPicker || context == null ||
+            com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)
+
     private val backgroundWork = HomeBackgroundWork(context != null)
     private var homeLoadJob: kotlinx.coroutines.Job? = null
     fun onHomeScrollChanged(active: Boolean) = backgroundWork.onScrollChanged(active)
@@ -568,7 +574,7 @@ class HomeViewModel(
                 context?.let { HomeRecommendationsCache.saveSpeedDial(it, _uiState.value.speedDialPages) }
 
                 // Offline: nothing from the network; the reconnect collector reloads the feed later.
-                if (!isOnline.value || (context != null && !com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)) return@launch
+                if (!canLoadRecommendations) return@launch
 
                 backgroundWork.awaitStartup()
 
@@ -693,7 +699,7 @@ class HomeViewModel(
      * Daily Discover: Seeds liked/played songs -> queries YouTube related -> generates novel discoveries.
      */
     private suspend fun fetchDailyDiscover() = withContext(Dispatchers.IO) {
-        if (!isOnline.value || (context != null && !com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)) return@withContext
+        if (!canLoadRecommendations) return@withContext
         try {
             val likedSeeds = historyRepository.getLikedSeeds(limit = 8).shuffled().take(5)
             val history = historyRepository.getHistory().first().ifEmpty { measuredHistory }.map { it.track }
@@ -771,7 +777,7 @@ class HomeViewModel(
      * Fetches concurrently and saves to local disk cache so shelves never vanish on restart.
      */
     private suspend fun fetchSimilarRecommendations() = withContext(Dispatchers.IO) {
-        if (!isOnline.value || (context != null && !com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)) return@withContext
+        if (!canLoadRecommendations) return@withContext
         try {
             val history = historyRepository.getHistory().first().ifEmpty { measuredHistory }.map { it.track }
             val topPlayed = historyRepository.getTopPlayedTracks().first().ifEmpty { measuredPlayCounts }.map { it.track }
@@ -909,7 +915,7 @@ class HomeViewModel(
      * - If first-time user: falls back to YouTube Music home quick picks & trending hits.
      */
     private suspend fun fetchQuickPicks() = withContext(Dispatchers.IO) {
-        if (!isOnline.value || (context != null && !com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)) return@withContext
+        if (!canLoadRecommendations) return@withContext
         try {
             val history = historyRepository.getHistory().first().ifEmpty { measuredHistory }.map { it.track }
 
@@ -1129,7 +1135,7 @@ class HomeViewModel(
      * Community Playlists & Curated Mixes
      */
     private suspend fun fetchCommunityPlaylists() = withContext(Dispatchers.IO) {
-        if (!isOnline.value || (context != null && !com.auralis.music.data.datastore.OnboardingStore.state.value.pickerDone)) return@withContext
+        if (!canLoadRecommendations) return@withContext
         try {
             val history = historyRepository.getHistory().first().ifEmpty { measuredHistory }.map { it.track }
             val topArtist = history.map { it.artist }.firstOrNull { !isInvalidArtistName(it) }

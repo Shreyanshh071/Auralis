@@ -292,6 +292,9 @@ object LibraryOps {
     }
 }
 
+/** One notification, scoped to the account and library generation that subscribed. */
+class LibraryPush(val uid: String, val epoch: Int, val frame: JSONObject)
+
 /**
  * One account library sync against the server, in the order the spec gives: resend what may not
  * have been acknowledged, pull, merge, push the difference. The caller applies [Result.plan] to
@@ -396,7 +399,8 @@ class LibraryCloudSync(
 
     suspend fun sync(
         uid: String, epoch: Int, baseline: SyncBaseline?, protected: Set<String>,
-        local: suspend () -> SyncedLibrary, duplicates: (SyncedLibrary) -> (Playlist) -> Boolean = { { false } }
+        local: suspend () -> SyncedLibrary, duplicates: (SyncedLibrary) -> (Playlist) -> Boolean = { { false } },
+        pushed: LibraryPush? = null
     ): Result = lock.withLock {
         val mirror = mirror(uid)
         var outbox = store.read(uid, OUTBOX)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -418,7 +422,10 @@ class LibraryCloudSync(
         }
         var last: Result? = null
         for (round in 0 until MAX_ROUNDS) {
-            pull(mirror)
+            // A contiguous WebSocket update already contains the server's changes. Never
+            // trust it across an account reset, pending write, revision gap or stale retry.
+            if (round != 0 || outbox != null || pushed == null || pushed.uid != uid ||
+                pushed.epoch != epoch || !applyPush(mirror, pushed.frame)) pull(mirror)
             persist(uid, mirror)
             val mine = local()
             val plan = AccountLibraryMerge.merge(mine, mirror.library(), baseline, now(), protected, duplicates(mine),
@@ -448,12 +455,18 @@ class LibraryCloudSync(
      */
     suspend fun accept(uid: String, frame: JSONObject): Boolean = lock.withLock {
         val mirror = mirror(uid)
-        val delta = frame.optJSONObject("delta") ?: return@withLock false
-        if (frame.optLong("from", -1) != mirror.cursor) return@withLock false
-        mirror.apply(delta)
-        mirror.cursor = frame.optLong("rev")
+        if (!applyPush(mirror, frame)) return@withLock false
         persist(uid, mirror)
         true
+    }
+
+    private fun applyPush(mirror: LibraryMirror, frame: JSONObject): Boolean {
+        val delta = frame.optJSONObject("delta") ?: return false
+        if (mirror.cursor <= 0 || frame.optLong("from", -1) != mirror.cursor ||
+            frame.optLong("rev", -1) != mirror.cursor + 1) return false
+        mirror.apply(delta)
+        mirror.cursor = frame.getLong("rev")
+        return true
     }
 
     /** Batches stay under the server's operation count and well under its request size. */

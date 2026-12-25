@@ -1,21 +1,30 @@
 package com.auralis.music.windows.media
 
 import com.auralis.music.domain.model.Track
+import com.auralis.music.desktop.playback.DesktopPlaybackController.RepeatMode
 import com.auralis.music.util.Log
 import java.awt.*
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
-/** Uses Windows' native tray through AWT; never stops audio when hidden. */
+/** Keeps the tray and playback controls available while the main window is hidden. */
 internal class DesktopSystemTray(
     private val onOpen: () -> Unit,
     private val onQuit: () -> Unit,
     private val pointerLocation: () -> Point? = { MouseInfo.getPointerInfo()?.location },
-    private val onRestart: () -> Unit = {}
+    private val onRestart: () -> Unit = {},
+    private val onHide: (() -> Unit)? = null,
+    private val playback: TrayPlayback? = null
 ) : AutoCloseable {
     private var icon: TrayIcon? = null
     private var menu: DesktopTrayMenu? = null
+    private var updateNativeMenu: ((TrayTrackState) -> Unit)? = null
     val available get() = icon != null
     fun install() {
         check(EventQueue.isDispatchThread())
@@ -30,6 +39,7 @@ internal class DesktopSystemTray(
             if (isMac) {
                 // macOS: native Cocoa NSMenu via AWT PopupMenu for genuine macOS glass, typography, and styling
                 val popup = PopupMenu().apply {
+                    playback?.let { addPlaybackItems(it) }
                     val openItem = MenuItem("Open Auralis").apply {
                         addActionListener { onOpen() }
                     }
@@ -37,6 +47,8 @@ internal class DesktopSystemTray(
                         addActionListener { onQuit() }
                     }
                     add(openItem)
+                    onHide?.let { hide -> add(MenuItem("Hide to tray").apply { addActionListener { hide() } }) }
+                    add(MenuItem("Restart Auralis").apply { addActionListener { onRestart() } })
                     addSeparator()
                     add(quitItem)
                 }
@@ -47,7 +59,7 @@ internal class DesktopSystemTray(
                 icon = tray
                 Log.i("AuralisTray", "macOS native status menu installed")
             } else {
-                val popup = DesktopTrayMenu(onOpen, onQuit, onRestart)
+                val popup = DesktopTrayMenu(onOpen, onQuit, onRestart, onHide, playback)
                 menu = popup
                 fun showMenu(e: MouseEvent) {
                     if (!e.isPopupTrigger) return
@@ -72,6 +84,83 @@ internal class DesktopSystemTray(
             menu?.close()
             menu = null
             Log.w("AuralisTray", "Tray unavailable: ${it.message}")
+        }
+    }
+
+    private fun PopupMenu.addPlaybackItems(player: TrayPlayback) {
+        var state = TrayTrackState()
+        fun item(label: String, action: () -> Unit) = MenuItem(label).apply {
+            addActionListener { action() }
+            add(this)
+        }
+        val title = MenuItem("Nothing playing").apply { isEnabled = false; add(this) }
+        val play = item("Play", player::playPause)
+        val previous = item("Previous track", player::previous)
+        val next = item("Next track", player::next)
+        val shuffle = item("Shuffle", player::shuffle)
+        val repeat = item("Repeat", player::repeat)
+        val mute = item("Mute", player::mute)
+        val like = item("Like") { state.track?.let(player::like) }
+        val playlists = Menu("Add to playlist").also { add(it) }
+        addSeparator()
+        updateNativeMenu = { latest ->
+            if (latest.playlists != state.playlists) {
+                playlists.removeAll()
+                latest.playlists.forEach { target ->
+                    playlists.add(MenuItem(target.title).apply {
+                        addActionListener { state.track?.let { player.addToPlaylist(it, target) } }
+                    })
+                }
+            }
+            state = latest
+            val hasTrack = state.track != null
+            title.label = state.track?.let { "${it.title} · ${it.artist}" } ?: "Nothing playing"
+            play.label = if (state.playing) "Pause" else "Play"
+            play.isEnabled = hasTrack
+            previous.isEnabled = hasTrack
+            next.isEnabled = state.canGoNext
+            shuffle.label = if (state.shuffled) "Turn shuffle off" else "Turn shuffle on"
+            shuffle.isEnabled = hasTrack && !state.inRoom
+            repeat.label = when (state.repeat) {
+                RepeatMode.ALL -> "Repeat all"
+                RepeatMode.ONE -> "Repeat one"
+                RepeatMode.OFF -> "Repeat off"
+            }
+            repeat.isEnabled = hasTrack && !state.inRoom
+            mute.label = if (state.muted) "Unmute" else "Mute"
+            like.label = if (state.liked) "Unlike" else "Like"
+            like.isEnabled = hasTrack
+            playlists.isEnabled = hasTrack && state.playlists.isNotEmpty()
+        }
+        updateNativeMenu?.invoke(state)
+    }
+
+    suspend fun observePlayback() = coroutineScope {
+        val player = playback ?: return@coroutineScope
+        var state = TrayTrackState()
+        var artwork: BufferedImage? = null
+        var artworkJob: Job? = null
+        player.state.collect { latest ->
+            val lastTrack = state.track
+            state = latest
+            updateNativeMenu?.invoke(state)
+            val panel = menu?.content?.player ?: return@collect
+            if (lastTrack?.id != state.track?.id || lastTrack?.thumbnail != state.track?.thumbnail) {
+                artworkJob?.cancel()
+                artwork = null
+                artworkJob = latest.track?.let { track ->
+                    launch {
+                        artwork = try { trayArtwork(track) } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.w("AuralisTray", "Could not load artwork: ${error.javaClass.simpleName}")
+                            null
+                        }
+                        panel.update(state, artwork)
+                    }
+                }
+            }
+            panel.update(state, artwork)
         }
     }
     /**
@@ -102,6 +191,7 @@ internal class DesktopSystemTray(
     override fun close() {
         menu?.close()
         menu = null
+        updateNativeMenu = null
         icon?.let { SystemTray.getSystemTray().remove(it) }
         icon = null
     }
