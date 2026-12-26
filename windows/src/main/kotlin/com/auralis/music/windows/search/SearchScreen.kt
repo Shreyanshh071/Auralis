@@ -355,7 +355,10 @@ fun SearchScreen(
             ) { phase ->
                 when (phase) {
                     "loading" -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                            Text(desktopText("Searching…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     "results" -> CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
                         SearchResultsList(
@@ -387,7 +390,8 @@ fun SearchScreen(
                         },
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
-                        onMenuClick = onMenuClick
+                        onMenuClick = onMenuClick,
+                        onOpenArtist = onOpenArtist
                     )
                 }
             }
@@ -476,11 +480,19 @@ private fun SuggestionsOrRecent(
         return
     }
     CompositionLocalProvider(LocalSearchUi provides DesktopSearchUi) {
+        if (onOpenArtist != null) state.liveArtists.forEach { artist ->
+            if (artist.thumbnail.isNullOrBlank()) {
+                LaunchedEffect(artist.name, state.liveSongs.isNotEmpty()) { state.resolvePortrait(artist) }
+            }
+        }
         com.auralis.music.ui.search.SearchSuggestionsList(
             query = state.query,
             suggestions = state.suggestions,
             liveSongs = state.liveSongs,
             liveArtists = state.liveArtists,
+            artistPortrait = { artist, modifier ->
+                com.auralis.music.windows.home.FamiliarArtistPhoto(artist.thumbnail.orEmpty(), artist.name, modifier)
+            },
             onOpenArtist = onOpenArtist,
             recentQueries = recent,
             fillAvailableHeight = fillAvailableHeight,

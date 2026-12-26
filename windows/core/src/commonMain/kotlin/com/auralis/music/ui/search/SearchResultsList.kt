@@ -91,7 +91,7 @@ fun SearchResultsList(
     onArtistClick: (Artist) -> Unit,
     onPlaylistClick: (PlaylistResult) -> Unit
 ) {
-    val allArtists = (listOfNotNull(results.primaryArtist) + results.artists).distinctBy { it.id }
+    val allArtists = (listOfNotNull(results.primaryArtist) + results.artists).distinctBy { it.id.ifBlank { "name:${it.name}" } }
     // A single's release card is not an album: it is never listed (or opened) as one.
     val allAlbums = (listOfNotNull(results.primaryAlbum?.takeIf { !results.primarySingle }) + results.albums + results.playlists).distinctBy { it.id }
     val primaryArtist = results.primaryArtist ?: results.artists.firstOrNull()

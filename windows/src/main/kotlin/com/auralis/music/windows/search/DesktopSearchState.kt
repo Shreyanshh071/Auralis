@@ -1,23 +1,32 @@
 package com.auralis.music.windows.search
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.auralis.music.data.network.UserSearchRequest
 import com.auralis.music.domain.model.Artist
 import com.auralis.music.domain.model.SearchResults
+import com.auralis.music.domain.model.SearchTopResult
+import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.repository.SearchRepository
-import com.auralis.music.data.network.UserSearchRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The Windows search screen's state; the same flow as the phone's SearchViewModel.performSearch. */
-class DesktopSearchState(private val repository: SearchRepository, private val scope: CoroutineScope, private val mayRecordHistory: suspend () -> Boolean = { true }) {
+class DesktopSearchState(
+    private val repository: SearchRepository,
+    private val scope: CoroutineScope,
+    private val lookupPortrait: suspend (String, (Artist) -> Unit) -> Unit = { _, _ -> },
+    private val mayRecordHistory: suspend () -> Boolean = { true }
+) {
     private fun visible(result: SearchResults): SearchResults {
         if (!com.auralis.music.windows.settings.DesktopPreferences.store.bool("hideVideos")) return result
-        fun allowed(item: com.auralis.music.domain.model.SearchTopResult?) = item !is com.auralis.music.domain.model.SearchTopResult.SongResult || !item.track.isMusicVideo
+        fun allowed(item: SearchTopResult?) = item !is SearchTopResult.SongResult || !item.track.isMusicVideo
         return result.copy(songs=result.songs.filterNot {it.isMusicVideo},recommendations=result.recommendations.filterNot {it.isMusicVideo},
             topResult=result.topResult?.takeIf(::allowed),runnerUp=result.runnerUp?.takeIf(::allowed),rankedMatches=result.rankedMatches.filter(::allowed))
     }
@@ -37,11 +46,56 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
     /** While typing: up to three text suggestions and the songs that already match, as on the phone. */
     var suggestions by mutableStateOf(emptyList<String>())
         private set
-    var liveSongs by mutableStateOf(emptyList<com.auralis.music.domain.model.Track>())
+    var liveSongs by mutableStateOf(emptyList<Track>())
         private set
 
-    var liveArtists by mutableStateOf(emptyList<Artist>())
-        private set
+    private var remoteArtists by mutableStateOf(emptyList<Artist>())
+    private var localArtists by mutableStateOf(emptyMap<Char?, List<Artist>>())
+    private fun knownArtists(term: String) = localArtists[artistKey(term).firstOrNull()].orEmpty()
+    private var localSongs by mutableStateOf(emptyList<Track>())
+    private val portraits = androidx.compose.runtime.mutableStateMapOf<String, Artist>()
+    val liveArtists by derivedStateOf {
+        matchingArtists(query, remoteArtists + knownArtists(query), liveSongs).map { artist ->
+            portraits[artistKey(artist.name)]?.let { artist.withPortrait(it) } ?: artist
+        }
+    }
+
+    internal suspend fun resolvePortrait(artist: Artist) = kotlinx.coroutines.coroutineScope {
+        val key = artistKey(artist.name)
+        fun publish(found: Artist) {
+            if (found.thumbnail.isNullOrBlank() || artistKey(found.name) != key) return
+            if (portraits.size >= 64) portraits.remove(portraits.keys.first())
+            portraits[key] = found
+        }
+        delay(250)
+        launch { lookupPortrait(artist.name, ::publish) }
+        val songs = liveSongs
+        val library = localSongs
+        val titles = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (songs.asSequence() + library.asSequence()).filter { track ->
+                track.artists.any { it.name.equals(artist.name, true) } ||
+                    track.artist.split(',').any { it.trim().equals(artist.name, true) }
+            }.flatMap { listOfNotNull(it.title, it.album) }.distinct().take(12).toList()
+        }
+        try {
+            com.auralis.music.desktop.browse.DesktopArtistPhotos.resolve(artist.name, titles)?.let {
+                publish(artist.copy(thumbnail = it))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A portrait is optional when the provider is offline.
+        }
+    }
+
+    internal suspend fun updateLibrary(tracks: List<Track>, artists: List<Artist>) {
+        val byInitial = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (artists + trackCredits(tracks)).filter { it.name.isNotBlank() }
+                .distinctBy { artistKey(it.name) }.groupBy { artistKey(it.name).firstOrNull() }
+        }
+        localSongs = tracks
+        localArtists = byInitial
+    }
 
     val recentQueries = repository.getRecentSearchQueries()
 
@@ -51,11 +105,12 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
     private var liveArtistsJob: Job? = null
     private val suggestionCache = LinkedHashMap<String, List<String>>()
     private val artistCache = LinkedHashMap<String, List<Artist>>()
-    private val artistSeparators = Regex("[^\\p{L}\\p{N}]+")
-    private val liveSongCache = LinkedHashMap<String, List<com.auralis.music.domain.model.Track>>()
+    private var generation = 0L
+    private val liveSongCache = LinkedHashMap<String, List<Track>>()
 
     /** The phone's SearchViewModel.onQueryChange: typing drops the submitted results and looks up suggestions. */
     fun onQueryChange(newQuery: String) {
+        generation++
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
         liveArtistsJob?.cancel()
@@ -75,7 +130,7 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         // collapsing the popup on every keystroke before the next reply arrives.
         suggestions = suggestionCache[cacheKey]
             ?: suggestions.filter { it.startsWith(trimmed, ignoreCase = true) }
-        liveArtists = artistCache[cacheKey] ?: liveArtists.filter { artistMatches(it, trimmed) }
+        remoteArtists = artistCache[cacheKey] ?: remoteArtists.filter { artistMatches(it, trimmed) }
         liveSongs = liveSongCache[cacheKey] ?: reusable.take(8)
         results = SearchResults()
 
@@ -102,7 +157,7 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
                     .distinctBy { it.name.lowercase() }.take(2)
                 if (query.trim() == trimmed && !hasSubmitted) {
                     artistCache.rememberPreview(cacheKey, found)
-                    liveArtists = found
+                    remoteArtists = found
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -139,49 +194,89 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
         liveArtistsJob?.cancel()
+        val request = ++generation
+        val sameQuery = query.trim().equals(trimmed, ignoreCase = true)
+        val previewSongs = if (sameQuery) liveSongs else liveSongCache[trimmed.lowercase()].orEmpty()
+        val previewArtists = if (sameQuery) liveArtists else artistCache[trimmed.lowercase()].orEmpty()
+        val previous = results.takeIf { sameQuery && hasSubmitted && it.isNotEmpty() }
         query = trimmed
         submittedQuery = trimmed
         hasSubmitted = true
         searchFailed = false
         // A recent identical search shows complete at once while it refreshes.
         val cached = repository.cachedSearch(trimmed)?.takeIf { it.isNotEmpty() }
-        results = visible(cached ?: SearchResults())
-        isSearching = cached == null
+        val preview = previewResults(trimmed, previewArtists + knownArtists(trimmed), previewSongs)
+        results = visible(cached ?: previous ?: preview)
+        isSearching = results.isEmpty()
         searchJob = scope.launch {
             if (recordHistory) launch { runCatching { if (mayRecordHistory()) repository.recordSearchQuery(trimmed) } }
+            var finished = false
+            var receivedOnline = false
+            val libraryTracks = localSongs
+            val libraryArtists = knownArtists(trimmed)
+            if (cached == null && previous == null && libraryTracks.isNotEmpty()) launch {
+                val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val term = trimmed.lowercase()
+                    val songs = libraryTracks.asSequence().filter {
+                        it.artist.contains(term, true) || it.title.contains(term, true)
+                    }.take(30).toList()
+                    previewResults(trimmed, previewArtists + libraryArtists, (previewSongs + songs).distinctBy { it.id })
+                }
+                if (request == generation && !receivedOnline && local.isNotEmpty()) {
+                    results = visible(local.copy(isComplete = finished))
+                    if (results.isNotEmpty()) isSearching = false
+                }
+            }
             try {
-                val finished = UserSearchRequest.run { repository.search(trimmed) { received ->
-                    scope.launch {
-                        if (trimmed.equals(query, ignoreCase = true)) {
-                            results = visible(received)
-                            isSearching = false
+                val final = withTimeoutOrNull(20_000L) {
+                    UserSearchRequest.run { repository.search(trimmed) { page ->
+                        scope.launch {
+                            if (request == generation && !finished && page.isNotEmpty()) {
+                                receivedOnline = true
+                                results = visible(page)
+                                isSearching = false
+                            }
                         }
+                    } }
+                }
+                if (request == generation) {
+                    searchFailed = final == null || final.requestFailed
+                    if (final != null && (final.isNotEmpty() || !final.requestFailed)) {
+                        receivedOnline = true
+                        results = visible(final)
                     }
-                } }
-                if (trimmed.equals(query, ignoreCase = true)) {
-                    results = visible(finished)
-                    searchFailed = finished.requestFailed
-                    isSearching = false
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (trimmed.equals(query, ignoreCase = true)) {
+                if (request == generation) searchFailed = true
+            } finally {
+                finished = true
+                if (request == generation) {
                     isSearching = false
-                    searchFailed = true
+                    if (searchFailed) results = results.copy(isComplete = true)
                 }
             }
         }
     }
 
+    private fun previewResults(term: String, artists: List<Artist>, songs: List<Track>): SearchResults {
+        val matches = matchingArtists(term, artists, songs)
+        return SearchResults(
+            topResult = matches.firstOrNull()?.let { SearchTopResult.ArtistResult(it) },
+            artists = matches, songs = songs, isComplete = false
+        )
+    }
+
     fun clear() {
+        generation++
         searchJob?.cancel()
         suggestionsJob?.cancel()
         liveSongsJob?.cancel()
         liveArtistsJob?.cancel()
         suggestions = emptyList()
         liveSongs = emptyList()
-        liveArtists = emptyList()
+        remoteArtists = emptyList()
         query = ""
         results = SearchResults()
         isSearching = false
@@ -195,14 +290,6 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         artistCache.clear()
     }
 
-    private fun artistMatches(artist: Artist, query: String): Boolean {
-        fun normalized(text: String) = text.lowercase().replace(artistSeparators, " ").trim()
-        val typed = normalized(query)
-        val name = normalized(artist.name)
-        return typed.length >= 2 && name.isNotEmpty() &&
-            (name.startsWith(typed) || typed.startsWith("$name "))
-    }
-
     private fun <T> LinkedHashMap<String, List<T>>.rememberPreview(key: String, results: List<T>) {
         remove(key)
         put(key, results)
@@ -213,3 +300,55 @@ class DesktopSearchState(private val repository: SearchRepository, private val s
         scope.launch { repository.removeSearchQuery(query) }
     }
 }
+
+private val artistSeparators = Regex("[^\\p{L}\\p{N}]+")
+private fun artistKey(text: String) = text.lowercase().replace(artistSeparators, " ").trim()
+
+private fun artistMatches(artist: Artist, query: String): Boolean =
+    artistPrefix(artistKey(artist.name), artistKey(query))
+
+// Allow one missing, extra or mistyped character in a sufficiently long prefix.
+private fun artistPrefix(name: String, typed: String): Boolean {
+    if (typed.length < 2 || name.isEmpty()) return false
+    if (name.startsWith(typed) || typed.startsWith("$name ")) return true
+    if (typed.length < 5 || name.length < typed.length - 1 || name.first() != typed.first()) return false
+    val i = name.commonPrefixWith(typed).length
+    val rest = typed.drop(i + 1)
+    return name.startsWith(rest, i) || name.startsWith(rest, i + 1) || name.startsWith(typed.drop(i), i + 1)
+}
+
+internal fun matchingArtists(query: String, candidates: List<Artist>, songs: List<Track>): List<Artist> {
+    val typed = artistKey(query)
+    if (typed.length < 2) return emptyList()
+    val credits = trackCredits(songs)
+    val matches = (candidates + credits).filter { artistPrefix(artistKey(it.name), typed) }
+        .sortedWith(compareBy<Artist> {
+            val name = artistKey(it.name)
+            when {
+                name == typed -> 0
+                name.startsWith(typed) -> 1
+                else -> 2
+            }
+        }.thenBy { it.id.isBlank() })
+    return matches.groupBy { artistKey(it.name) }.values.map { group ->
+        val best = group.first()
+        group.firstOrNull { !it.thumbnail.isNullOrBlank() }?.let { best.withPortrait(it) } ?: best
+    }
+        .distinctBy { it.id.ifBlank { "name:${artistKey(it.name)}" } }
+        .take(2)
+}
+
+private fun Artist.withPortrait(other: Artist): Artist {
+    if (id.isNotBlank() && other.id.isNotBlank() && id != other.id) return this
+    return copy(id = id.ifBlank { other.id }, thumbnail = thumbnail?.takeIf { it.isNotBlank() } ?: other.thumbnail)
+}
+
+private fun trackCredits(songs: List<Track>): List<Artist> = songs.flatMap { song ->
+    val credits = song.artists.ifEmpty { listOf(com.auralis.music.domain.model.TrackArtist(song.artist)) }
+    credits.flatMap { credit ->
+        if (!credit.channelId.isNullOrBlank()) listOf(Artist(credit.channelId.orEmpty(), credit.name))
+        else credit.name.split(creditSeparator).filter { it.isNotBlank() }.map { Artist("", it.trim()) }
+    }
+}
+
+private val creditSeparator = Regex("""\s*[,;]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+""", RegexOption.IGNORE_CASE)

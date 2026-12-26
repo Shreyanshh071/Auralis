@@ -14,7 +14,7 @@ import java.io.File
 import java.util.Locale
 
 /** The same verified Apple portraits as Android, decoded before the visible photo changes. */
-internal object DesktopArtistPhotos {
+object DesktopArtistPhotos {
     private val cache by lazy {
         PropertiesFileKeyValueStore(File(desktopAppDataDir(), "cache/apple-artist-photos.properties"))
     }
@@ -24,12 +24,13 @@ internal object DesktopArtistPhotos {
         !saved.isNullOrBlank() && AppleArtistPhoto.isArtistPhoto(saved)
     }
 
-    suspend fun resolve(page: ArtistPage): String? = withContext(Dispatchers.IO) {
-        val key = page.artist.name.trim().lowercase(Locale.ROOT)
+    suspend fun resolve(page: ArtistPage): String? = resolve(page.artist.name,
+        page.topSongs.map { it.title } + (page.albums + page.singles).map { it.title })
+
+    suspend fun resolve(name: String, titles: List<String>): String? = withContext(Dispatchers.IO) {
+        val key = name.trim().lowercase(Locale.ROOT)
         val saved = cache.getString(key, "")?.takeIf { AppleArtistPhoto.isArtistPhoto(it) }
-        val photo = saved ?: AppleArtistPhoto.find(page.artist.name,
-            page.topSongs.map { it.title } + (page.albums + page.singles).map { it.title })
-            ?: return@withContext null
+        val photo = saved ?: AppleArtistPhoto.find(name, titles) ?: return@withContext null
         val context = PlatformContext.INSTANCE
         val result = SingletonImageLoader.get(context).execute(
             ImageRequest.Builder(context).data(photo).size(1200).build())

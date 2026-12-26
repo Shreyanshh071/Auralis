@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
@@ -75,6 +79,9 @@ fun SearchSuggestionsList(
     /** Popups wrap their rows; the full search page still fills its viewport. */
     fillAvailableHeight: Boolean = true,
     liveArtists: List<Artist> = emptyList(),
+    artistPortrait: @Composable (Artist, Modifier) -> Unit = { artist, modifier ->
+        LocalSearchUi.current.artwork(artist.thumbnail, modifier, 20.dp, null)
+    },
     onOpenArtist: ((Artist) -> Unit)? = null
 ) {
     // The compact popup already animates its enclosing surface. A second placement
@@ -132,22 +139,34 @@ fun SearchSuggestionsList(
         }
 
         if (query.isNotBlank() && onOpenArtist != null) {
-            items(liveArtists, key = { "live_artist_${it.id}" }) { artist ->
+            items(liveArtists, key = { "live_artist_${it.id.ifBlank { "name:${it.name}" }}" }) { artist ->
                 val interaction = remember { MutableInteractionSource() }
                 Row(
-                    Modifier.fillMaxWidth().suggestionHighlight(interaction).hoverable(interaction)
+                    Modifier.fillMaxWidth()
+                        .then(if (animateItems) Modifier.animateItem() else Modifier)
+                        .clip(RoundedCornerShape(16.dp))
+                        .suggestionHighlight(interaction).hoverable(interaction)
                         .clickable(interactionSource = interaction, indication = null) { onOpenArtist(artist) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LocalSearchUi.current.artwork(artist.thumbnail, Modifier.size(40.dp), 20.dp, null)
+                    Box(Modifier.size(40.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .08f)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Person, null, Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f))
+                        if (!artist.thumbnail.isNullOrBlank()) artistPortrait(artist, Modifier.matchParentSize())
+                    }
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(artist.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                        Text(artist.name, style = MaterialTheme.typography.bodyLarge, fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(LocalSearchUi.current.strings.artist(), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(end = 6.dp).size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

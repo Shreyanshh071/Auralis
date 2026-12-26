@@ -172,7 +172,18 @@ fun AuralisDesktopApp(
     }
     var destination by remember { mutableStateOf(DesktopDestination.HOME) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val searchState = remember { com.auralis.music.windows.search.DesktopSearchState(musicSearch, scope) { !stores.privacy.settingsFlow.first().pauseSearchHistory } }
+    val artistLookup = remember {
+        val portraits = com.auralis.music.windows.home.DesktopArtistPortraits(
+            java.io.File(com.auralis.music.util.desktopAppDataDir(), "cache/verified-artist-portraits"))
+        com.auralis.music.windows.home.FamiliarArtistLookup(
+            com.auralis.music.util.PropertiesFileKeyValueStore(java.io.File(com.auralis.music.util.desktopAppDataDir(), "cache/artist-portraits.properties")),
+            portraits::musicArtists, portraits::localPhoto)
+    }
+    val searchState = remember {
+        com.auralis.music.windows.search.DesktopSearchState(musicSearch, scope,
+            lookupPortrait = { name, publish -> artistLookup.resolve(name, publish) },
+            mayRecordHistory = { !stores.privacy.settingsFlow.first().pauseSearchHistory })
+    }
     val artistLookups = remember { androidx.compose.runtime.mutableStateMapOf<String, com.auralis.music.domain.model.Artist?>() }
     val browse = remember {
         com.auralis.music.desktop.browse.DesktopBrowseState(musicSearch, scope, knownArtist = { name ->
@@ -307,13 +318,6 @@ fun AuralisDesktopApp(
     val blockedArtists by com.auralis.music.desktop.library.DesktopBlockedArtists.artists.collectAsState()
     val homeHistory by com.auralis.music.windows.home.rememberHomeListeningSummary(allListens, blockedArtists)
     val topArtistCandidates = homeHistory.artists
-    val artistLookup = remember {
-        val portraits = com.auralis.music.windows.home.DesktopArtistPortraits(
-            java.io.File(com.auralis.music.util.desktopAppDataDir(), "cache/verified-artist-portraits"))
-        com.auralis.music.windows.home.FamiliarArtistLookup(
-            com.auralis.music.util.PropertiesFileKeyValueStore(java.io.File(com.auralis.music.util.desktopAppDataDir(), "cache/artist-portraits.properties")),
-            portraits::musicArtists, portraits::localPhoto)
-    }
     androidx.compose.runtime.LaunchedEffect(topArtistCandidates.map { it.name }) {
         if (com.auralis.music.windows.dev.PerfFlags.off("deferstartup")) kotlinx.coroutines.delay(90_000L)
         topArtistCandidates.forEach { stat ->
@@ -436,6 +440,29 @@ fun AuralisDesktopApp(
     val reducedMotion = com.auralis.music.ui.theme.LocalReducedMotion.current
     val sharedLibraryState = libraryViewModel.uiState.collectAsState()
     val backgroundLibrary by sharedLibraryState
+    androidx.compose.runtime.LaunchedEffect(
+        allListens, familiarArtists, blockedArtists, backgroundLibrary.favorites, backgroundLibrary.playlists,
+        backgroundLibrary.downloadedTracks, backgroundLibrary.savedArtists
+    ) {
+        val snapshot = backgroundLibrary
+        val listens = allListens
+        val blocked = blockedArtists
+        val tracks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (snapshot.favorites.asSequence() + snapshot.downloadedTracks.asSequence() +
+                listens.asSequence().map { it.track } + snapshot.playlists.asSequence().flatMap { it.tracks })
+                .distinctBy { it.id }
+                .filterNot { com.auralis.music.desktop.library.DesktopBlockedArtists.blocksTrack(it, blocked) }
+                .toList()
+        }
+        val artists = snapshot.savedArtists.map {
+            com.auralis.music.domain.model.Artist(it.id, it.name, it.thumbnail, it.subscribers)
+        } + familiarArtists.map {
+            com.auralis.music.domain.model.Artist(it.id, it.name, it.photo, it.subscribers)
+        }
+        searchState.updateLibrary(tracks, artists.filterNot {
+            com.auralis.music.desktop.library.DesktopBlockedArtists.blocksArtist(it.id.ifBlank { null }, it.name, blocked)
+        })
+    }
     val browsePages = browse.stack.toList()
     androidx.compose.runtime.LaunchedEffect(destination, browsePages, searchState.submittedQuery,
         backgroundLibrary.selectedPlaylist?.id, backgroundLibrary.selectedSmartCollection) {
