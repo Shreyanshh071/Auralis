@@ -41,7 +41,7 @@ internal class YouTubeAccountsStore(private val store: KeyValueStore) {
             .joinToString("") { "%02x".format(it) }
         val value = JSONObject().put("id", id).put("name", identity.name).put("subtitle", identity.subtitle)
             .put("avatar", identity.avatar.orEmpty()).put("session", cookie).put("authUser", scope.authUser)
-            .put("visitor", scope.visitor.orEmpty()).put("sync", scope.dataSyncId.orEmpty())
+            .put("visitor", scope.visitor.orEmpty()).put("sync", scope.verificationId.orEmpty())
             .put("playlists", JSONArray(playlists.map { p -> JSONObject().put("id", p.id).put("title", p.title)
                 .put("image", p.thumbnail.orEmpty()).put("author", p.author.orEmpty()) }))
         val index = (0 until entries.length()).firstOrNull { entries.optJSONObject(it)?.optString("id") == id }
@@ -97,6 +97,7 @@ internal class DesktopYouTubeLibrary(private val coroutineScope: CoroutineScope,
         }
 
     fun refresh(force: Boolean = false) {
+        val sessionRevision = YouTubeSession.revision.value
         val headers = YouTubeSession.authHeaders(YouTubeMusicClient.ORIGIN)
         val cookie = headers["Cookie"].orEmpty()
         val sessionKey = "${headers["X-Goog-AuthUser"].orEmpty()}:$cookie"
@@ -119,9 +120,17 @@ internal class DesktopYouTubeLibrary(private val coroutineScope: CoroutineScope,
                 val identity = api.identity()
                 ensureActive()
                 if (generation != version) return@launch
-                val id = accounts.save(identity, api.sessionCookie, api.scope, accounts.playlists(cachedId))
+                val activeCookie = synchronized(YouTubeSession) {
+                    check(YouTubeSession.revision.value == sessionRevision)
+                    // A parallel Home request may already have rotated the active cookies.
+                    val latest = YouTubeSession.authHeaders(YouTubeMusicClient.ORIGIN).getValue("Cookie")
+                    val syncId = YouTubeSession.syncIdFor(latest, headers["X-Goog-AuthUser"] ?: "0")
+                    YouTubeSession.save(latest, api.scope.visitor.orEmpty(), api.scope.authUser, identity.name,
+                        api.scope.verificationId ?: syncId.orEmpty())
+                    latest
+                }
+                val id = accounts.save(identity, activeCookie, api.scope, accounts.playlists(cachedId))
                 client = api
-                YouTubeSession.save(api.sessionCookie, api.scope.visitor.orEmpty(), api.scope.authUser, identity.name, api.scope.dataSyncId.orEmpty())
                 mutable.value = mutable.value.copy(identity = identity, accounts = accounts.summaries(), activeId = id)
                 api.playlists { page ->
                     if (generation == version) {

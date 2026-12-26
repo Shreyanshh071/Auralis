@@ -255,6 +255,7 @@ fun AuralisDesktopApp(
     val youtubeState by youtubeLibrary.state.collectAsState()
     val youtubeSessionRevision by com.auralis.music.data.network.YouTubeSession.revision.collectAsState()
     androidx.compose.runtime.LaunchedEffect(youtubeSessionRevision) { youtubeLibrary.refresh() }
+    var openYouTubeSignIn by remember { mutableStateOf(false) }
     var showSignIn by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var playlistCreationRequest by remember { mutableStateOf(com.auralis.music.ui.library.PlaylistCreationRequest()) }
@@ -937,7 +938,7 @@ fun AuralisDesktopApp(
                 val libraryState by libraryViewModel.uiState.collectAsState()
                 com.auralis.music.ui.screens.ImportPlaylistsScreen(
                     onDismiss = { showImport = false },
-                    onNavigateToYouTubeAccount = { showSignIn = true },
+                    onNavigateToYouTubeAccount = { openYouTubeSignIn = true; showSignIn = true },
                     onImportYouTubeLibraryPlaylists = libraryViewModel::importYouTubeLibraryPlaylists,
                     isImportingYouTube = libraryState.isImporting,
                     youtubeImportMessage = libraryState.importMessage,
@@ -1000,12 +1001,13 @@ fun AuralisDesktopApp(
         }
         AnimatedModalSlot(visible = showSignIn) { targetVisible, onExitComplete ->
             com.auralis.music.windows.profile.DesktopSignInDialog(
+                startWithYouTube = openYouTubeSignIn,
                 account = account,
                 visible = targetVisible,
                 onExitComplete = onExitComplete,
                 onConnected = { youtubeLibrary.refresh(force = true) },
                 onDisconnected = { youtubeLibrary.signOut() }
-            ) { showSignIn = false }
+            ) { showSignIn = false; openYouTubeSignIn = false }
         }
         com.auralis.music.windows.update.DesktopUpdatePrompt()
         val modalOverlayActive = showImport || showDiscord || showSettings || showTogether ||
@@ -1078,7 +1080,7 @@ fun AuralisDesktopApp(
                         com.auralis.music.windows.profile.YouTubeAccountMenu(expanded = showYouTubeAccounts, state = youtubeState,
                             onSelect = { youtubeLibrary.switchAccount(it); showYouTubeAccounts = false },
                             onRemove = youtubeLibrary::removeAccount,
-                            onAdd = { showYouTubeAccounts = false; showSignIn = true },
+                            onAdd = { showYouTubeAccounts = false; openYouTubeSignIn = true; showSignIn = true },
                             onSettings = { showYouTubeAccounts = false; showSettings = true },
                             onRefresh = { youtubeLibrary.refresh(force = true) }, onDismiss = { showYouTubeAccounts = false })
                     },

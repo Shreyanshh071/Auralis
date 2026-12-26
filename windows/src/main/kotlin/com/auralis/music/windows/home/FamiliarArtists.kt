@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.auralis.music.ui.components.clickable
 import com.auralis.music.windows.expandingCardClick
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.hoverable
@@ -48,7 +47,6 @@ import coil3.compose.AsyncImage
 import com.auralis.music.desktop.library.DesktopListeningStats
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.search.SearchQueryMatcher
-import kotlinx.coroutines.launch
 
 /** An artist the listener plays, with their own play count, recent pattern stats, and photo. */
 internal data class FamiliarArtist(
@@ -191,27 +189,12 @@ internal fun FamiliarArtistsRow(
 ) {
     if (artists.size < 3) return
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val page = rememberShelfPage(list)
 
     // Rank using measured time, before formatting it into hours and minutes.
     val chart = remember(artists) { rankFamiliarArtists(artists).take(10).chunked(2) }
 
     val fling = rememberSnapFlingBehavior(list, snapPosition = SnapPosition.Start)
-    fun page(direction: Int) {
-        val layout = list.layoutInfo
-        val first = layout.visibleItemsInfo.firstOrNull() ?: return
-        val gap = layout.mainAxisItemSpacing
-        val stride = first.size + gap
-        if (stride <= 0) return
-        val viewport = layout.viewportEndOffset - layout.viewportStartOffset
-        val columns = ((viewport + gap + stride / 2) / stride).coerceAtLeast(1)
-        val position = first.index * stride - first.offset
-        val end = (layout.totalItemsCount * stride - gap - viewport).coerceAtLeast(0)
-        val nearest = (position + stride / 2) / stride
-        val target = ((nearest + direction * columns) * stride).coerceIn(0, end)
-        scope.launch { list.animateScrollBy((target - position).toFloat(), tween(380)) }
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -240,7 +223,7 @@ internal fun FamiliarArtistsRow(
                 horizontalArrangement = Arrangement.spacedBy(gap)
             ) {
                 itemsIndexed(chart) { column, pair ->
-                    Column(Modifier.width(cardWidth), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    Column(Modifier.width(cardWidth).shelfEdge(list, column), verticalArrangement = Arrangement.spacedBy(gap)) {
                         pair.forEachIndexed { row, artist ->
                             val rank = column * 2 + row + 1
                             ArtistChartEntry(artist, rank, { onOpen(artist) }, actions, showControls && rank == 1)

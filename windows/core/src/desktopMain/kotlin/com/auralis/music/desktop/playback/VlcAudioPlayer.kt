@@ -38,6 +38,7 @@ class VlcAudioPlayer private constructor(
         _state.value = state
         _mediaState.value = MediaState(mediaTrackId, state)
     }
+    internal val streamBuffer = StreamBuffer(System.getProperty("auralis.relayCachingMs")?.toIntOrNull())
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
     private val _lengthMs = MutableStateFlow(0L)
@@ -227,9 +228,7 @@ class VlcAudioPlayer private constructor(
         val options = buildList {
             if (normalizeVolume) { add(":audio-filter=normvol"); add(":norm-max-level=2.0") }
             add(":http-user-agent=$USER_AGENT")
-            // The loopback relay caches and prefetches audio; keep a smooth 800ms buffer
-            // to avoid underruns on small IO fluctuations while keeping seeks responsive.
-            add(":network-caching=${if (url.startsWith("http://127.0.0.1:")) RELAY_CACHING_MS else 1500}")
+            add(":network-caching=${streamBuffer.cacheMs(url.startsWith("http://127.0.0.1:"))}")
             if (startMs > 0) add(":start-time=${startMs / 1000.0}")
         }
         if (!player.media().play(url, *options.toTypedArray())) {
@@ -354,7 +353,6 @@ class VlcAudioPlayer private constructor(
         private const val TAG = "VlcAudioPlayer"
         private const val MAX_INTERPOLATION_MS = 1000L
         private const val SEEK_THRESHOLD_MS = 600L
-        private val RELAY_CACHING_MS = System.getProperty("auralis.relayCachingMs")?.toIntOrNull() ?: 800
 
         /** Which libVLC was loaded: "bundled (<dir>)" or "installed VLC"; null before [createOrNull]. */
         @Volatile var loadedFrom: String? = null

@@ -64,6 +64,7 @@ internal enum class SignInFilterTab { ALL, GOOGLE_EMAIL, YOUTUBE }
 @Composable
 internal fun DesktopSignInDialog(
     account: DesktopAccount,
+    startWithYouTube: Boolean = false,
     visible: Boolean = true,
     onExitComplete: () -> Unit = {},
     onConnected: () -> Unit = {},
@@ -75,7 +76,7 @@ internal fun DesktopSignInDialog(
     val ytLabel by YouTubeSession.accountLabel.collectAsState()
     val accountState by account.state.collectAsState()
     // Two tabs: the Auralis account (Google or email) and YouTube Music (its own browser session).
-    var selectedTab by remember { mutableStateOf(SignInFilterTab.GOOGLE_EMAIL) }
+    var selectedTab by remember { mutableStateOf(if (startWithYouTube) SignInFilterTab.YOUTUBE else SignInFilterTab.GOOGLE_EMAIL) }
 
     var localMessage by remember { mutableStateOf<String?>(null) }
     var isErrorMessage by remember { mutableStateOf(false) }
@@ -531,6 +532,7 @@ internal fun DesktopSignInDialog(
                         // opens on Google's account chooser (or email and password); when YouTube Music loads
                         // signed in there, the session comes straight into Auralis and the window closes.
                         if (!ytSignedIn) {
+                            val chooseAccount = rememberYouTubeChooser()
                             var signingIn by remember { mutableStateOf(false) }
                             var status by remember { mutableStateOf<String?>(null) }
                             Surface(
@@ -543,11 +545,13 @@ internal fun DesktopSignInDialog(
                                     scope.launch {
                                         try {
                                             val session = YouTubeBrowserSignIn.signIn { status = it }
-                                            withContext(Dispatchers.IO) {
-                                                YouTubeSession.save(session, "", "0", "YouTube Music")
-                                                YouTubeSessionSource.rememberSignInWindow()
-                                            }
+                                            status = "Loading YouTube accounts…"
+                                            val choice = chooseAccount(session)
                                             status = null
+                                            if (choice == null) return@launch
+                                            withContext(Dispatchers.IO) {
+                                                choice.connect { YouTubeSessionSource.rememberSignInWindow() }
+                                            }
                                             localMessage = "YouTube Music connected."
                                             isErrorMessage = false
                                             onConnected()
@@ -795,16 +799,25 @@ internal fun BrowserYouTubePicker(
         profiles?.firstOrNull { email != null && it.email.equals(email, ignoreCase = true) }
     }
 
-    fun import(read: () -> Pair<String, String>) {
+    val chooseAccount = rememberYouTubeChooser()
+    fun import(profile: BrowserYouTubeLogin.Profile? = null) {
         busy = true
         message = null
         isErrorMessage = false
         scope.launch {
             try {
+                val value = withContext(Dispatchers.IO) {
+                    if (profile != null) BrowserYouTubeLogin.read(profile)
+                    else cookie.trim().removePrefix("Cookie:").removePrefix("cookie:").trim()
+                }
+                message = "Loading YouTube accounts…"
+                val choice = chooseAccount(value)
+                message = null
+                if (choice == null) return@launch
                 withContext(Dispatchers.IO) {
-                    val (value, accountLabel) = read()
-                    check(YouTubeSession.hasAuthCookies(value)) { "This cookie doesn't contain a signed-in YouTube session." }
-                    YouTubeSession.save(value, "", "0", accountLabel)
+                    choice.connect {
+                        if (profile == null) YouTubeSessionSource.forget() else YouTubeSessionSource.remember(profile)
+                    }
                 }
                 cookie = ""
                 paste = false
@@ -906,7 +919,7 @@ internal fun BrowserYouTubePicker(
                         Text("${workingCandidate.label} is signed in with ${workingCandidate.email}, the same Google account as Auralis.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f))
                     }
                     Button(
-                        onClick = { import { BrowserYouTubeLogin.read(workingCandidate).also { YouTubeSessionSource.remember(workingCandidate) } to workingCandidate.label } },
+                        onClick = { import(workingCandidate) },
                         enabled = !busy && !accountState.busy
                     ) {
                         if (busy) {
@@ -955,7 +968,7 @@ internal fun BrowserYouTubePicker(
         }
 
         Text(
-            text = if (signedIn) "Switch YouTube Music session from another browser:" else "Select the browser profile where you're signed into YouTube Music:",
+            text = if (signedIn) "Choose a browser profile to switch YouTube accounts:" else "Select the browser profile where you're signed into YouTube Music:",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -966,7 +979,7 @@ internal fun BrowserYouTubePicker(
             else -> profiles!!.forEach { profile ->
                 val isWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
                 val isMac = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
-                val isCurrentlyActive = signedIn && (workingCandidate?.label == profile.label || profile.label == label)
+                val isCurrentlyActive = signedIn && YouTubeSessionSource.isRemembered(profile)
                 val isCandidate = !signedIn && workingCandidate?.label == profile.label
                 val isChromeOrEdge = profile.browser == "Chrome" || profile.browser == "Edge" || profile.browser == "Brave"
                 val subtitle = when {
@@ -1001,16 +1014,13 @@ internal fun BrowserYouTubePicker(
                     isActive = isCurrentlyActive,
                     enabled = !busy && !accountState.busy
                 ) {
-                    if (isCurrentlyActive) {
-                        message = "This profile is already connected."
-                        isErrorMessage = false
-                    } else if (isChromeOrEdge) {
+                    if (isChromeOrEdge) {
                         paste = true
                         message = if (isWin) "Chrome & Edge cookies are protected by Windows App-Bound encryption. Please copy your cookie from Chrome DevTools (F12) and paste it below."
                             else "Chrome & Edge cookies are protected by the browser. Please copy your cookie from DevTools and paste it below."
                         isErrorMessage = false
                     } else {
-                        import { BrowserYouTubeLogin.read(profile).also { YouTubeSessionSource.remember(profile) } to profile.label }
+                        import(profile)
                     }
                 }
             }
@@ -1090,12 +1100,7 @@ internal fun BrowserYouTubePicker(
                     ) {
                         Button(
                             onClick = {
-                                import {
-                                    val cleaned = cookie.trim().removePrefix("Cookie:").removePrefix("cookie:").trim()
-                                    // A pasted cookie has no browser profile to renew from.
-                                    YouTubeSessionSource.forget()
-                                    cleaned to "YouTube Music (Cookie)"
-                                }
+                                import()
                             },
                             enabled = cookie.isNotBlank() && !busy && !accountState.busy
                         ) {

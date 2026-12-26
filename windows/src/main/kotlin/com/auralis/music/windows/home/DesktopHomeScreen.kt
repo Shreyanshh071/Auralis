@@ -60,7 +60,7 @@ import coil3.compose.AsyncImage
 import com.auralis.music.domain.model.*
 import com.auralis.music.ui.viewmodel.HomeUiState
 import java.time.LocalTime
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.lazy.itemsIndexed
 import kotlinx.coroutines.flow.collectLatest
 
 /** Windows-only Home: bounded cards, readable titles and responsive desktop columns. */
@@ -309,24 +309,26 @@ private fun HomeCarousel(shelf: DesktopHomeShelf, currentTrackId: String?, playi
     val tracks = remember(shelf.tracks) { shelf.tracks.associateBy { it.id } }
     val albums = remember(shelf.albums) { shelf.albums.associateBy { it.id } }
     val row = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val page = rememberShelfPage(row)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeHeading(shelf.title, shelf.subtitle, trailing = {
-            if (row.canScrollBackward) IconButton(onClick = { scope.launch { row.animateScrollToItem((row.firstVisibleItemIndex - 4).coerceAtLeast(0)) } }) {
+            if (row.canScrollBackward) IconButton(onClick = { page(-1) }) {
                 Icon(Icons.Outlined.ChevronLeft, "Previous in ${shelf.title}")
             }
-            if (row.canScrollForward) IconButton(onClick = { scope.launch { row.animateScrollToItem((row.firstVisibleItemIndex + 4).coerceAtMost(order.lastIndex)) } }) {
+            if (row.canScrollForward) IconButton(onClick = { page(1) }) {
                 Icon(Icons.Outlined.ChevronRight, "Next in ${shelf.title}")
             }
         })
         LazyRow(state = row, modifier = Modifier.mouseDragScroll(row), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(order, key = { it }) { key ->
-                if (key.startsWith("track:")) tracks[key.removePrefix("track:")]?.let { track ->
-                    ArtworkCard(track.title, track.artist, track.thumbnail, currentTrackId == track.id && playing,
-                        { onPlay(track, shelf.tracks) }, { onMenu(track) }, trackId = track.id)
-                } else albums[key.removePrefix("album:")]?.let { album ->
-                    ArtworkCard(album.title, album.author.orEmpty(), album.thumbnail, false,
-                        { onAlbum(album) }, { onAlbumMenu(album) }, opensPage = true, playlistCover = playlistCovers[album.id])
+            itemsIndexed(order, key = { _, key -> key }) { index, key ->
+                Box(Modifier.shelfEdge(row, index)) {
+                    if (key.startsWith("track:")) tracks[key.removePrefix("track:")]?.let { track ->
+                        ArtworkCard(track.title, track.artist, track.thumbnail, currentTrackId == track.id && playing,
+                            { onPlay(track, shelf.tracks) }, { onMenu(track) }, trackId = track.id)
+                    } else albums[key.removePrefix("album:")]?.let { album ->
+                        ArtworkCard(album.title, album.author.orEmpty(), album.thumbnail, false,
+                            { onAlbum(album) }, { onAlbumMenu(album) }, opensPage = true, playlistCover = playlistCovers[album.id])
+                    }
                 }
             }
         }
@@ -501,8 +503,8 @@ internal fun RecentSongs(
     CompositionLocalProvider(LocalBringIntoViewSpec provides RecentBringIntoView) {
         if (covers) {
             LazyRow(state = row, modifier = Modifier.mouseDragScroll(row), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(tracks, key = { it.id }) { track ->
-                    content(track, if (motion) Modifier.animateItem(placementSpec = RecentPlacement) else Modifier)
+                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                    content(track, if (motion) Modifier.animateItem(placementSpec = RecentPlacement).shelfEdge(row, index) else Modifier)
                 }
             }
         } else {

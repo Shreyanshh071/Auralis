@@ -7,6 +7,7 @@ import com.auralis.music.domain.model.PlaylistResult
 import com.auralis.music.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,13 +21,25 @@ internal data class YouTubeIdentity(val name: String, val subtitle: String, val 
     val key: String get() = subtitle.ifBlank { name }
 }
 internal data class YouTubeScope(val version: String = "1.20250101.01.00", val authUser: String = "0",
-    val pageId: String? = null, val dataSyncId: String? = null, val visitor: String? = null)
+    val pageId: String? = null, val dataSyncId: String? = null, val visitor: String? = null,
+    val menuIdentity: String? = null) {
+    // Local verification only. Never send an identity fingerprint as a delegation ID.
+    val verificationId: String? get() = menuIdentity ?: dataSyncId
+}
+
+private fun YouTubeIdentity.menuFingerprint(): String? {
+    val label = subtitle.trim().lowercase().takeIf { '@' in it } ?: return null
+    return "menu:" + MessageDigest.getInstance("SHA-256").digest(label.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+}
 
 /** YouTube Music requests scoped to a snapshot of the selected browser session; writes use the selected account. */
 internal class YouTubeMusicClient(
     cookie: String = YouTubeSession.authHeaders(ORIGIN)["Cookie"].orEmpty(),
-    authUser: String = "0",
+    authUser: String = YouTubeSession.authHeaders(ORIGIN)["X-Goog-AuthUser"] ?: "0",
     private val trackFilter: suspend (List<Track>) -> List<Track> = com.auralis.music.data.network.YouTubeShortsFilter::filter,
+    private val preview: Boolean = false,
+    private val renewal: (suspend (String) -> String?)? = null,
     private val transport: ((String, JSONObject?, Map<String, String>) -> String)? = null
 ) {
     @Volatile private var cookie: String = cookie
@@ -36,44 +49,152 @@ internal class YouTubeMusicClient(
             synchronized(this) {
                 val previous = cookie
                 cookie = mergeYouTubeCookies(previous, updates)
-                YouTubeSession.refreshCookies(previous, cookie)
+                if (!preview) YouTubeSession.refreshCookies(previous, cookie)
             }
         }
 
     companion object {
         const val ORIGIN = "https://music.youtube.com"
+        private val signedInPage = Regex("\"LOGGED_IN\"\\s*:\\s*true")
+        private val renewalLock = kotlinx.coroutines.sync.Mutex()
+        // Guarded by renewalLock. An explicit reconnection changes the revision immediately.
+        private var rejectedRevision = -1L
+        private var rejectedAtNs = 0L
+        private const val UNVERIFIED = "Couldn't verify the saved YouTube channel. Reconnect it in the YouTube Music tab."
         private val scopes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, YouTubeScope>>()
         @Volatile private var publicScope: Pair<Long, YouTubeScope>? = null
     }
     var scope = YouTubeScope(authUser = authUser); private set
 
+    /** Inspect just this browser account without modifying the active Auralis session. */
+    suspend fun previewAccount(): YouTubeBrowserAccount? = withContext(Dispatchers.IO) {
+        check(preview)
+        val index = scope.authUser
+        val page = send("$ORIGIN/?authuser=$index", null, headers())
+        val resolved = parseYouTubeScope(page)
+        if (!signedInPage.containsMatchIn(page) && index == "0") return@withContext null
+        if (resolved.authUser != index || !signedInPage.containsMatchIn(page)) return@withContext menuAccount(resolved)
+        scope = resolved
+        val identity = identity()
+        check(YouTubeSession.hasAuthCookies(cookie)) { "Reconnect this YouTube account in your browser." }
+        YouTubeBrowserAccount(identity, resolved, cookie)
+    }
+
+    // Some browser sessions always bootstrap the default account in HTML. Ask the
+    // indexed account menu directly, without sending that default channel's delegation.
+    private suspend fun menuAccount(bootstrap: YouTubeScope, verifyMenu: Boolean = false): YouTubeBrowserAccount? {
+        check(preview)
+        val index = scope.authUser
+        scope = YouTubeScope(version = bootstrap.version, authUser = index)
+        val menu = post("account/account_menu")
+        val context = menu.optJSONObject("responseContext") ?: return null
+        val web = context.optJSONObject("mainAppWebResponseContext")
+        if (web?.optBoolean("loggedOut") == true) return null
+        val syncId = listOf(web, context).filterNotNull().firstNotNullOfOrNull { obj ->
+            sequenceOf("datasyncId", "dataSyncId").map { obj.optString(it).substringBefore("||").trim() }
+                .firstOrNull { it.isNotEmpty() && it != "null" }
+        }
+        if (!verifyMenu && syncId != null && syncId == bootstrap.dataSyncId) return null
+        val account = parseYouTubeIdentity(menu) ?: return null
+        if (!YouTubeSession.hasAuthCookies(cookie)) return null
+        val fingerprint = if (verifyMenu || syncId == null) account.menuFingerprint() ?: return null else null
+        return YouTubeBrowserAccount(account, scope.copy(dataSyncId = syncId, menuIdentity = fingerprint), cookie)
+    }
+
     suspend fun resolveScope() = withContext(Dispatchers.IO) {
         check(YouTubeSession.hasAuthCookies(cookie)) { "Sign in to YouTube Music to load your library." }
+        val expectedId = YouTubeSession.syncIdFor(cookie, scope.authUser)
         val scopeKey = youtubeHomeAccountKey(cookie, scope.authUser)
-        scopes[scopeKey]?.takeIf { transport == null && System.currentTimeMillis() - it.first in 0..300_000L }?.let {
+        scopes[scopeKey]?.takeIf { transport == null && System.currentTimeMillis() - it.first in 0..300_000L &&
+            (expectedId.isNullOrBlank() || it.second.verificationId == expectedId) }?.let {
             scope = it.second
             return@withContext
         }
         val loggedOut = Regex("\"LOGGED_IN\"\\s*:\\s*false")
-        var html = send("$ORIGIN/?authuser=${scope.authUser}", null, headers())
-        // Google rotated the sign-in cookie in the browser: renew from the profile the listener
-        // connected (if any) and try once more before asking them to reconnect.
-        if (loggedOut.containsMatchIn(html) && transport == null) {
-            val stale = cookie
-            YouTubeSessionSource.renew(stale)?.let { fresh ->
-                synchronized(this) { cookie = fresh }
-                YouTubeSession.refreshCookies(stale, fresh)
-                html = send("$ORIGIN/?authuser=${scope.authUser}", null, headers())
+        val stale = cookie
+        val user = scope.authUser
+        val revision = YouTubeSession.revision.value
+        val url = "$ORIGIN/?authuser=$user"
+        // Stage response cookies. A logged-out page can expire the very cookies needed
+        // to identify the old account, and a candidate might belong to another user.
+        fun probe(candidate: String): Pair<String, String> {
+            var updated = candidate
+            val requestHeaders = headers(candidate)
+            val html = transport?.invoke(url, null, requestHeaders)
+                ?: youtubeHttp(url, null, requestHeaders) { updated = mergeYouTubeCookies(candidate, it) }
+            return html to updated
+        }
+        suspend fun selectedScope(page: String, candidate: String): YouTubeScope {
+            val bootstrap = parseYouTubeScope(page)
+            if (expectedId?.startsWith("menu:") == true) {
+                val account = YouTubeMusicClient(candidate, user, preview = true, transport = transport)
+                    .menuAccount(bootstrap, verifyMenu = true)
+                return account?.scope ?: bootstrap
+            }
+            if (bootstrap.authUser == user || expectedId.isNullOrBlank() || !signedInPage.containsMatchIn(page))
+                return bootstrap
+            val alternative = YouTubeMusicClient(candidate, user, preview = true, transport = transport)
+                .menuAccount(bootstrap)
+            return alternative?.scope?.takeIf { it.dataSyncId == expectedId } ?: bootstrap
+        }
+        val (html, updated) = probe(stale)
+        val menuScope = if (expectedId?.startsWith("menu:") == true) selectedScope(html, updated) else null
+        if (loggedOut.containsMatchIn(html) && menuScope?.menuIdentity == null) {
+            val expired = "Your YouTube session has expired. Please reconnect your browser profile."
+            check(expectedId != null && (transport == null || renewal != null)) { expired }
+            renewalLock.withLock {
+                ensureActive()
+                check(YouTubeSession.revision.value == revision) { expired }
+                val current = YouTubeSession.authHeaders(ORIGIN)["Cookie"] ?: error(expired)
+                check(YouTubeSession.syncIdFor(current, user) == expectedId) { expired }
+                if (transport == null && current == stale && rejectedRevision == revision &&
+                    System.nanoTime() - rejectedAtNs in 0L until 300_000_000_000L) error(UNVERIFIED)
+                val fresh = when {
+                    current != stale -> current
+                    renewal != null -> renewal.invoke(stale)
+                    else -> YouTubeSessionSource.candidate(stale)
+                } ?: error(expired)
+                check(YouTubeSession.hasAuthCookies(fresh)) { expired }
+                val (page, verified) = probe(fresh)
+                val selected = selectedScope(page, verified)
+                check(selected.authUser == user && (selected.menuIdentity != null ||
+                    (!loggedOut.containsMatchIn(page) && signedInPage.containsMatchIn(page)))) { expired }
+                // A rotated credential is not an identity. Require the saved channel ID,
+                // or the original credential for legacy sessions without a channel ID.
+                val matches = if (expectedId.isNotBlank()) selected.verificationId == expectedId
+                    else sameYouTubeAccountSession(stale, fresh)
+                if (!matches) {
+                    if (transport == null) {
+                        rejectedRevision = revision
+                        rejectedAtNs = System.nanoTime()
+                    }
+                    error(UNVERIFIED)
+                }
+                ensureActive()
+                synchronized(YouTubeSession) {
+                    check(YouTubeSession.revision.value == revision &&
+                        YouTubeSession.refreshCookies(current, verified)) { expired }
+                }
+                if (transport == null) rejectedRevision = -1L
+                cookie = verified
+                scope = selected
+            }
+        } else {
+            val resolved = menuScope ?: selectedScope(html, updated)
+            if (expectedId != null) {
+                check(resolved.authUser == user &&
+                    (expectedId.isBlank() || resolved.verificationId == expectedId)) { UNVERIFIED }
+            }
+            scope = resolved
+            if (updated != stale && YouTubeSession.hasAuthCookies(updated)) {
+                cookie = updated
+                YouTubeSession.refreshCookies(stale, updated)
             }
         }
-        check(!loggedOut.containsMatchIn(html)) {
-            "Your YouTube session has expired. Please reconnect your browser profile."
-        }
-        scope = parseYouTubeScope(html)
         // Login/library sync already resolved this selected account. Home can reuse that
         // context instead of fetching and parsing YouTube's full HTML again.
         if (scopes.size > 16) scopes.clear()
-        if (transport == null) scopes[scopeKey] = System.currentTimeMillis() to scope
+        if (transport == null) scopes[youtubeHomeAccountKey(cookie, scope.authUser)] = System.currentTimeMillis() to scope
     }
 
     /** Public Home uses its own visitor context and never requires an account. */
@@ -88,7 +209,7 @@ internal class YouTubeMusicClient(
         if (transport == null) publicScope = System.currentTimeMillis() to scope
     }
 
-    private fun headers(): Map<String, String> {
+    private fun headers(cookie: String = this.cookie): Map<String, String> {
         val cookies = YouTubeSession.parseCookies(cookie)
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val authorization = listOf("SAPISIDHASH" to (cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"]),
@@ -123,7 +244,8 @@ internal class YouTubeMusicClient(
         scope.dataSyncId?.let { user.put("onBehalfOfUser", it) }
         extras.put("context", JSONObject().put("client", client).put("user", user)
             .put("request", JSONObject().put("useSsl", true)))
-        val result = JSONObject(send("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false", extras, headers()))
+        val userQuery = if ((preview && endpoint == "account/account_menu") || scope.menuIdentity != null) "&authuser=${scope.authUser}" else ""
+        val result = JSONObject(send("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false$userQuery", extras, headers()))
         check(!result.has("error")) { "YouTube couldn't load this account. Please reconnect or try again." }
         result
     }

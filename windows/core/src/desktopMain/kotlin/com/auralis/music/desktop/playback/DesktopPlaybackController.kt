@@ -1119,12 +1119,21 @@ class DesktopPlaybackController(
     ): Choice = kotlinx.coroutines.coroutineScope {
         val quality = DesktopStreamResolver.quality
         if (AudioSource.LOSSLESS !in tried && resolveLossless != null && quality != AudioQuality.LOW) {
+            // The resolver uses blocking HTTP calls. Bound how long playback waits even
+            // when a cancelled lookup needs more time to finish its current socket read.
+            val lookup = scope.async {
+                try {
+                    resolveLossless.invoke(track)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
             val resolved = try {
-                resolveLossless.invoke(track)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
+                kotlinx.coroutines.withTimeoutOrNull(4_000L) { lookup.await() }
+            } finally {
+                lookup.cancel()
             }
             if (resolved != null) {
                 com.auralis.music.data.network.NetworkClientProvider.registerStreamHeaders(resolved.url, resolved.headers)
@@ -1381,8 +1390,7 @@ class DesktopPlaybackController(
 
     /**
      * A stream can open but never deliver (or stop mid-song) without libVLC reporting an error.
-     * No sound within [START_STALL_MS] of starting, or no progress for [PLAY_STALL_MS] while
-     * playing: first the same source is reopened (no YouTube request) unless the relay saw its
+     * If startup or playback stalls, reopen the same source first unless the relay saw its
      * upstream fail, then a fresh link is fetched if the intent has recovery allowance left.
      */
     private fun watchForStall(track: Track) {
@@ -1402,11 +1410,13 @@ class DesktopPlaybackController(
                     if (state == VlcAudioPlayer.State.ENDED || state == VlcAudioPlayer.State.ERROR) return@launch
                     continue
                 }
-                val limit = if (lastPosition < 0) START_STALL_MS else PLAY_STALL_MS
-                if ((System.nanoTime() - since) / 1_000_000 < limit) continue
-                val resumeAt = if (lastPosition < 0) (resumeAnchor?.takeIf { it.trackId == track.id }?.positionMs ?: 0L) else position
+                val elapsedMs = (System.nanoTime() - since) / 1_000_000
+                if (elapsedMs < 2_000L) continue
                 val local = currentLocalUrl
                 val upstream = local?.let(LocalStreamRelay::failureFor)
+                val refused = upstream?.category == FailureCategory.MEDIA_FORBIDDEN || upstream?.category?.networkWide == true
+                if (elapsedMs < stallDeadlineMs(lastPosition < 0, refused)) continue
+                val resumeAt = resumeAnchor?.takeIf { it.trackId == track.id }?.positionMs ?: position
                 val current = activeSource?.takeIf { it.trackId == track.id }
                 if (current == null || current.failureHandled.get()) return@launch
                 val length = player.lengthMs.value
@@ -1418,13 +1428,14 @@ class DesktopPlaybackController(
                     return@launch
                 }
 
+                player.streamBuffer.onStall()
                 val stalled = upstream ?: com.auralis.music.data.network.PlaybackFailure(
                     com.auralis.music.data.network.FailureCategory.TRANSIENT, "playback", detail = "stalled")
                 com.auralis.music.util.Log.w("DesktopPlayback", "${track.id} stalled ${if (lastPosition < 0) "before starting" else "at ${position}ms"} ${upstream ?: ""}")
                 // Another catalog's stream: reopen it once, then the next source.
                 val source = current.source
                 if (source != AudioSource.YOUTUBE) {
-                    if (local != null && reopenOnce(track, source, local, resumeAt, watch = false)) {
+                    if (!refused && local != null && reopenOnce(track, source, local, resumeAt, watch = false)) {
                         lastPosition = -1L
                         since = System.nanoTime()
                         continue
@@ -1433,7 +1444,7 @@ class DesktopPlaybackController(
                     return@launch
                 }
                 // YouTube refusing this network (or two recoveries already spent): other catalogs.
-                if (upstream?.category == FailureCategory.MEDIA_FORBIDDEN || upstream?.category?.networkWide == true || stallRetries >= 2) {
+                if (refused || stallRetries >= 2) {
                     switchSource(track, resumeAt, stalled)
                     return@launch
                 }
@@ -1461,8 +1472,6 @@ class DesktopPlaybackController(
 
     private companion object {
         const val OUTPUT_WAKE_MS = 1000L
-        const val START_STALL_MS = 6000L
-        const val PLAY_STALL_MS = 10_000L
         /** Played time that counts as meaningful progress (renews the recovery allowance). */
         const val PROGRESS_RENEW_MS = 20_000L
         /** Played time before the next song's stream is prepared. */

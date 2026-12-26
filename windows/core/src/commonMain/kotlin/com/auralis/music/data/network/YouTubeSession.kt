@@ -80,6 +80,10 @@ object YouTubeSession {
         if (changed) _revision.value++
     }
 
+    /** Only expose the identity for the exact active session, including its selected channel. */
+    @Synchronized fun syncIdFor(expected: String, user: String): String? =
+        dataSyncId.takeIf { cookie == expected && authUser == user && isSignedIn }
+
     /** A response from an older account must never replace a newly connected session. */
     @Synchronized fun refreshCookies(expected: String, updated: String): Boolean {
         if (cookie != expected || !hasAuthCookies(updated)) return false

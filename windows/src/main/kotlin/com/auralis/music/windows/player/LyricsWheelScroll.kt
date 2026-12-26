@@ -47,6 +47,10 @@ internal fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?,
     horizontal: Boolean = false, deferWheel: ((Float) -> Boolean)? = null): Modifier =
     wheelScrollWithPass(state, onUserScroll, horizontal, deferWheel, PointerEventPass.Initial)
 
+@Composable
+internal fun shelfWheelScroll(state: ScrollableState): Modifier =
+    wheelScrollWithPass(state, null, true, null, PointerEventPass.Initial, horizontalOnly = true)
+
 /**
  * Wheel and touchpad travel in display pixels, proportional to the input. Every delta adds its
  * full distance (no per-event or per-burst clamp) and the list eases toward the unspent total, so
@@ -57,7 +61,7 @@ internal fun wheelScroll(state: ScrollableState, onUserScroll: (() -> Unit)?,
 @Composable
 private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Unit)?,
     horizontal: Boolean, deferWheel: ((Float) -> Boolean)?,
-    eventPass: PointerEventPass): Modifier {
+    eventPass: PointerEventPass, horizontalOnly: Boolean = false): Modifier {
     val defer by rememberUpdatedState(deferWheel)
     val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
     val density = LocalDensity.current
@@ -83,7 +87,7 @@ private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Uni
                                 val ease = if (motion.precise) PRECISE_EASE_SECONDS else NOTCH_EASE_SECONDS
                                 motion.pending * (1f - exp(-seconds / ease))
                             } else {
-                                motion.nextStep(seconds)
+                                motion.nextStep(seconds, if (horizontal && motion.precise) 90f else 34f)
                             }
                             // Land the tail instead of creeping through sub-pixel frames.
                             if (abs(motion.pending - step) < .5f) step = motion.pending
@@ -116,12 +120,14 @@ private fun wheelScrollWithPass(state: ScrollableState, onUserScroll: (() -> Uni
                 }
                 val dy = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
                 val dx = event.changes.sumOf { it.scrollDelta.x.toDouble() }.toFloat()
+                val shift = event.keyboardModifiers.isShiftPressed || (event.nativeEvent as? MouseWheelEvent)?.isShiftDown == true
+                if (horizontalOnly && !shift && abs(dx) <= abs(dy)) continue
                 val delta = if (horizontal && abs(dx) > abs(dy)) dx else dy
                 if (!delta.isFinite() || delta == 0f) continue
                 val wheel = event.nativeEvent as? MouseWheelEvent
                 if (wheel?.isControlDown == true && !lyrics || defer?.invoke(delta) == true) continue
                 if (horizontal && !(if (delta > 0) state.canScrollForward else state.canScrollBackward)) continue
-                if (!horizontal && !lyrics && (wheel?.isShiftDown == true ||
+                if (!horizontal && !lyrics && (shift ||
                         event.changes.any { abs(it.scrollDelta.x) > abs(it.scrollDelta.y) })) continue
                 callback?.invoke()
                 val time = event.changes.first().uptimeMillis
@@ -177,7 +183,7 @@ private const val ACCELERATION_SLOW_MS = 110L
 private const val ACCELERATION_FAST_MS = 20L
 private const val MAX_NOTCH_BOOST = 2.5f
 
-private class WheelMotion(
+internal class WheelMotion(
     var pending: Float = 0f,
     var precise: Boolean = false,
     var boost: Float = 1f,
@@ -188,8 +194,7 @@ private class WheelMotion(
 
     // Exact critically damped spring over the elapsed frame. More wheel ticks move
     // the target without restarting the animation or creating a velocity jump.
-    fun nextStep(seconds: Float): Float {
-        val rate = 34f
+    fun nextStep(seconds: Float, rate: Float): Float {
         val decay = exp(-rate * seconds)
         val slope = rate * pending - velocity
         val remaining = (pending + slope * seconds) * decay

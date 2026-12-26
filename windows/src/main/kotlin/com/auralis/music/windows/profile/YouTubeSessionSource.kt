@@ -29,6 +29,9 @@ internal object YouTubeSessionSource {
     /** The session came from somewhere else (a pasted cookie): nothing to renew from. */
     fun forget() = runCatching { store.putStrings(mapOf("mode" to "", "database" to "")) }
 
+    fun isRemembered(profile: BrowserYouTubeLogin.Profile): Boolean =
+        store.getString("mode", "") == "profile" && store.getString("database", "") == profile.database.absolutePath
+
     private fun profile(): BrowserYouTubeLogin.Profile? {
         val database = store.getString("database", "").orEmpty().takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile } ?: return null
         return BrowserYouTubeLogin.Profile(store.getString("browser", "").orEmpty(), store.getString("name", "").orEmpty(), database,
@@ -36,11 +39,8 @@ internal object YouTubeSessionSource {
             store.getString("localState", "").orEmpty().takeIf { it.isNotBlank() }?.let(::File))
     }
 
-    /**
-     * A current session from the remembered profile, when it differs from [stale] and is the same
-     * account (same SAPISID). Null when there is no profile, it can't be read, or it holds nothing newer.
-     */
-    suspend fun renew(stale: String): String? {
+    /** An unverified candidate. The client must confirm the selected account before saving it. */
+    suspend fun candidate(stale: String): String? {
         val fresh = if (store.getString("mode", "") == "auralis") {
             YouTubeBrowserSignIn.renew() ?: return null
         } else {
@@ -48,13 +48,6 @@ internal object YouTubeSessionSource {
             runCatching { BrowserYouTubeLogin.read(profile) }
                 .onFailure { Log.w(TAG, "Couldn't renew from ${profile.label}: ${it.message}") }.getOrNull() ?: return null
         }
-        if (fresh == stale) return null
-        val account = { cookie: String -> YouTubeSession.parseCookies(cookie).let { it["SAPISID"] ?: it["__Secure-3PAPISID"] } }
-        if (account(fresh) != account(stale)) {
-            Log.w(TAG, "The renewed session is a different YouTube account; not switching automatically")
-            return null
-        }
-        Log.i(TAG, "Renewed the YouTube session")
-        return fresh
+        return fresh.takeIf { it != stale && YouTubeSession.hasAuthCookies(it) }
     }
 }

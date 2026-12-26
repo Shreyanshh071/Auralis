@@ -62,7 +62,7 @@ internal fun LibraryArch(
                 state = scroll, horizontalArrangement = Arrangement.spacedBy(gap),
                 modifier = Modifier.fillMaxWidth().height(height + rise + 2.dp)
                     .then(if (library.size > slots) Modifier.hoverable(hover)
-                        .then(wheelScroll(scroll, null, horizontal = true)).mouseDragScroll(scroll) else Modifier)
+                        .then(wheelScroll(scroll, null, horizontal = true)).mouseDragScroll(scroll, handleWheel = false) else Modifier)
                     .drawBehind {
                         val y = height.toPx() / 2
                         val h = rise.toPx()

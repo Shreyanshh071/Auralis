@@ -1,6 +1,11 @@
 package com.auralis.music.windows.settings
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -356,7 +361,7 @@ internal fun UpdatesPane() {
 
     val checking = update == DesktopUpdater.State.Idle || update == DesktopUpdater.State.Checking
     val actions: @Composable () -> Unit = {
-        Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (val s = update) {
                 DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> FilledAction(desktopText("Checking…"), enabled = false) {}
                 is DesktopUpdater.State.UpToDate, is DesktopUpdater.State.Failed -> FilledAction(desktopText("Check again"), onClick = check)
@@ -374,51 +379,54 @@ internal fun UpdatesPane() {
             }
         }
     }
-    SettingsGroup("Current version", Icons.Outlined.SystemUpdateAlt) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+    val platform = if (isMacOs) "macOS" else "Windows"
+    val detail = when (val state = update) {
+        DesktopUpdater.State.Idle, DesktopUpdater.State.Checking, is DesktopUpdater.State.UpToDate -> null
+        is DesktopUpdater.State.Failed -> state.message
+        is DesktopUpdater.State.Available -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
+            "Download the new version from the release page." else "Download the installer from the release page.")
+        is DesktopUpdater.State.Downloading -> desktopText("Auralis downloads it in the background. Keep listening.")
+        is DesktopUpdater.State.Ready -> desktopText("Downloaded. Restart Auralis to finish updating.")
+    }
+    val panel = RoundedCornerShape(20.dp)
+    val rim = BorderStroke(1.dp, onBackground.copy(alpha = .12f))
+    Surface(Modifier.fillMaxWidth().settingJumpTarget("Current version", group = true),
+        shape = panel, border = rim, color = Color.Transparent) {
+        Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(
+            listOf(primary.copy(alpha = .13f), onBackground.copy(alpha = .045f))
+        )).padding(20.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val inlineActions = maxWidth >= 620.dp
+                val inlineActions = maxWidth >= 560.dp && update !is DesktopUpdater.State.Available &&
+                    update !is DesktopUpdater.State.Ready
+                val actionInset = if (maxWidth >= 410.dp) 72.dp else 0.dp
                 val hasActions = update !is DesktopUpdater.State.Downloading
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Box(Modifier.align(if (inlineActions) Alignment.CenterVertically else Alignment.Top)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         UpdateOrb(update, checking, primary)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = updateTitle(update),
-                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-                            label = "updateTitle"
-                        ) { title -> Text(title, color = onBackground, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold) }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            when (val s = update) {
-                                DesktopUpdater.State.Idle, DesktopUpdater.State.Checking -> desktopText("Please wait while we check for the latest features.")
-                                is DesktopUpdater.State.UpToDate -> desktopText("You're on the latest version, v%1\$s.", s.installed)
-                                is DesktopUpdater.State.Failed -> s.message
-                                is DesktopUpdater.State.Available -> desktopText(if (DesktopUpdater.platform == ReleasePlatform.MACOS)
-                                    "This copy can't update itself. Download the new version from the release page."
-                                    else "This copy can't update itself. Download the installer from the release page.")
-                                is DesktopUpdater.State.Downloading -> desktopText("Auralis downloads it in the background. Keep listening.")
-                                is DesktopUpdater.State.Ready -> desktopText("Downloaded. Restart Auralis to finish updating.")
-                            },
-                            color = muted, fontSize = 13.5.sp, lineHeight = 19.sp
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            UpdateChip(desktopText("Installed v%1\$s", version))
-                            UpdateChip(if (isMacOs) "macOS · FOSS" else "Windows · FOSS")
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            AnimatedContent(
+                                targetState = updateTitle(update),
+                                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                                label = "updateTitle"
+                            ) { title ->
+                                Text(title, color = onBackground, fontSize = 21.sp, lineHeight = 26.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(desktopText("Installed v%1\$s", version) + "  ·  $platform  ·  FOSS",
+                                color = muted, fontSize = 13.sp, lineHeight = 18.sp)
                             if (release != null) {
                                 UpdateChip(desktopText("New v%1\$s", release.displayVersion) +
-                                    (if (release.installer.size > 0) " · " + com.auralis.music.util.formatBytes(release.installer.size) else ""), accent = true)
+                                    (if (release.installer.size > 0) " · " + com.auralis.music.util.formatBytes(release.installer.size) else ""),
+                                    accent = true)
                             }
+                            if (detail != null) Text(detail, color = muted, fontSize = 14.sp, lineHeight = 20.sp)
                         }
-                        if (!inlineActions && hasActions) {
-                            Spacer(Modifier.height(16.dp))
-                            actions()
-                        }
+                        if (inlineActions && hasActions) actions()
                     }
-                    if (inlineActions && hasActions) actions()
+                    if (!inlineActions && hasActions) {
+                        Box(Modifier.padding(start = actionInset)) { actions() }
+                    }
                 }
             }
             val download = update as? DesktopUpdater.State.Downloading
@@ -441,42 +449,48 @@ internal fun UpdatesPane() {
             }
         }
     }
-    if (release != null) {
-        Surface(shape = RoundedCornerShape(24.dp), color = onBackground.copy(alpha = .05f), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(desktopText("What's new in v%1\$s", release.displayVersion), color = onBackground, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                ReleaseNotes(release.notes, onBackground, primary)
-            }
-        }
-    }
     key(revision) {
-        SettingsGroup("Update settings", Icons.Outlined.SystemUpdateAlt) {
+        SettingsGroup("Update settings", Icons.Outlined.Tune) {
             SettingToggle("Automatically check for updates", "On startup and hourly while Auralis is open", UpdatePreferences.autoCheck) {
                 UpdatePreferences.autoCheck = it
             }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = onBackground.copy(alpha = .08f))
             SettingToggle("Enable update notifications", "Show a pop-up when a newer version is found", UpdatePreferences.prompts) {
                 UpdatePreferences.prompts = it
             }
         }
     }
-    SettingsGroup("Changelog", Icons.AutoMirrored.Outlined.Article) {
-        val bundledNotes = remember(version) {
-            DesktopReleaseCheck::class.java.getResourceAsStream("/desktop-release-notes-$version.txt")
-                ?.bufferedReader()?.use { it.readText().trim() }.orEmpty()
-        }
-        val shown = latest
-        val notesVersion = shown?.displayVersion ?: version
-        Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Auralis · $notesVersion", color = onBackground, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                ReleaseNotes(shown?.notes?.ifBlank { null } ?: bundledNotes.takeIf { notesVersion == version }, onBackground, primary)
-                if (shown != null) {
-                    Text(desktopText("View release and installers"),
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { openUrl(shown.pageUrl) }.pointerHoverIcon(PointerIcon.Hand)
-                            .padding(vertical = 4.dp),
-                        color = primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+
+    val bundledNotes = remember(version) {
+        DesktopReleaseCheck::class.java.getResourceAsStream("/desktop-release-notes-$version.txt")
+            ?.bufferedReader()?.use { it.readText().trim() }.orEmpty()
+    }
+    val shown = release ?: latest
+    val notesVersion = shown?.displayVersion ?: version
+    val notes = shown?.notes?.takeIf { it.isNotBlank() }
+        ?: latest?.takeIf { it.displayVersion == notesVersion }?.notes?.takeIf { it.isNotBlank() }
+        ?: bundledNotes.takeIf { notesVersion == version }
+    Column(Modifier.fillMaxWidth().settingJumpTarget("Changelog", group = true),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.Article, null, Modifier.size(19.dp), tint = muted)
+                Text(desktopText("Changelog"), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, color = onBackground)
+                UpdateChip("v$notesVersion")
+            }
+            if (shown != null && update !is DesktopUpdater.State.Available) {
+                TextButton(onClick = { openUrl(shown.pageUrl) }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
+                    Text(desktopText("View release and installers"), fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Outlined.OpenInNew, null, Modifier.size(15.dp))
                 }
             }
+        }
+        Surface(Modifier.fillMaxWidth(), shape = panel, border = rim, color = onBackground.copy(alpha = .045f)) {
+            key(notesVersion) { ReleaseNotes(notes, onBackground, primary) }
         }
     }
 }
@@ -493,7 +507,7 @@ private fun UpdateOrb(state: DesktopUpdater.State, checking: Boolean, primary: C
     }
     val tone = if (state is DesktopUpdater.State.Failed) Color(0xFFFF6B6B) else primary
     Box(
-        Modifier.size(64.dp).clip(CircleShape)
+        Modifier.size(56.dp).clip(CircleShape)
             .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(tone.copy(alpha = .42f), tone.copy(alpha = .12f))))
             .border(1.dp, tone.copy(alpha = .35f), CircleShape),
         contentAlignment = Alignment.Center
@@ -528,7 +542,7 @@ private fun updateTitle(state: DesktopUpdater.State): String = when (state) {
 @Composable
 private fun FilledAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.widthIn(min = 170.dp).height(44.dp).pointerHoverIcon(PointerIcon.Hand)) {
+        modifier = Modifier.heightIn(min = 42.dp).pointerHoverIcon(PointerIcon.Hand)) {
         Text(text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
@@ -536,7 +550,7 @@ private fun FilledAction(text: String, enabled: Boolean = true, onClick: () -> U
 @Composable
 private fun OutlinedAction(text: String, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.widthIn(min = 170.dp).height(44.dp).pointerHoverIcon(PointerIcon.Hand)) {
+        modifier = Modifier.heightIn(min = 42.dp).pointerHoverIcon(PointerIcon.Hand)) {
         Text(text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -585,24 +599,86 @@ private fun DrawScope.drawWave(from: Float, to: Float, color: Color, stroke: Flo
 }
 
 /** Release notes, lightly rendered like the phone: headings, bullets, **bold**, `code` and [links](url). */
+internal data class ReleaseSection(val title: String?, val lines: List<String>)
+
+internal fun releaseSections(markdown: String): List<ReleaseSection> {
+    val sections = mutableListOf<ReleaseSection>()
+    val lines = mutableListOf<String>()
+    var title: String? = null
+    fun flush() {
+        if (lines.isNotEmpty() || title != null) sections += ReleaseSection(title, lines.toList())
+        lines.clear()
+    }
+    for (raw in markdown.lineSequence()) {
+        val line = raw.trim()
+        if (line.isBlank() || line == "---") continue
+        val heading = when {
+            line.startsWith("#") -> line.trimStart('#').trim()
+            line.length > 4 && line.startsWith("**") && line.endsWith("**") &&
+                "**" !in line.drop(2).dropLast(2) -> line.drop(2).dropLast(2).trim()
+            else -> null
+        }
+        if (heading == null) {
+            lines += line
+        } else if (heading.isNotBlank() && !heading.replace("’", "'").equals("What's new", ignoreCase = true)) {
+            flush()
+            title = heading
+        }
+    }
+    flush()
+    return sections
+}
+
 @Composable
 private fun ReleaseNotes(markdown: String?, textColor: Color, accent: Color) {
-    val body = markdown?.trim().orEmpty()
-    if (body.isEmpty()) {
-        Text(desktopText("No release notes for this version."), color = textColor.copy(alpha = .66f), fontSize = 14.sp)
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        body.lines().map { it.trimEnd() }.filter { it.isNotBlank() }.forEach { raw ->
-            val line = raw.trimStart()
-            when {
-                line.startsWith("#") -> Text(inline(line.trimStart('#').trim(), accent), color = textColor, fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("+ ") || line.startsWith("• ") -> Row {
-                    Text("•  ", color = textColor, fontSize = 14.sp, lineHeight = 21.sp)
-                    Text(inline(line.drop(2).trim(), accent), color = textColor, fontSize = 14.sp, lineHeight = 21.sp)
+    val sections = remember(markdown) { releaseSections(markdown.orEmpty()) }
+    val firstTopic = sections.indexOfFirst { it.title != null && it.lines.isNotEmpty() }
+    val reduced = com.auralis.music.ui.theme.LocalReducedMotion.current
+    Column(Modifier.fillMaxWidth()) {
+        if (sections.isEmpty()) {
+            Text(desktopText("No release notes for this version."), Modifier.padding(18.dp),
+                color = textColor.copy(alpha = .7f), fontSize = 14.sp)
+        }
+        sections.forEachIndexed { index, section ->
+            if (index > 0) HorizontalDivider(color = textColor.copy(alpha = .10f))
+            val heading = section.title
+            val expandable = heading != null && section.lines.isNotEmpty()
+            var expanded by remember(section) { mutableStateOf(index == firstTopic || heading == null) }
+            if (heading != null) {
+                val turn by animateFloatAsState(if (expanded) 180f else 0f,
+                    animationSpec = tween(if (reduced) 0 else 170), label = "releaseSection")
+                Row(Modifier.fillMaxWidth()
+                    .clickable(enabled = expandable, role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(inline(heading, accent), Modifier.weight(1f), color = textColor,
+                        fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+                    if (expandable) Icon(Icons.Outlined.ExpandMore,
+                        desktopText(if (expanded) "Collapse" else "Expand"),
+                        Modifier.size(20.dp).graphicsLayer { rotationZ = turn }, tint = textColor.copy(alpha = .8f))
                 }
-                else -> Text(inline(line, accent), color = textColor, fontSize = 14.sp, lineHeight = 21.sp)
+            }
+            if (section.lines.isNotEmpty()) {
+                if (heading == null || reduced) {
+                    if (expanded) ReleaseLines(section, textColor, accent)
+                } else {
+                    AnimatedVisibility(visible = expanded) { ReleaseLines(section, textColor, accent) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseLines(section: ReleaseSection, textColor: Color, accent: Color) {
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp,
+        top = if (section.title == null) 16.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        section.lines.forEach { line ->
+            val bullet = line.take(2) in listOf("- ", "* ", "+ ", "• ")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bullet) Box(Modifier.padding(top = 8.dp).size(5.dp).background(accent, CircleShape))
+                Text(inline(if (bullet) line.drop(2).trim() else line, accent),
+                    color = textColor.copy(alpha = .84f), fontSize = 14.sp, lineHeight = 21.sp)
             }
         }
     }
