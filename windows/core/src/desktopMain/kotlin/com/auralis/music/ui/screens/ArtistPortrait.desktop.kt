@@ -1,5 +1,8 @@
 package com.auralis.music.ui.screens
 
+import androidx.compose.animation.core.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -34,6 +37,15 @@ internal actual fun ArtistPortrait(url: String, name: String, stacked: Boolean, 
             .size(DesktopArtworkRenderer.LARGE_PX).crossfade(true).build()
     })
     val playing by remember(motion) { derivedStateOf { motion?.value != null } }
+    // Only read animation values inside draw/layer callbacks, keeping the artist page
+    // out of frame-by-frame recomposition. The caller gates visibility and reduced motion.
+    val drift = if (motion != null && !playing && url.isNotBlank()) {
+        rememberInfiniteTransition(label = "Portrait").animateFloat(
+            initialValue = 0f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(11500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "Portrait drift"
+        )
+    } else null
     // Extend only the backdrop under the next heading, keeping the list and hit targets in place.
     BoxWithConstraints(modifier.layout { measurable, constraints ->
         val extra = if (playing) 48.dp.roundToPx() else 0
@@ -53,12 +65,34 @@ internal actual fun ArtistPortrait(url: String, name: String, stacked: Boolean, 
         // Render the soft colour field at a fraction of the display resolution.
         Image(painter, null, contentScale = ContentScale.FillBounds,
             modifier = Modifier.size(maxWidth / 6, maxHeight / 6)
-                .graphicsLayer { scaleX = 6.15f; scaleY = 6.15f }.blur(12.dp))
+                .graphicsLayer {
+                    val progress = drift?.value ?: .5f
+                    scaleX = if (drift == null) 6.15f else 6.8f
+                    scaleY = scaleX
+                    translationX = size.width * (.5f - progress) * .46f
+                }.blur(12.dp))
+        if (drift != null) {
+            Box(Modifier.matchParentSize().drawBehind {
+                val progress = drift.value
+                drawRect(Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = .05f + .05f * progress), Color.Transparent),
+                    center = Offset(size.width * (.62f + .24f * progress), size.height * .28f),
+                    radius = size.width * .50f
+                ))
+            })
+        }
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(photoHeight)) {
             Image(painter, name, contentScale = ContentScale.Fit,
                 modifier = Modifier.align(if (stacked) Alignment.Center else Alignment.CenterEnd)
                     .widthIn(max = this@BoxWithConstraints.maxWidth * if (stacked) 1f else .56f)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        val progress = drift?.value ?: 0f
+                        scaleX = 1f + progress * .065f
+                        scaleY = scaleX
+                        translationX = size.width * progress * .016f
+                        translationY = size.height * progress * .009f
+                    }
                     .drawWithCache {
                         val fade = Brush.horizontalGradient(
                             0f to Color.Transparent, .08f to Color.Black.copy(alpha = .18f),

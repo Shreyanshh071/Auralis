@@ -404,7 +404,7 @@ object UpdateChecker {
         if (shouldOffer(updateInfo.latestVersion, prefs.getString("skipped_version", null))) _updateOffer.value = updateInfo
     }
 
-    /** "Later": this version isn't offered again, and the next one is. */
+    /** "Skip this version": this version isn't offered again, and the next one is. */
     fun skipOffer(context: Context, updateInfo: UpdateInfo) {
         context.getSharedPreferences("auralis_update_notice", Context.MODE_PRIVATE).edit()
             .putString("skipped_version", updateInfo.latestVersion).apply()

@@ -26,8 +26,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun UpdaterScreen(
-    onDismiss: () -> Unit,
-    startUpdate: Boolean = false
+    onDismiss: () -> Unit
 ) {
     androidx.activity.compose.BackHandler(enabled = true) {
         onDismiss()
@@ -39,8 +38,7 @@ fun UpdaterScreen(
     val settings by dataStore.settingsFlow.collectAsState(initial = UpdaterSettings())
 
     val currentVersion = remember { UpdateChecker.getCurrentVersion(context) }
-    var showUpdateFlow by rememberSaveable { mutableStateOf(startUpdate) }
-    LaunchedEffect(startUpdate) { if (startUpdate) UpdateFlow.open(context) }
+    var showUpdateFlow by rememberSaveable { mutableStateOf(false) }
     val updatePhase by UpdateFlow.phase.collectAsState()
     val isChecking = updatePhase == UpdatePhase.Checking
     var showChangelog by rememberSaveable { mutableStateOf(false) }

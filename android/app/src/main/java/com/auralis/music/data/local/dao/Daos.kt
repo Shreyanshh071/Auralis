@@ -152,6 +152,11 @@ interface PlaylistDao {
     @Upsert
     suspend fun insertCrossRefs(refs: List<PlaylistTrackCrossRef>)
 
+    @Transaction
+    suspend fun removeRecording(playlistId: String, trackIds: List<String>) {
+        trackIds.forEach { removeTrackFromPlaylist(playlistId, it) }
+    }
+
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
 

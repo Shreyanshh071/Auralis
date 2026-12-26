@@ -16,8 +16,7 @@ import com.auralis.music.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -297,7 +296,7 @@ private fun FlowingAuraWaves() {
         val umber = Color(0xFF6B4527)
         val charcoal = Color(0xFF151312)
         val black = Color(0xFF060505)
-        // Back to front, from behind the status bar down to the feature pills.
+        // Sweep behind the header and soften into the dark area above the controls.
         listOf(
             WaveRibbon(.00f, .030f, 1.40f, .110f, .045f, 0.0f, listOf(charcoal, umber, darkBrown)),
             WaveRibbon(.06f, .035f, 1.10f, .100f, .060f, 1.3f, listOf(brown, softGold, charcoal)),
@@ -306,6 +305,8 @@ private fun FlowingAuraWaves() {
             WaveRibbon(.24f, .035f, 1.50f, .100f, .050f, 5.0f, listOf(darkBrown, umber, brown)),
             WaveRibbon(.30f, .030f, 1.30f, .080f, .065f, 0.7f, listOf(charcoal, brown, softGold)),
             WaveRibbon(.35f, .025f, 1.70f, .060f, .045f, 2.1f, listOf(black, darkBrown, umber)),
+            WaveRibbon(.54f, .085f, 1.55f, .085f, .036f, .9f, listOf(black, brown, darkBrown)),
+            WaveRibbon(.59f, .075f, 1.65f, .035f, .036f, 1.2f, listOf(charcoal, softGold, darkBrown)),
         )
     }
     // RenderEffect blur exists from Android 12; older phones get fainter, unblurred bands.
@@ -358,7 +359,6 @@ private fun DrawScope.ribbonBrush(ribbon: WaveRibbon, t: Float, alpha: Float): B
  * Fully functional with real Firebase Google Sign-In & Email/Password Authentication.
  * Features living dynamic atmospheric color aura in sync with Auralis design system.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WelcomeScreen(
     authUiState: AuthUiState,
@@ -395,11 +395,12 @@ fun WelcomeScreen(
                         .background(Color.Transparent)
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 24.dp)
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .widthIn(max = 460.dp).fillMaxSize()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -407,16 +408,16 @@ fun WelcomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 40.dp)
+                                .padding(top = 32.dp)
                         ) {
                             // App Logo Box with synchronized ambient breathing halo
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(bottom = 28.dp)
+                                modifier = Modifier.padding(bottom = 44.dp)
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(56.dp)
+                                    modifier = Modifier.size(46.dp)
                                 ) {
                                     // Ambient breathing glow halo behind logo
                                     Box(
@@ -437,7 +438,7 @@ fun WelcomeScreen(
                                         painter = painterResource(id = R.drawable.ic_auralis_logo),
                                         contentDescription = str(R.string.auralis_logo),
                                         modifier = Modifier
-                                            .size(54.dp)
+                                            .size(46.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
                                     )
@@ -450,7 +451,7 @@ fun WelcomeScreen(
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White,
-                                    fontSize = 32.sp
+                                    fontSize = 29.sp
                                 )
                             }
 
@@ -460,8 +461,9 @@ fun WelcomeScreen(
                                 style = MaterialTheme.typography.headlineLarge,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White,
-                                fontSize = 40.sp,
-                                lineHeight = 46.sp
+                                fontSize = 42.sp,
+                                letterSpacing = (-1.4).sp,
+                                lineHeight = 45.sp
                             )
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -470,22 +472,22 @@ fun WelcomeScreen(
                             Text(
                                 text = str(R.string.stream_discover_and_vibe_all_in_one_plac),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.65f),
+                                color = Color.White.copy(alpha = 0.8f),
                                 fontSize = 15.sp,
                                 lineHeight = 22.sp
                             )
 
                             Spacer(modifier = Modifier.height(28.dp))
 
-                            // Feature Pills (FlowRow)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FeaturePill(icon = Icons.Default.MusicNote, text = str(R.string.millions_of_songs))
-                                FeaturePill(icon = Icons.Default.GraphicEq, text = str(R.string.live_lyrics))
-                                FeaturePill(icon = Icons.AutoMirrored.Filled.QueueMusic, text = str(R.string.smart_queue))
-                                FeaturePill(icon = Icons.Default.ElectricBolt, text = str(R.string.no_ads))
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FeaturePill(Icons.Default.MusicNote, str(R.string.millions_of_songs), Modifier.weight(1f))
+                                    FeaturePill(Icons.Default.GraphicEq, str(R.string.live_lyrics), Modifier.weight(1f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    FeaturePill(Icons.AutoMirrored.Filled.QueueMusic, str(R.string.smart_queue), Modifier.weight(1f))
+                                    FeaturePill(Icons.Default.ElectricBolt, str(R.string.no_ads), Modifier.weight(1f))
+                                }
                             }
                         }
 
@@ -506,7 +508,7 @@ fun WelcomeScreen(
                                     .background(Color(0xCC181614))
                                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                                     .tactileBounce(scaleDown = 0.96f) {
-                                        onContinueWithGoogle()
+                                        if (!authUiState.isSyncing) onContinueWithGoogle()
                                     }
                                     .padding(vertical = 16.dp),
                                 contentAlignment = Alignment.Center
@@ -557,17 +559,17 @@ fun WelcomeScreen(
                                         )
                                     )
                                     .tactileBounce(scaleDown = 0.96f) {
-                                        isEmailAuthOpen = true
+                                        if (!authUiState.isSyncing) isEmailAuthOpen = true
                                     }
                                     .padding(vertical = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = str(R.string.sign_up_in_with_email),
-                                    color = Color(0xFF140D05),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Email, null, Modifier.size(20.dp), tint = Color(0xFF241408))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(str(R.string.welcome_email), color = Color(0xFF241408),
+                                        fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                }
                             }
 
                             if (!authUiState.syncMessage.isNullOrBlank()) {
@@ -666,7 +668,7 @@ private fun EmailAuthFullScreen(
 
                 // 2. Headline & Subtitle
                 Text(
-                    text = str(R.string.welcome_back),
+                    text = str(if (authMode == 0) R.string.create_account else R.string.welcome_back),
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -1001,20 +1003,20 @@ private fun DarkInputField(
 }
 
 @Composable
-private fun FeaturePill(icon: ImageVector, text: String) {
+private fun FeaturePill(icon: ImageVector, text: String, modifier: Modifier) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
-            .background(Color(0x991E1813))
-            .border(1.dp, ONBOARDING_PEACH.copy(alpha = 0.28f), CircleShape)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .background(Brush.horizontalGradient(listOf(Color(0x30FFBF82), Color(0x12FFFFFF))))
+            .border(1.dp, ONBOARDING_PEACH.copy(alpha = 0.22f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = ONBOARDING_PEACH,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(17.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(

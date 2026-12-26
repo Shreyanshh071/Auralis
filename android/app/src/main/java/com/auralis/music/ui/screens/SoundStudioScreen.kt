@@ -27,6 +27,7 @@ internal fun SoundStudioScreen(back: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         SettingsPage("Sound Studio", back, progressiveBlur = true, predictiveBack = page == null) {
             item { StudioPresets(studio) }
+            item(key = "output") { StudioOutput() }
             item {
                 StudioPanel {
                     StudioSwitch("3D room", s.room.enabled) { studio.update { copy(room = room.copy(enabled = it)) } }
@@ -284,5 +285,43 @@ private fun VolumePanel(studio: SoundStudio, s: StudioSettings) {
                 StudioHint("Applies to Auralis volume before the device volume controls.")
             }
         }
+    }
+}
+
+@Composable
+private fun StudioOutput() {
+    val context = LocalContext.current
+    val player = remember(context) { com.auralis.music.data.service.AuralisAudioPlayer.getInstance(context) }
+    val output = player.output
+    val state by output.state.collectAsState()
+    var confirm by remember { mutableStateOf<Int?>(null) }
+    var pipeline by remember { mutableStateOf(false) }
+    StudioPanel {
+        StudioTitle("Audio output") { StudioAction("Pipeline  →") { pipeline = true } }
+        StudioHint(listOfNotNull(state.device, state.status).joinToString(" · "))
+        HorizontalDivider()
+        StudioSwitch("Wired headphone bypass", state.wired, output::wired)
+        StudioHint("Skip Studio effects, normalization and transitions on the headphone jack. Android may still mix audio.")
+        HorizontalDivider()
+        if (state.usbDevice != null || (state.usb && android.os.Build.VERSION.SDK_INT >= 34)) {
+            StudioSwitch("USB bit-perfect", state.usbDevice != null) { enabled ->
+                if (enabled) confirm = state.routeId else output.usb(null)
+            }
+        } else StudioTitle("USB bit-perfect")
+        StudioHint(when {
+            android.os.Build.VERSION.SDK_INT < 34 -> "Requires Android 14 or later and a compatible USB DAC."
+            state.usbDevice != null -> "Enabled for this connection. Check Pipeline for the current format and mixer status."
+            else -> "Play a track through a USB DAC to enable this mode. It bypasses Studio effects and transitions and requests an exact format match."
+        })
+    }
+    if (pipeline) com.auralis.music.ui.player.PlaybackStatsSheet { pipeline = false }
+    confirm?.let { id ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Enable USB bit-perfect?") },
+            text = { Text("Your phone’s volume buttons may stop working and the DAC may play at full volume. Lower the DAC’s own volume before enabling. Leave this off if it has no volume control.") },
+            confirmButton = { TextButton(onClick = { output.usb(id); confirm = null }) { Text("Enable for this DAC") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
+        )
     }
 }

@@ -108,6 +108,12 @@ class LibraryRepositoryImpl(
         }.flowOn(Dispatchers.Default)
     }
 
+    private fun PlaylistEntity.isYouTubeImport() =
+        id.startsWith("imported:youtube_music:") || description == "Imported from YouTube Music"
+
+    private suspend fun isYouTubeImport(playlistId: String) =
+        playlistDao.getPlaylistEntity(playlistId)?.isYouTubeImport() == true
+
     private fun PlaylistEntity.withTracks(rows: List<TrackEntity>): Playlist {
         val imported = id.startsWith("imported:")
         val tracks = rows.mapNotNull { row ->
@@ -119,7 +125,7 @@ class LibraryRepositoryImpl(
             title = title,
             description = description,
             coverUrl = coverUrl,
-            tracks = tracks,
+            tracks = uniquePlaylistRecordings(tracks, isYouTubeImport()),
             createdAt = createdAt,
             isCustom = isCustom
         )
@@ -174,7 +180,8 @@ class LibraryRepositoryImpl(
 
     override suspend fun addTrackToPlaylist(playlistId: String, track: Track): Boolean {
         val orderedTracks = playlistDao.getOrderedTracksForPlaylist(playlistId)
-        if (orderedTracks.any { samePlaylistRecording(it.toDomain(), track) }) {
+        val youtubeImport = isYouTubeImport(playlistId)
+        if (orderedTracks.any { samePlaylistRecording(it.toDomain(), track, youtubeImport) }) {
             return false
         }
         trackDao.upsertTrackPreservingFavorite(track.toEntity())
@@ -192,7 +199,11 @@ class LibraryRepositoryImpl(
     }
 
     override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        playlistDao.removeTrackFromPlaylist(playlistId, trackId)
+        val tracks = playlistDao.getOrderedTracksForPlaylist(playlistId).map { it.toDomain() }
+        val selected = tracks.firstOrNull { it.id == trackId } ?: return
+        val youtubeImport = isYouTubeImport(playlistId)
+        val ids = tracks.filter { samePlaylistRecording(selected, it, youtubeImport) }.map { it.id }
+        playlistDao.removeRecording(playlistId, ids)
     }
 
     override suspend fun deletePlaylist(playlistId: String) {
@@ -201,7 +212,7 @@ class LibraryRepositoryImpl(
 
     override suspend fun reorderPlaylist(playlistId: String, tracks: List<Track>) {
         trackDao.upsertTracksPreservingFavorite(tracks.map { it.toEntity() })
-        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks, isYouTubeImport(playlistId)).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)
@@ -227,7 +238,7 @@ class LibraryRepositoryImpl(
                     incoming.album ?: before.album, incoming.thumbnail)
             }
         }
-        val refs = uniquePlaylistRecordings(tracks).mapIndexed { index, track ->
+        val refs = uniquePlaylistRecordings(tracks, isYouTubeImport(playlistId)).mapIndexed { index, track ->
             PlaylistTrackCrossRef(playlistId, track.id, index)
         }
         playlistDao.replacePlaylistCrossRefs(playlistId, refs)

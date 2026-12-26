@@ -115,7 +115,8 @@ object UpdateFlow {
         }
     }
 
-    fun download(context: Context, info: UpdateInfo) {
+    fun download(context: Context, info: UpdateInfo, installWhenReady: Boolean = true) {
+        val previous = job
         val url = info.downloadUrl ?: return
         val app = context.applicationContext
         val start = (_phase.value as? UpdatePhase.Downloading)?.takeIf { it.info.latestVersion == info.latestVersion }
@@ -127,14 +128,16 @@ object UpdateFlow {
         job?.cancel()
         job = scope.launch {
             try {
+                previous?.join()
+                val transfer = coroutineContext[Job]
                 val apk = UpdateChecker.downloadApk(app, url, info.latestVersion, info.downloadSizeBytes) { done, total ->
                     scope.launch {
                         val cur = _phase.value as? UpdatePhase.Downloading ?: return@launch
-                        if (!cur.paused) _phase.value = cur.copy(downloadedBytes = done, totalBytes = if (total > 0) total else cur.totalBytes)
+                        if (job === transfer && !cur.paused) _phase.value = cur.copy(downloadedBytes = done, totalBytes = if (total > 0) total else cur.totalBytes)
                     }
                 }
                 _phase.value = UpdatePhase.ReadyToInstall(info, apk)
-                install(app)
+                if (installWhenReady) install(app)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -377,7 +380,7 @@ private fun OutlinedAction(text: String, onClick: () -> Unit) {
  * after a small gap, and a dot at the end. With [progress] null it sweeps (indeterminate).
  */
 @Composable
-private fun WavyUpdateProgress(progress: Float?, color: Color, animate: Boolean = true) {
+internal fun WavyUpdateProgress(progress: Float?, color: Color, animate: Boolean = true) {
     val transition = rememberInfiniteTransition(label = "updateWave")
     val phase by transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
@@ -472,7 +475,7 @@ private fun inline(text: String, accent: Color): AnnotatedString = buildAnnotate
     append(text.substring(last))
 }
 
-private fun formatSize(bytes: Long): String =
+internal fun formatSize(bytes: Long): String =
     if (bytes >= 1024L * 1024L) String.format(java.util.Locale.US, "%.1f MB", bytes / (1024f * 1024f))
     else String.format(java.util.Locale.US, "%d KB", bytes / 1024L)
 

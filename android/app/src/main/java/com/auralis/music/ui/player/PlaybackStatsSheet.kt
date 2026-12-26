@@ -22,6 +22,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -175,6 +176,8 @@ internal fun PlaybackStatsSheet(onDismiss: () -> Unit) {
                     if (sourceAndCodec.isNotEmpty()) {
                         Text(sourceAndCodec.joinToString(" · "), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    val output by player.output.state.collectAsState()
+                    AudioPipeline(current, output, player.isUsingExoPlayer, foreground, accent)
                     current.bufferedMs?.let {
                         Spacer(Modifier.height(18.dp))
                         BufferMeter(it, foreground, accent)
@@ -253,12 +256,52 @@ private fun sourceName(source: SignalSource, codec: String?, sourceLabel: String
 private fun readouts(signal: PlaybackSignal): List<Pair<String, String>> = listOfNotNull(
     signal.sampleRateHz?.let { str(R.string.stats_sample_rate) to String.format(Locale.US, "%.1f kHz", it / 1000f) },
     signal.channels?.let { str(R.string.stats_channels) to it.toString() },
-    signal.outputBits?.let { str(R.string.stats_output) to it },
-    signal.outputDevice?.let { str(R.string.stats_device) to it },
     signal.networkKbps?.let { str(R.string.stats_network) to "$it kbps" },
     signal.codec?.let { str(R.string.stats_underruns) to signal.underruns.toString() },
     signal.speed.takeIf { it != 1f }?.let { str(R.string.stats_speed) to String.format(Locale.US, "%.2fx", it) },
     signal.itag?.let { str(R.string.stats_itag) to it.toString() },
-    signal.decoder?.let { str(R.string.stats_decoder) to it },
     signal.mediaId?.let { str(R.string.stats_media_id) to it }
 )
+
+@Composable
+private fun AudioPipeline(
+    signal: PlaybackSignal,
+    output: com.auralis.music.data.service.OutputState,
+    native: Boolean,
+    foreground: Color,
+    accent: Color
+) {
+    fun hz(rate: Int?) = rate?.let { "${it / 1000.0} kHz" }
+    val rate = output.rate
+    val input = signal.sampleRateHz
+    val rows = buildList {
+        add("Source" to listOfNotNull(signal.codec, signal.sourceBits?.let { "$it-bit" },
+            hz(input), signal.channels?.let { "$it ch" }).joinToString(" · ").ifBlank { "Unknown" })
+        if (native) {
+            add("Decoder" to (signal.decoder ?: "Waiting for decoder"))
+            add("Sample rate" to when {
+                input == null || rate == null -> "Unverified"
+                input == rate -> "Unchanged to AudioTrack"
+                else -> "${hz(input)} → ${hz(rate)}"
+            })
+            add("Studio" to when {
+                output.bypass -> "Effects and normalization bypassed"
+                rate == null -> "Waiting for playback"
+                else -> output.effects
+            })
+            add("AudioTrack" to listOfNotNull(signal.outputBits, hz(rate)).joinToString(" · ").ifBlank { "Unknown" })
+            add("Output" to (output.device ?: "Route unverified"))
+        } else add("Output" to "Web player · Android controls playback")
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(20.dp))
+        .background(foreground.copy(alpha = .06f)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Audio pipeline", color = foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (native) Text(output.status, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        rows.forEach { (stage, value) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stage, Modifier.weight(.38f), color = foreground.copy(alpha = .68f), fontSize = 13.sp)
+                Text(value, Modifier.weight(.62f), color = foreground, fontSize = 13.sp)
+            }
+        }
+    }
+}

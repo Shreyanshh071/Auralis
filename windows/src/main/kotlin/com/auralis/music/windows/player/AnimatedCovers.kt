@@ -24,6 +24,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -298,10 +299,13 @@ internal object CanvasLookup {
         return null
     }
 
-    suspend fun artistMotion(name: String): String? = withContext(Dispatchers.IO) {
+    data class ArtistArtwork(val header: String?, val albumId: String?)
+    private val artistArtwork = ConcurrentHashMap<String, ArtistArtwork>()
+
+    suspend fun artistMotion(name: String): ArtistArtwork? = withContext(Dispatchers.IO) {
         val key = "artist-motion|${name.trim().lowercase()}"
         lookupLocks[key.hashCode().ushr(1) % lookupLocks.size].withLock {
-            found[key]?.let { return@withLock it.ifBlank { null } }
+            artistArtwork[key]?.let { return@withLock it }
             val search = get("https://itunes.apple.com/search?term=${enc(name)}&entity=musicArtist&limit=8")
                 ?: return@withLock null
             val results = JSONObject(search).optJSONArray("results") ?: return@withLock null
@@ -328,10 +332,47 @@ internal object CanvasLookup {
                 val url = listOf(wide?.optJSONObject("motionArtistFullscreen16x9"),
                     wide?.optJSONObject("motionArtistWide16x9"), square?.optJSONObject("motionArtistSquare1x1"))
                     .firstNotNullOfOrNull { it?.optString("video")?.takeIf { link -> link.startsWith("https://") } }
-                found[key] = url.orEmpty()
-                return@withLock url
+                return@withLock ArtistArtwork(url, latestAlbumId(sections)).also { artistArtwork[key] = it }
             }
             null
+        }
+    }
+
+    // Apple's Albums shelf is ordered newest first. Singles and music videos have separate shelves.
+    internal fun latestAlbumId(sections: JSONArray): String? {
+        for (index in 0 until sections.length()) {
+            val section = sections.optJSONObject(index) ?: continue
+            val title = section.optJSONObject("header")?.optJSONObject("item")
+                ?.optJSONObject("titleLink")?.optString("title")
+            if (title != "Albums") continue
+            val descriptor = section.optJSONArray("items")?.optJSONObject(0)
+                ?.optJSONObject("contentDescriptor") ?: continue
+            if (descriptor.optString("kind") != "album") continue
+            return descriptor.optJSONObject("identifiers")?.optString("storeAdamID")
+                ?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        }
+        return null
+    }
+
+    suspend fun albumMotion(name: String, albumId: String): String? = withContext(Dispatchers.IO) {
+        val key = "artist-album|$albumId|${name.lowercase()}"
+        lookupLocks[key.hashCode().ushr(1) % lookupLocks.size].withLock {
+            found[key]?.let { return@withLock it.ifBlank { null } }
+            val token = appleToken() ?: return@withLock null
+            val auth = mapOf("Authorization" to "Bearer $token", "Origin" to "https://music.apple.com",
+                "Referer" to "https://music.apple.com/")
+            val response = get("https://amp-api.music.apple.com/v1/catalog/us/albums/$albumId?extend=editorialVideo", auth)
+                ?: return@withLock null
+            val album = JSONObject(response).optJSONArray("data")?.optJSONObject(0) ?: return@withLock null
+            val attrs = album.optJSONObject("attributes") ?: return@withLock null
+            if (album.optString("id") != albumId || attrs.optBoolean("isCompilation") ||
+                !artistMatch(name, listOf(attrs.optString("artistName")))) return@withLock null
+            val artwork = attrs.optJSONObject("editorialVideo")
+            val url = appleAssetKeys(false).firstNotNullOfOrNull { asset ->
+                artwork?.optJSONObject(asset)?.optString("video")?.takeIf { it.startsWith("https://") }
+            }
+            found[key] = url.orEmpty()
+            url
         }
     }
 

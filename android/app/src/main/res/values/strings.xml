@@ -132,6 +132,9 @@
     <string name="top_songs">Top Songs</string>
     <string name="history">History</string>
     <string name="top_result">Top result</string>
+    <string name="update_ignore_version">Don’t show again for this version</string>
+    <string name="update_changes">What’s new</string>
+    <string name="update_hide">Hide</string>
     <string name="update_offer_title">Update available</string>
     <string name="update_offer_message">Auralis v%1$s is ready to download.</string>
     <string name="update_offer_update">Update</string>
@@ -324,6 +327,7 @@
     <string name="save_to_gallery">Save to Gallery</string>
     <string name="edit_lyric_text">Edit Lyric Text</string>
     <string name="done">Done</string>
+    <string name="welcome_email">Continue with email</string>
     <string name="you_music_let_it_happen">You. Music.\nLet it happen</string>
     <string name="stream_discover_and_vibe_all_in_one_plac">Stream, discover, and vibe — all in one place. Free, forever.</string>
     <string name="millions_of_songs">Millions of songs</string>

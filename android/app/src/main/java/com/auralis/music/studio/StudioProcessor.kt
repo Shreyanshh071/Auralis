@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 // single media3 stage that skips idle fx and inspectors in place instead of copying every buffer ten times
 @UnstableApi
 @Suppress("DEPRECATION")
-class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
+class StudioProcessor(private val service: AudioFxService, private val bypass: () -> Boolean = { false }) : AudioProcessor {
     private val mixer = MixerAudioProcessor(service.mixer)
     private val stage = StageAudioProcessor(service)
     private val spatial = SpatialAudioProcessor(service)
@@ -24,6 +24,8 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
     private val gain = StudioGain()
     private var activeMask = 0
     private var pendingMask = 0
+    private var pendingSameFormat = false
+    private var sameFormat = false
     private var configuredOutput = AudioProcessor.AudioFormat.NOT_SET
     private var passthroughBuffer: ByteBuffer = EMPTY_BUFFER
     private var outputBuffer: ByteBuffer = EMPTY_BUFFER
@@ -53,6 +55,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         tryConfigure(BitLoudness, loudness)
         tryConfigure(BitEightD, eightD)
 
+        pendingSameFormat = fmt == inputAudioFormat
         pendingMask = mask
         configuredOutput = if (mask != 0) fmt else AudioProcessor.AudioFormat.NOT_SET
         return configuredOutput
@@ -62,6 +65,10 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
+        if (sameFormat && bypass() && service.settings.run { curve.gain(volume) == 1f }) {
+            outputBuffer = copyInput(inputBuffer)
+            return
+        }
         gain.measure(inputBuffer, service.settings, tags, level)
         val result = runDownstream(inputBuffer)
         gain.process(result, service.settings, tags, level)
@@ -108,18 +115,19 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
             owned = true
         }
         // never hand back the codec's own input buffer unowned since media3 releases it once consumed
-        if (!owned) {
-            val size = cur.remaining()
-            if (passthroughBuffer.capacity() < size) {
-                passthroughBuffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
-            } else {
-                passthroughBuffer.clear()
-            }
-            passthroughBuffer.put(cur)
-            passthroughBuffer.flip()
-            return passthroughBuffer
+        return if (owned) cur else copyInput(cur)
+    }
+
+    private fun copyInput(cur: ByteBuffer): ByteBuffer {
+        val size = cur.remaining()
+        if (passthroughBuffer.capacity() < size) {
+            passthroughBuffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+        } else {
+            passthroughBuffer.clear()
         }
-        return cur
+        passthroughBuffer.put(cur)
+        passthroughBuffer.flip()
+        return passthroughBuffer
     }
 
     override fun queueEndOfStream() {
@@ -148,6 +156,7 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
         outputBuffer = EMPTY_BUFFER
         inputEnded = false
         gain.reset(level)
+        sameFormat = pendingSameFormat
         activeMask = pendingMask
         if ((activeMask and BitMixer) != 0) mixer.flush()
         if ((activeMask and BitStage) != 0) stage.flush()
@@ -161,6 +170,8 @@ class StudioProcessor(private val service: AudioFxService) : AudioProcessor {
     override fun reset() {
         outputBuffer = EMPTY_BUFFER
         inputEnded = false
+        sameFormat = false
+        pendingSameFormat = false
         activeMask = 0
         pendingMask = 0
         configuredOutput = AudioProcessor.AudioFormat.NOT_SET

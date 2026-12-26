@@ -1020,6 +1020,7 @@ fun AuralisTheme(
     dynamicColor: Boolean = false,
     artworkPalette: ArtworkPalette? = null,
     artworkDominantColor: Color? = null,
+    darkSystemBars: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -1185,8 +1186,8 @@ fun AuralisTheme(
                 window.isNavigationBarContrastEnforced = false
             }
             val windowInsetsController = WindowCompat.getInsetsController(window, view)
-            windowInsetsController.isAppearanceLightStatusBars = !isDark
-            windowInsetsController.isAppearanceLightNavigationBars = !isDark
+            windowInsetsController.isAppearanceLightStatusBars = !isDark && !darkSystemBars
+            windowInsetsController.isAppearanceLightNavigationBars = !isDark && !darkSystemBars
         }
     }
 

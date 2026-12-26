@@ -257,7 +257,20 @@ class MainActivity : ComponentActivity() {
             val isSongActive = currentTrack != null && hasActiveSongInSession
             val artworkPaletteForTheme = if (isSongActive) activeArtworkPalette else ArtworkPaletteCache.defaultPalette
 
+            // Same "signed in" check AuralisApp makes for its own welcome/app switch.
+            // Duplicated (not hoisted) so a drift between the two only ever mistimes this
+            // veil by a frame; it can never block or skew the real gate inside AuralisApp.
+            val authVM = remember { viewModelProvider.getAuthViewModel() }
+            val authUiState by authVM.uiState.collectAsState()
+            val isFirebaseUserActiveHere = try {
+                val fbUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                fbUser != null && !fbUser.isAnonymous
+            } catch (_: Exception) { false }
+            val isAppUnlockedHere = isFirebaseUserActiveHere ||
+                (authUiState.profile.isGoogleConnected && authUiState.profile.uid.isNotBlank())
+
             AuralisTheme(
+                darkSystemBars = !isAppUnlockedHere,
                 appearanceSettings = drawingAppearance,
                 artworkPalette = artworkPaletteForTheme
             ) {
@@ -266,18 +279,6 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.dynamicBackground,
                     contentColor = MaterialTheme.dynamicOnBackground
                 ) {
-                    // Same "signed in" check AuralisApp makes for its own welcome/app switch.
-                    // Duplicated (not hoisted) so a drift between the two only ever mistimes this
-                    // veil by a frame; it can never block or skew the real gate inside AuralisApp.
-                    val authVM = remember { viewModelProvider.getAuthViewModel() }
-                    val authUiState by authVM.uiState.collectAsState()
-                    val isFirebaseUserActiveHere = try {
-                        val fbUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-                        fbUser != null && !fbUser.isAnonymous
-                    } catch (_: Exception) { false }
-                    val isAppUnlockedHere = isFirebaseUserActiveHere ||
-                        (authUiState.profile.isGoogleConnected && authUiState.profile.uid.isNotBlank())
-
                     Box(modifier = Modifier.fillMaxSize()) {
                         androidx.compose.runtime.CompositionLocalProvider(
                             com.auralis.music.ui.components.LocalLaunchHeaderTarget provides

@@ -60,6 +60,17 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private val queuePersistenceMutex = Mutex()
     private var queueRestoreComplete = false
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    internal val output = AudioOutput(appContext, audioManager)
+    private var outputMonitor: Job? = null
+    private fun refreshOutput() {
+        val settings = studio.bank.value.current
+        val bypass = output.update(if (isUsingExoPlayer) exoPlayer else null,
+            settings, transitionController?.isMixing == true)
+        if (bypass && transitionController?.isMixing != true && !studioBypass) transitionController?.cancel(resetAttempt = true)
+        studioBypass = bypass
+    }
+    @Volatile private var studioBypass = false
+
     private val connectedAudioDevices = mutableSetOf<Int>()
     private val audioDeviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesAdded(devices: Array<out android.media.AudioDeviceInfo>) {
@@ -82,6 +93,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
         override fun onAudioDevicesRemoved(devices: Array<out android.media.AudioDeviceInfo>) {
             studio.refreshOutput(_isSpeakerForced.value)
+            if (devices.any { it.id == output.state.value.usbDevice }) output.usb(null)
             connectedAudioDevices.removeAll(devices.map { it.id }.toSet())
         }
     }
@@ -115,7 +127,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     /** Includes hosting a room; mixing locally would put listeners on a different timeline. */
     var synchronizedPlaybackActive: () -> Boolean = { false }
 
-    private fun transitionsEligible(): Boolean = isUsingExoPlayer && !stopAtEndOfTrack &&
+    private fun transitionsEligible(): Boolean = !studioBypass && isUsingExoPlayer && !stopAtEndOfTrack &&
         !isGuestListenTogether.value && !roomHoldActive && !synchronizedPlaybackActive() && connectHook?.remote() == null
 
     private var lastPrefetchRetryMs = 0L
@@ -400,18 +412,17 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val effects = StudioProcessor(studio.fx)
+        val effects = StudioProcessor(studio.fx) { studioBypass }
         val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): androidx.media3.exoplayer.audio.AudioSink? {
-                return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                return output.sink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(audioLeadingSilenceProcessor, transitionFilter, effects))
-                    .build()
+                    .setAudioProcessors(arrayOf(audioLeadingSilenceProcessor, transitionFilter, effects)))
             }
         }
 
@@ -473,6 +484,14 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(playing: Boolean) {
+                        outputMonitor?.cancel()
+                        outputMonitor = scope.launch {
+                            do {
+                                refreshOutput()
+                                if (!playing) break
+                                delay(500)
+                            } while (isActive)
+                        }
                         if (!isUsingExoPlayer) return
                         if (!playing && transitionController?.isHandoff == true) return
                         _isPlaying.value = playing
@@ -2426,24 +2445,12 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             channels = format?.channelCount?.takeIf { it > 0 },
             decoder = signalDecoder.takeIf { format != null },
             outputBits = signalOutputBits.takeIf { format != null },
-            outputDevice = activeOutputName(),
+            outputDevice = output.state.value.device,
             bufferedMs = item?.let { exoPlayer.totalBufferedDuration.takeIf { duration -> duration >= 0L } },
             networkKbps = if (source == SignalSource.DOWNLOAD) null else signalNetworkKbps,
             underruns = signalUnderruns,
             speed = exoPlayer.playbackParameters.speed
         )
-    }
-
-    private fun activeOutputName(): String? {
-        val speaker = appContext.getString(com.auralis.music.R.string.stats_device_speaker)
-        if (_isSpeakerForced.value) return speaker
-        val manager = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return null
-        val outputs = manager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-        val wireless = setOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
-        val wired = setOf(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_HEADSET)
-        val device = outputs.firstOrNull { it.type in wireless } ?: outputs.firstOrNull { it.type in wired }
-            ?: return speaker
-        return device.productName?.toString()?.takeIf { it.isNotBlank() }
     }
 
     fun getOrCreateWebView(ctx: Context): View {
@@ -2456,6 +2463,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         Log.d("AuralisPlayback", "[AuralisAudioPlayer] release() called")
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         appContext.contentResolver.unregisterContentObserver(mediaVolumeObserver)
+        output.clearMixer()
         scope.cancel()
         currentSessionId.incrementAndGet()
         streamResolveJob?.cancel()
