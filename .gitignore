@@ -85,3 +85,8 @@ firestore-tests/node_modules/
 library-snapshots/
 # Local JDK used for builds on this machine
 build-tools/
+# Local development notes and plans
+/*.md
+!/README.md
+/docs/**/*.md
+!/docs/release-notes-*.md

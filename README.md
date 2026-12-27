@@ -373,8 +373,6 @@ Fresh installs start with a starter set of songs from curated artists (*Tame Imp
 
 ## Contributing
 
-Read the [repository guidelines](AGENTS.md) for build commands and platform details before opening a pull request.
-
 1. Fork the repository, create a descriptive branch, and keep each pull request focused on one fix or feature.
 2. Match the surrounding code. Guard newer Android APIs with `Build.VERSION.SDK_INT` to support Android 7.0 (API 24). Keep desktop features shared across Windows and macOS, and guard OS-specific APIs.
 3. Preserve existing features and animations when making performance changes. Include before-and-after screenshots or a short recording for UI changes.
