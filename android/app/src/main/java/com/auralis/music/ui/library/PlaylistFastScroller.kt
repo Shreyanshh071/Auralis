@@ -74,25 +74,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Where the handle should sit, 0..1, for a list at a given song position. */
-internal fun fastScrollFraction(songPosition: Float, songCount: Int, visibleSongs: Int): Float {
-    val scrollable = (songCount - visibleSongs).coerceAtLeast(1)
-    return (songPosition / scrollable).coerceIn(0f, 1f)
-}
+internal fun fastScrollSong(fraction: Float, songCount: Int): Int =
+    (fraction.coerceIn(0f, 1f) * (songCount - 1).coerceAtLeast(0)).roundToInt()
 
-/** The song a handle at [fraction] lands on: the first song that would show at the top. */
-internal fun fastScrollTarget(fraction: Float, songCount: Int, visibleSongs: Int): Int {
-    val scrollable = (songCount - visibleSongs).coerceAtLeast(0)
-    return (fraction.coerceIn(0f, 1f) * scrollable).roundToInt().coerceIn(0, (songCount - 1).coerceAtLeast(0))
-}
+// A negative LazyList offset leaves room above the song for the floating controls.
+internal fun fastScrollOffset(song: Int, songCount: Int, rowHeight: Int, railStart: Float, travel: Float): Int =
+    (rowHeight / 2f - railStart - travel * song / (songCount - 1).coerceAtLeast(1)).roundToInt()
 
-/**
- * The song beside the handle: the row whose on-screen span holds [centerY], or in a gap the
- * nearest row. [rows] are (song index, top, bottom) in the same coordinates as [centerY].
- */
-internal fun fastScrollRowAt(centerY: Float, rows: List<Triple<Int, Float, Float>>): Int? =
-    rows.firstOrNull { (_, top, bottom) -> centerY >= top && centerY < bottom }?.first
-        ?: rows.minByOrNull { (_, top, bottom) -> minOf(kotlin.math.abs(centerY - top), kotlin.math.abs(centerY - bottom)) }?.first
+internal fun fastScrollFraction(song: Int, rowTop: Int, rowHeight: Int, railStart: Float, travel: Float, songCount: Int): Float {
+    val distance = (songCount - 1) * rowHeight.toFloat() - travel
+    if (distance <= 0f) return 0f
+    return ((song * rowHeight + railStart - rowTop - rowHeight / 2f) / distance).coerceIn(0f, 1f)
+}
 
 private val HandleHeight = 58.dp
 private val TouchWidth = 30.dp
@@ -131,8 +124,10 @@ internal fun PlaylistFastScroller(
         if (scrolling || dragging) recentlyScrolled = true
         else { delay(1400); recentlyScrolled = false }
     }
-    // Only once the songs reach the top: not beside the cover and header.
-    val songsAtTop by remember(state, firstSongIndex) { derivedStateOf { state.firstVisibleItemIndex >= firstSongIndex } }
+    val songsAtTop by remember(state, firstSongIndex) {
+        derivedStateOf { state.firstVisibleItemIndex >= firstSongIndex ||
+            state.layoutInfo.visibleItemsInfo.any { it.index == firstSongIndex && it.offset <= it.size * 2 } }
+    }
     val shown = dragging || (recentlyScrolled && songsAtTop && (state.canScrollForward || state.canScrollBackward))
     val reveal by animateFloatAsState(if (shown) 1f else 0f,
         if (shown) spring(dampingRatio = .8f, stiffness = Spring.StiffnessMediumLow) else tween(380), label = "scrollerReveal")
@@ -140,50 +135,23 @@ internal fun PlaylistFastScroller(
         spring(dampingRatio = .62f, stiffness = Spring.StiffnessMedium), label = "scrollerWidth")
     val press by animateFloatAsState(if (dragging) 1f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "scrollerPress")
 
-    val visibleSongs by remember(state) {
-        derivedStateOf { state.layoutInfo.visibleItemsInfo.count { it.index >= firstSongIndex && it.index < firstSongIndex + songCount }.coerceAtLeast(1) }
-    }
-    val listFraction by remember(state, songCount, firstSongIndex) {
-        derivedStateOf {
-            if (!state.canScrollForward) return@derivedStateOf 1f
-            val first = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= firstSongIndex } ?: return@derivedStateOf 0f
-            val rowSize = first.size.coerceAtLeast(1)
-            val above = (state.layoutInfo.viewportStartOffset - first.offset).coerceAtLeast(0)
-            fastScrollFraction(first.index - firstSongIndex + above / rowSize.toFloat(), songCount, visibleSongs)
-        }
-    }
-    val fraction = if (dragging) dragFraction else listFraction
-    // The drag reads these live: captured once, they froze at the values from when the header
-    // was on screen (a 99-song range, and a handle stuck at the top on the next grab).
-    val currentFraction by rememberUpdatedState(fraction)
-    val currentVisible by rememberUpdatedState(visibleSongs)
     var scrollerTopInRoot by remember { mutableFloatStateOf(0f) }
-    // Where the named row's middle is, in the scroller's own coordinates: the bubble sits on it.
-    var rowCenter by remember { mutableFloatStateOf(Float.NaN) }
-
     BoxWithConstraints(modifier.fillMaxHeight().widthIn(min = TouchWidth)
         .onGloballyPositioned { scrollerTopInRoot = it.positionInRoot().y }) {
         val handlePx = with(density) { HandleHeight.toPx() }
         val trackPx = (with(density) { maxHeight.toPx() } - handlePx).coerceAtLeast(1f)
-        val handleTop = fraction * trackPx
-        // While held, the bubble names exactly the row level with the handle's middle.
-        if (dragging) {
-            val info = state.layoutInfo
-            val base = listTopInRoot() - info.viewportStartOffset
-            val rows = info.visibleItemsInfo.filter { it.index >= firstSongIndex && it.index < firstSongIndex + songCount }
-                .map { Triple(it.index - firstSongIndex, base + it.offset, base + it.offset + it.size) }
-            // At the bottom of the track the last song is the one you land on, even while rows
-            // under the player and dock are still level with the handle.
-            val atEnd = dragFraction >= 1f
-            (if (atEnd) songCount - 1 else fastScrollRowAt(scrollerTopInRoot + handleTop + handlePx / 2f, rows))?.let { row ->
-                rows.firstOrNull { it.first == row }?.let { (_, top, bottom) -> rowCenter = (top + bottom) / 2f - scrollerTopInRoot }
-                LaunchedEffect(row) {
-                    val step = (songCount / 30).coerceAtLeast(1)
-                    if (row / step != target / step) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    target = row
-                }
+        val railStart = scrollerTopInRoot - listTopInRoot() + state.layoutInfo.viewportStartOffset + handlePx / 2f
+        val listFraction by remember(state, songCount, firstSongIndex, railStart, trackPx) {
+            derivedStateOf {
+                if (!state.canScrollForward) return@derivedStateOf 1f
+                val row = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index in firstSongIndex until firstSongIndex + songCount }
+                    ?: return@derivedStateOf 0f
+                fastScrollFraction(row.index - firstSongIndex, row.offset, row.size, railStart, trackPx, songCount)
             }
         }
+        val currentFraction by rememberUpdatedState(listFraction)
+        val currentStart by rememberUpdatedState(railStart)
+        val handleTop = (if (dragging) dragFraction else listFraction) * trackPx
 
         // A faint rail while held, so the whole length reads as the playlist.
         Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().width(TouchWidth).drawBehind {
@@ -215,17 +183,19 @@ internal fun PlaylistFastScroller(
                     .pointerInput(songCount, firstSongIndex, trackPx) {
                         var start = 0f
                         var moved = 0f
-                        var visible = 1
-                        var top = 0
-                        var atEnd = false
+                        var rowHeight = 1
+                        var lastIndex = -1
                         detectVerticalDragGestures(
                             onDragStart = {
-                                // Start from where the handle is now, with the page's real song count on screen.
-                                visible = currentVisible
-                                start = currentFraction * trackPx; moved = 0f
-                                dragFraction = currentFraction; dragging = true; rowCenter = Float.NaN
-                                top = fastScrollTarget(dragFraction, songCount, visible)
-                                atEnd = dragFraction >= 1f
+                                rowHeight = state.layoutInfo.visibleItemsInfo.firstOrNull {
+                                    it.index in firstSongIndex until firstSongIndex + songCount
+                                }?.size ?: 1
+                                start = currentFraction * trackPx
+                                moved = 0f
+                                dragFraction = currentFraction
+                                target = fastScrollSong(dragFraction, songCount)
+                                dragging = true
+                                lastIndex = -1
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
                             onDragEnd = { dragging = false },
@@ -234,18 +204,18 @@ internal fun PlaylistFastScroller(
                                 change.consume()
                                 moved += amount
                                 dragFraction = ((start + moved) / trackPx).coerceIn(0f, 1f)
-                                val nextTop = fastScrollTarget(dragFraction, songCount, visible)
-                                val nextAtEnd = dragFraction >= 1f
-                                // The rows counted as visible include ones hidden under the player and dock,
-                                // so the top row alone stopped 2-3 songs short. The end goes to the end.
-                                if (nextAtEnd && !atEnd) {
-                                    top = nextTop
-                                    scope.launch { state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
-                                } else if (!nextAtEnd && (nextTop != top || atEnd)) {
-                                    top = nextTop
-                                    scope.launch { state.scrollToItem(firstSongIndex + nextTop) }
+                                val index = fastScrollSong(dragFraction, songCount)
+                                if (index != lastIndex) {
+                                    lastIndex = index
+                                    val step = (songCount / 30).coerceAtLeast(1)
+                                    if (index / step != target / step) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    target = index
+                                    val offset = fastScrollOffset(index, songCount, rowHeight, currentStart, trackPx)
+                                    scope.launch {
+                                        if (index == songCount - 1) state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                                        else state.scrollToItem(firstSongIndex + index, offset)
+                                    }
                                 }
-                                atEnd = nextAtEnd
                             }
                         )
                     },
@@ -264,8 +234,7 @@ internal fun PlaylistFastScroller(
 
         // The song beside the handle, laid over its own row.
         val bubbleHalf = with(density) { 32.dp.toPx() }
-        val bubbleCenter by animateFloatAsState(if (rowCenter.isNaN()) handleTop + handlePx / 2f else rowCenter,
-            spring(dampingRatio = .9f, stiffness = Spring.StiffnessHigh), label = "bubbleRow")
+        val bubbleCenter = handleTop + handlePx / 2f
         AnimatedVisibility(
             visible = dragging,
             enter = fadeIn(tween(120)) + scaleIn(initialScale = .85f, transformOrigin = TransformOrigin(1f, .5f)),
