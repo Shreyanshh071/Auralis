@@ -25,7 +25,7 @@ import com.auralis.music.ui.theme.artistArtworkKey
 import com.auralis.music.ui.theme.rememberArtworkOpeningSource
 import androidx.compose.ui.geometry.Offset
 import com.auralis.music.R
-import com.auralis.music.ui.components.rememberShimmerBrush
+import com.auralis.music.ui.components.rememberShimmerModifier
 import com.auralis.music.ui.components.tactileBounce
 import com.auralis.music.ui.components.smoothScrollToTop
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1343,7 +1343,7 @@ private fun DiceDot(color: Color) {
  */
 @Composable
 fun HomeGhostTilesSkeleton(modifier: Modifier = Modifier) {
-    val shimmerBrush = rememberShimmerBrush()
+    val shimmer = rememberShimmerModifier()
 
     Column(
         modifier = modifier
@@ -1358,7 +1358,7 @@ fun HomeGhostTilesSkeleton(modifier: Modifier = Modifier) {
                     .width(130.dp)
                     .height(22.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(shimmerBrush)
+                    .then(shimmer)
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1373,7 +1373,7 @@ fun HomeGhostTilesSkeleton(modifier: Modifier = Modifier) {
                                     .weight(1f)
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(shimmerBrush)
+                                    .then(shimmer)
                             )
                         }
                     }
@@ -1391,14 +1391,14 @@ fun HomeGhostTilesSkeleton(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(shimmerBrush)
+                        .then(shimmer)
                 )
                 Box(
                     modifier = Modifier
                         .width(150.dp)
                         .height(18.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(shimmerBrush)
+                        .then(shimmer)
                 )
             }
 
@@ -1412,21 +1412,21 @@ fun HomeGhostTilesSkeleton(modifier: Modifier = Modifier) {
                             modifier = Modifier
                                 .size(115.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(shimmerBrush)
+                                .then(shimmer)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.9f)
                                 .height(12.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(shimmerBrush)
+                                .then(shimmer)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.6f)
                                 .height(10.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(shimmerBrush)
+                                .then(shimmer)
                         )
                     }
                 }

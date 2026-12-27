@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,9 @@ import androidx.media3.common.util.UnstableApi
 import com.auralis.music.R
 import com.auralis.music.data.service.AuralisAudioPlayer
 import com.auralis.music.data.service.PlaybackSignal
+import com.auralis.music.data.service.PlaybackSignals
+import com.auralis.music.data.service.PcmSpec
+import com.auralis.music.data.service.OutputState
 import com.auralis.music.data.service.SignalSource
 import com.auralis.music.ui.glass.*
 import com.auralis.music.ui.i18n.str
@@ -177,7 +181,8 @@ internal fun PlaybackStatsSheet(onDismiss: () -> Unit) {
                         Text(sourceAndCodec.joinToString(" · "), color = accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     val output by player.output.state.collectAsState()
-                    AudioPipeline(current, output, player.isUsingExoPlayer, foreground, accent)
+                    val direct by player.directUsb.state.collectAsState()
+                    AudioPipeline(current, output, direct, player.isUsingExoPlayer, foreground, accent)
                     current.bufferedMs?.let {
                         Spacer(Modifier.height(18.dp))
                         BufferMeter(it, foreground, accent)
@@ -263,45 +268,99 @@ private fun readouts(signal: PlaybackSignal): List<Pair<String, String>> = listO
     signal.mediaId?.let { str(R.string.stats_media_id) to it }
 )
 
+private fun sampleRate(rate: Int?): String? =
+    rate?.takeIf { it > 0 }?.let { if (it % 1000 == 0) "${it / 1000} kHz" else "${it / 1000.0} kHz" }
+
+private fun channels(count: Int?) = when (count) {
+    1 -> "Mono"
+    2 -> "Stereo"
+    else -> count?.takeIf { it > 0 }?.let { "$it channels" }
+}
+
+private fun pcmDetails(spec: PcmSpec?): String = if (spec == null) "Unavailable" else
+    listOfNotNull(PlaybackSignals.outputBits(spec.encoding), sampleRate(spec.rate), channels(spec.channels))
+        .joinToString(" · ").ifBlank { "Unknown PCM format" }
+
 @Composable
 private fun AudioPipeline(
     signal: PlaybackSignal,
-    output: com.auralis.music.data.service.OutputState,
+    output: OutputState,
+    direct: com.auralis.music.data.service.usb.DirectState,
     native: Boolean,
     foreground: Color,
     accent: Color
 ) {
-    fun hz(rate: Int?) = rate?.let { "${it / 1000.0} kHz" }
-    val rate = output.rate
-    val input = signal.sampleRateHz
-    val rows = buildList {
-        add("Source" to listOfNotNull(signal.codec, signal.sourceBits?.let { "$it-bit" },
-            hz(input), signal.channels?.let { "$it ch" }).joinToString(" · ").ifBlank { "Unknown" })
-        if (native) {
-            add("Decoder" to (signal.decoder ?: "Waiting for decoder"))
-            add("Sample rate" to when {
-                input == null || rate == null -> "Unverified"
-                input == rate -> "Unchanged to AudioTrack"
-                else -> "${hz(input)} → ${hz(rate)}"
-            })
-            add("Studio" to when {
-                output.bypass -> "Effects and normalization bypassed"
-                rate == null -> "Waiting for playback"
-                else -> output.effects
-            })
-            add("AudioTrack" to listOfNotNull(signal.outputBits, hz(rate)).joinToString(" · ").ifBlank { "Unknown" })
-            add("Output" to (output.device ?: "Route unverified"))
-        } else add("Output" to "Web player · Android controls playback")
+    val source = listOfNotNull(signal.codec, signal.sourceBits?.let { "$it-bit" },
+        sampleRate(signal.sampleRateHz), channels(signal.channels)).joinToString(" · ")
+    val dac = direct.selected.takeIf { native }
+    val wire = direct.wire
+    val decodedBits = direct.input?.let { com.auralis.music.data.service.usb.BitPerfectPcm.sourceBits(it.encoding) }
+    val summary = when {
+        !native -> "Web playback"
+        dac == null -> output.pipelineSummary
+        wire == null -> "Exclusive output requested"
+        else -> "${direct.status.driver} · ${wire.bits}-bit PCM"
     }
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(20.dp))
-        .background(foreground.copy(alpha = .06f)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Audio pipeline", color = foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        if (native) Text(output.status, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        rows.forEach { (stage, value) ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stage, Modifier.weight(.38f), color = foreground.copy(alpha = .68f), fontSize = 13.sp)
-                Text(value, Modifier.weight(.62f), color = foreground, fontSize = 13.sp)
+    val detail = when {
+        !native -> "The web player handles decoding and output."
+        dac != null -> direct.verdict(signal.sourceBits, signal.codec)
+        output.sink == null -> "Play a track to inspect the active route."
+        output.usbConfirmed -> "Android reports a matching bit-perfect USB preference."
+        else -> "Android may still mix or resample audio after AudioTrack."
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(22.dp))
+        .background(foreground.copy(alpha = .055f))) {
+        Column(Modifier.fillMaxWidth().background(accent.copy(alpha = .09f)).padding(16.dp)) {
+            Text("Audio pipeline", color = foreground.copy(alpha = .72f), fontSize = 12.sp)
+            Text(summary, Modifier.padding(vertical = 5.dp), color = accent,
+                fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(detail, color = foreground.copy(alpha = .8f), fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            PipelineStage("Source", source.ifBlank { "Waiting for track details" }, foreground, accent)
+            if (native) {
+                PipelineStage("Decoder", signal.decoder ?: "Unavailable", foreground, accent)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val formats = if (dac != null) listOf("Decoded PCM" to pcmDetails(direct.input),
+                        "Device PCM" to (wire?.description ?: "Waiting"))
+                    else listOf("Decoded PCM" to pcmDetails(output.decoded), "AudioTrack" to pcmDetails(output.sink))
+                    formats.forEach { (name, description) ->
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(foreground.copy(alpha = .055f)).padding(10.dp)) {
+                            Text(name, color = foreground.copy(alpha = .7f), fontSize = 12.sp)
+                            Text(description, Modifier.padding(top = 4.dp), color = foreground,
+                                fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                    }
+                }
+                if (dac != null) {
+                    val padding = if (wire != null && decodedBits != null && wire.bits > decodedBits)
+                        "\n$decodedBits-bit samples padded to ${wire.bits} bits" else ""
+                    PipelineStage("Processing", "Studio effects and normalization bypassed$padding", foreground, accent)
+                    val diagnostics by com.auralis.music.data.service.usb.OutputDiagnostics.latest.collectAsState()
+                    val mode = direct.status.selectedVolumeMode?.name?.lowercase() ?: "system"
+                    PipelineStage("Output", "${dac.name} · $mode volume", foreground, accent)
+                    val underruns = if (dac.device != null) " · ${direct.underruns} USB underruns" else ""
+                    PipelineStage("Buffer", "${direct.bufferFrames} frames$underruns", foreground, accent)
+                    if (diagnostics.isNotBlank()) PipelineStage("Driver diagnostics", diagnostics, foreground, accent)
+                } else if (output.sink != null) {
+                    val studio = if (output.bypass) "Studio effects and normalization bypassed"
+                        else if (output.effects == "Off") "Studio effects off" else output.effects
+                    PipelineStage("Processing", (listOf(studio) + output.changes).joinToString("\n"), foreground, accent)
+                    PipelineStage("Output", listOfNotNull(output.device, output.status.takeUnless { it == summary }).joinToString("\n"), foreground, accent)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun PipelineStage(label: String, value: String, foreground: Color, accent: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 5.dp).size(7.dp).clip(CircleShape).background(accent))
+        Column {
+            Text(label, color = foreground.copy(alpha = .68f), fontSize = 12.sp)
+            Text(value, color = foreground, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

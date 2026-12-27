@@ -517,11 +517,12 @@ fun AuralisPlayerSlider(
     }
 }
 
+@Composable
 private fun formatDuration(millis: Long): String {
     val totalSeconds = (millis / 1000).coerceAtLeast(0)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return String.format("%d:%02d", minutes, seconds)
+    return remember(totalSeconds, java.util.Locale.getDefault(java.util.Locale.Category.FORMAT)) {
+        String.format("%d:%02d", totalSeconds / 60, totalSeconds % 60)
+    }
 }
 
 // Wave paths are rebuilt every frame while playing. A point every pixel (~1000 per bar) made

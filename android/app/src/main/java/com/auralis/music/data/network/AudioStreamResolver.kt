@@ -343,6 +343,7 @@ object AudioStreamResolver {
         allowLossless: Boolean = true,
         premiumRecordingId: String? = null,
         allowJioSaavn: Boolean = true,
+        preparingBackup: Boolean = false,
         onLosslessLookup: ((Boolean) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
@@ -384,7 +385,7 @@ object AudioStreamResolver {
         if (premiumTarget != null && prefersPremium(quality)) {
             getCachedStream("${premiumTarget}_premium_$session")?.let { cachedPremium ->
                 if (!canUseLossless) {
-                    com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+                    if (!preparingBackup) com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
                     return@withContext cachedPremium
                 }
             }
@@ -403,7 +404,7 @@ object AudioStreamResolver {
             } else null
 
         if (!memCached.isNullOrBlank() && !shouldAttemptLossless && !shouldAttemptPremium) {
-            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+            if (!preparingBackup) com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
             diagLog("[Diag-Resolver] Memory Cache HIT for $effectiveTargetId ('$title') [$quality] - 0ms")
             return@withContext memCached
         }
@@ -456,7 +457,7 @@ object AudioStreamResolver {
                 return@withContext resolvedUrl
             }
 
-            com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+            if (!preparingBackup) com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
             return@withContext resolveNonLossless()
         } finally {
             isPlaybackResolving = false

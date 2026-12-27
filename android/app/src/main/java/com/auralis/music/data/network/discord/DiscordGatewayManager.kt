@@ -47,8 +47,11 @@ class DiscordGatewayManager private constructor(private val context: Context) {
     @Volatile private var positionMs = 0L
     @Volatile private var durationMs = 0L
     @Volatile private var sdkInitialized = false
+    private val sdkReady = kotlinx.coroutines.CompletableDeferred<Unit>()
     private val presenceLock = Any()
-    private var lastPresenceKey = ""
+    private var lastPresenceTrack: Track? = null
+    private var lastPresenceSettings: DiscordRpcSettings? = null
+    private var lastLengthBucket = -1L
     private var lastPresenceAtMs = 0L
     private var lastPresencePositionMs = 0L
     private var lastPresencePlaying = false
@@ -67,8 +70,9 @@ class DiscordGatewayManager private constructor(private val context: Context) {
             pushPresence(force = true)
         }
         scope.launch {
+            sdkReady.await()
             while (isActive) {
-                if (sdkInitialized) runCatching { DiscordSocialClient.pumpCallbacks() }
+                runCatching { DiscordSocialClient.pumpCallbacks() }
                 delay(50L)
             }
         }
@@ -142,10 +146,9 @@ class DiscordGatewayManager private constructor(private val context: Context) {
         if (!activeSettings.isLoggedIn || !activeSettings.enableRichPresence || !initializeSdk()) return
 
         val playing = isPlaying || isBuffering
-        val presence = buildPresence(activeTrack, activeSettings, playing)
         val now = SystemClock.elapsedRealtime()
         // Length only counts when it really changes: it arrives a moment after the song does.
-        val key = presence.copy(positionMs = 0L, durationMs = presence.durationMs / 5_000L).toString()
+        val lengthBucket = songLengthMs(activeTrack) / 5_000L
         // "Update Interval": how often the progress bar is re-sent while nothing else changes.
         // 0 ("Disabled") re-sends only on a song, play/pause, seek or settings change.
         val refreshMs = activeSettings.updateIntervalSeconds.coerceAtLeast(0) * 1000L
@@ -158,13 +161,19 @@ class DiscordGatewayManager private constructor(private val context: Context) {
             // waited up to 20s for a free one and Discord showed the old position meanwhile.
             val refreshDue = refreshMs > 0L && elapsed >= refreshMs &&
                 rateLimitWaitMs(now) == 0L && recentSendsMs.isEmpty()
-            if (!force && key == lastPresenceKey && !seeked && !refreshDue) return
-            lastPresenceKey = key
+            // Playback position ticks ten times per second. Build artwork URLs and
+            // text only when the public activity actually needs refreshing.
+            if (!force && !seeked && !refreshDue && playing == lastPresencePlaying &&
+                activeTrack == lastPresenceTrack && activeSettings == lastPresenceSettings &&
+                lengthBucket == lastLengthBucket) return
+            lastPresenceTrack = activeTrack
+            lastPresenceSettings = activeSettings
+            lastLengthBucket = lengthBucket
             lastPresenceAtMs = now
             lastPresencePositionMs = positionMs
             lastPresencePlaying = playing
         }
-        schedulePresence(presence)
+        schedulePresence(buildPresence(activeTrack, activeSettings, playing))
     }
 
     private class PendingPresence(val presence: DiscordPresence, val capturedAtMs: Long)
@@ -305,7 +314,8 @@ class DiscordGatewayManager private constructor(private val context: Context) {
 
     private fun clearPresence() {
         synchronized(presenceLock) {
-            lastPresenceKey = ""
+            lastPresenceTrack = null
+            lastPresenceSettings = null
             pendingPresence = null
             sendJob?.cancel()
         }
@@ -320,6 +330,7 @@ class DiscordGatewayManager private constructor(private val context: Context) {
             .onFailure { Log.e(TAG, "Unable to initialize Discord Social SDK", it) }
             .getOrDefault(false)
         sdkInitialized = initialized
+        if (initialized) sdkReady.complete(Unit)
         return initialized
     }
 }

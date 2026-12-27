@@ -99,6 +99,19 @@ class AuthViewModel(
         }
     }
 
+    internal fun signInWithTvToken(token: String, onSuccess: () -> Unit, onFailure: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                syncManager.signInWithTvToken(token)
+                onSuccess()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onFailure()
+            }
+        }
+    }
+
     fun sendPasswordResetEmail(email: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingPasswordReset = true, passwordResetMessage = null) }

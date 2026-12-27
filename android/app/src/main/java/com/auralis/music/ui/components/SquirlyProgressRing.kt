@@ -93,13 +93,19 @@ private fun rememberSquirlyMotion(isIndeterminate: Boolean, active: Boolean): ()
 private fun SquirlyRingCanvas(modifier: Modifier, progress: Float, isIndeterminate: Boolean,
     strokeWidth: Dp, trackColor: Color, progressColor: Color, waveCount: Int, waveAmplitudeRatio: Float,
     motion: () -> FloatArray) {
+    val trackPath = remember { Path() }
+    val progressPath = remember { Path() }
+    val stroke = with(androidx.compose.ui.platform.LocalDensity.current) {
+        val widthPx = strokeWidth.toPx()
+        remember(widthPx) { Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    }
     Canvas(modifier = modifier) {
         val values = motion()
         val phase = values[0]
         val rotationAngle = values[1]
         val indeterminateSweep = values[2]
         val sizePx = size.minDimension
-        val strokeWidthPx = strokeWidth.toPx()
+        val strokeWidthPx = stroke.width
         val baseRadius = (sizePx - strokeWidthPx * 2.8f) / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
 
@@ -119,7 +125,7 @@ private fun SquirlyRingCanvas(modifier: Modifier, progress: Float, isIndetermina
 
         // 1. Draw Background Track (full 360° squirly loop)
         if (!isIndeterminate || trackColor.alpha > 0f) {
-            val trackPath = Path()
+            trackPath.reset()
             for (i in 0..totalSteps) {
                 val fraction = i.toFloat() / totalSteps
                 val theta = fraction * (2 * PI).toFloat() + rotRad
@@ -133,32 +139,20 @@ private fun SquirlyRingCanvas(modifier: Modifier, progress: Float, isIndetermina
             drawPath(
                 path = trackPath,
                 color = trackColor,
-                style = Stroke(
-                    width = strokeWidthPx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
+                style = stroke
             )
         }
 
         // 2. Draw Active Squirly Filling Arc
-        val (startAngleRad, sweepAngleRad) = if (isIndeterminate) {
-            val startDeg = rotationAngle
-            val sweepDeg = indeterminateSweep
-            Pair(
-                Math.toRadians(startDeg.toDouble()).toFloat(),
-                Math.toRadians(sweepDeg.toDouble()).toFloat()
-            )
+        val startAngleRad = if (isIndeterminate) rotRad else (-PI / 2.0).toFloat() + rotRad
+        val sweepAngleRad = if (isIndeterminate) {
+            Math.toRadians(indeterminateSweep.toDouble()).toFloat()
         } else {
-            val clamped = progress.coerceIn(0f, 1f)
-            Pair(
-                (-PI / 2.0).toFloat() + rotRad,
-                (2 * PI * clamped).toFloat()
-            )
+            (2 * PI * progress.coerceIn(0f, 1f)).toFloat()
         }
 
         if (sweepAngleRad > 0.01f) {
-            val progressPath = Path()
+            progressPath.reset()
             val progressSteps = (totalSteps * (sweepAngleRad / (2 * PI).toFloat())).toInt().coerceIn(4, totalSteps)
 
             for (i in 0..progressSteps) {
@@ -173,11 +167,7 @@ private fun SquirlyRingCanvas(modifier: Modifier, progress: Float, isIndetermina
             drawPath(
                 path = progressPath,
                 color = progressColor,
-                style = Stroke(
-                    width = strokeWidthPx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
+                style = stroke
             )
         }
     }

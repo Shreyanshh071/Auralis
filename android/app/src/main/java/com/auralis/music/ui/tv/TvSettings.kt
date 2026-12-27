@@ -101,6 +101,8 @@ internal fun TvWelcome(auth: AuthViewModel, options: TvOptions) {
 private fun SignIn(auth: AuthViewModel, options: TvOptions) {
     val activity = LocalContext.current as Activity
     val account by auth.uiState.collectAsState()
+    var phoneSignIn by remember { mutableStateOf(false) }
+    val phoneButton = remember { FocusRequester() }
     var emailForm by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -140,8 +142,20 @@ private fun SignIn(auth: AuthViewModel, options: TvOptions) {
             visualTransformation = PasswordVisualTransformation())
         TvButton("Sign in", Modifier.focusRequester(submit), enabled = ready, onClick = ::login)
     } else {
+        TvButton("Sign in with phone", Modifier.focusRequester(phoneButton), enabled = !account.isSyncing) {
+            phoneSignIn = true
+        }
         TvButton("Sign in with Google", enabled = !account.isSyncing) { auth.signInWithGoogle(activity, ::complete) }
         TvButton("Sign in with email") { emailForm = true }
+    }
+    if (phoneSignIn) {
+        TvPhoneSignIn(auth, onSuccess = {
+            phoneSignIn = false
+            complete()
+        }, onDismiss = {
+            phoneSignIn = false
+            phoneButton.requestFocus()
+        })
     }
     account.syncMessage?.let { Text(it, color = Muted, maxLines = 2) }
 }

@@ -17,6 +17,9 @@ class AuralisApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.TV_PAIR_LOCAL_TEST) {
+            com.google.firebase.auth.FirebaseAuth.getInstance().useEmulator("127.0.0.1", 9099)
+        }
         com.auralis.music.util.CrashDiagnostics.install(this)
         com.auralis.music.ui.i18n.AppLanguage.init(this)
         com.auralis.music.data.datastore.OnboardingStore.init(this,

@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -28,7 +30,12 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.auralis.music.domain.model.Track
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.auralis.music.data.network.ArtworkResolver
+import com.auralis.music.data.network.AudioStreamResolver
+import com.auralis.music.data.download.AuralisDownloadManager
 
 private val GOOGLE_W_REGEX = Regex("""=w\d+-h\d+.*""")
 private val GOOGLE_S_REGEX = Regex("""=s\d+.*""")
@@ -131,9 +138,9 @@ fun getHighResArtworkUrl(url: String?): String? {
 }
 
 @Composable
-fun rememberShimmerBrush(
+fun rememberShimmerModifier(
     targetValue: Float = 1400f
-): androidx.compose.ui.graphics.Brush {
+): Modifier {
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "shimmerTransition")
     val translateAnimation = transition.animateFloat(
         initialValue = -500f,
@@ -145,19 +152,39 @@ fun rememberShimmerBrush(
         label = "shimmerTranslate"
     )
 
-    val shimmerColors = listOf(
-        Color(0xFF16151B),
-        Color(0xFF262532),
-        Color(0xFF3D3C4E),
-        Color(0xFF262532),
-        Color(0xFF16151B)
-    )
 
-    return androidx.compose.ui.graphics.Brush.linearGradient(
-        colors = shimmerColors,
-        start = androidx.compose.ui.geometry.Offset(translateAnimation.value, 0f),
-        end = androidx.compose.ui.geometry.Offset(translateAnimation.value + 400f, 0f)
-    )
+    // Each tile reads the shared clock only while drawing.
+    return remember(translateAnimation) {
+        val brush = Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFF16151B), Color(0xFF262532), Color(0xFF3D3C4E),
+                Color(0xFF262532), Color(0xFF16151B)
+            ),
+            startX = 0f,
+            endX = 400f
+        )
+        Modifier.drawBehind {
+            val x = translateAnimation.value
+            translate(left = x) {
+                drawRect(brush, topLeft = Offset(-x, 0f), size = size)
+            }
+        }
+    }
+}
+
+private suspend fun fallbackArtwork(track: Track, highRes: Boolean): String? = withContext(Dispatchers.IO) {
+    AuralisDownloadManager.getDownloadedArtworkFile(track.id)?.let {
+        return@withContext android.net.Uri.fromFile(it).toString()
+    }
+    val art = ArtworkResolver.getArtwork(track)
+    if (!art.isNullOrBlank()) {
+        return@withContext if (highRes) getHighResArtworkUrl(art) ?: art else getOptimizedThumbnailUrl(art) ?: art
+    }
+    val videoId = AudioStreamResolver.getMatchedVideoId(track.id)?.takeIf { it.length in 8..15 }
+        ?: track.id.takeIf { it.length in 8..15 }
+    if (videoId == null) return@withContext ArtworkResolver.resolveArtwork(track)
+    val file = if (highRes) "hq720.jpg" else "hqdefault.jpg"
+    "https://i.ytimg.com/vi/$videoId/$file"
 }
 
 @Composable
@@ -187,60 +214,18 @@ fun ArtworkCard(
         } else null
     }
 
-    var isPrimaryError by remember(resolvedUrl) { mutableStateOf(false) }
-
-    val fallbackUrl = remember(fallbackTrack?.id, fallbackTrack?.thumbnail, highRes, isPrimaryError, artworkHidden) {
-        if (artworkHidden) return@remember null
-        val fallbackRaw = fallbackTrack?.thumbnail
-        // Composition runs on the main thread: only touch the disk once the primary has failed,
-        // or every tile scrolling into a list stats a file.
-        val localArt = if (resolvedUrl.isNullOrBlank() || isPrimaryError) fallbackTrack?.id?.let {
-            com.auralis.music.data.download.AuralisDownloadManager.getDownloadedArtworkFile(it)
-        } else null
-        val matchedYtId = fallbackTrack?.id?.let {
-            com.auralis.music.data.network.AudioStreamResolver.getMatchedVideoId(it)
+    var isPrimaryError by remember(resolvedUrl, fallbackTrack?.id) { mutableStateOf(false) }
+    val activeUrl = when {
+        artworkHidden -> null
+        !resolvedUrl.isNullOrBlank() && !isPrimaryError -> resolvedUrl
+        fallbackTrack == null -> null
+        else -> {
+            var fallback by remember(fallbackTrack, highRes, resolvedUrl) { mutableStateOf<String?>(null) }
+            LaunchedEffect(fallbackTrack, highRes, resolvedUrl) {
+                fallback = fallbackArtwork(fallbackTrack, highRes)?.takeUnless { it == resolvedUrl }
+            }
+            fallback
         }
-        val resolvedArt = fallbackTrack?.let {
-            com.auralis.music.data.network.ArtworkResolver.getArtwork(it)
-        }
-        when {
-            localArt != null && localArt.exists() && localArt.length() > 500 -> {
-                android.net.Uri.fromFile(localArt).toString()
-            }
-            fallbackTrack != null && !fallbackRaw.isNullOrBlank() -> {
-                if (highRes) getHighResArtworkUrl(fallbackRaw) ?: fallbackRaw else getOptimizedThumbnailUrl(fallbackRaw) ?: fallbackRaw
-            }
-            !resolvedArt.isNullOrBlank() -> {
-                if (highRes) getHighResArtworkUrl(resolvedArt) ?: resolvedArt else getOptimizedThumbnailUrl(resolvedArt) ?: resolvedArt
-            }
-            !matchedYtId.isNullOrBlank() && matchedYtId.length in 8..15 -> {
-                if (highRes) "https://i.ytimg.com/vi/$matchedYtId/hq720.jpg" else "https://i.ytimg.com/vi/$matchedYtId/hqdefault.jpg"
-            }
-            fallbackTrack != null && fallbackTrack.id.length in 8..15 -> {
-                if (highRes) "https://i.ytimg.com/vi/${fallbackTrack.id}/hq720.jpg" else "https://i.ytimg.com/vi/${fallbackTrack.id}/hqdefault.jpg"
-            }
-            else -> null
-        }
-    }
-
-    var asyncResolvedUrl by remember(fallbackTrack?.id) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(fallbackTrack?.id, resolvedUrl, fallbackUrl, artworkHidden) {
-        if (artworkHidden) { asyncResolvedUrl = null; return@LaunchedEffect }
-        if (resolvedUrl.isNullOrBlank() && fallbackUrl.isNullOrBlank() && fallbackTrack != null) {
-            val art = com.auralis.music.data.network.ArtworkResolver.resolveArtwork(fallbackTrack)
-            if (!art.isNullOrBlank()) {
-                asyncResolvedUrl = art
-            }
-        }
-    }
-
-    val activeUrl = if (artworkHidden) null else if (!resolvedUrl.isNullOrBlank() && !isPrimaryError) {
-        resolvedUrl
-    } else if (!fallbackUrl.isNullOrBlank()) {
-        fallbackUrl
-    } else {
-        asyncResolvedUrl
     }
 
     var isError by remember(activeUrl) { mutableStateOf(false) }
@@ -283,14 +268,14 @@ fun ArtworkCard(
         }
     }
 
-    val onStateCallback = remember(resolvedUrl, fallbackUrl, activeUrl, retainArtworkOnReload) {
+    val onStateCallback = remember(resolvedUrl, fallbackTrack?.id, activeUrl, retainArtworkOnReload) {
         { state: AsyncImagePainter.State ->
             if (retainArtworkOnReload && state is AsyncImagePainter.State.Success) {
                 lastArtwork = state.painter
             }
             if (retainArtworkOnReload) artworkReady = state is AsyncImagePainter.State.Success
             if (state is AsyncImagePainter.State.Error) {
-                if (!isPrimaryError && !resolvedUrl.isNullOrBlank() && !fallbackUrl.isNullOrBlank() && resolvedUrl != fallbackUrl) {
+                if (!isPrimaryError && !resolvedUrl.isNullOrBlank() && fallbackTrack != null) {
                     isPrimaryError = true
                 } else {
                     isError = true

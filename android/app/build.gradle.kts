@@ -67,6 +67,7 @@ android {
             "Connect requires a production WSS endpoint. Set connect.realtime.url in the root gradle.properties."
         }
         buildConfigField("String", "CONNECT_REALTIME_URL", "\"$realtimeUrl\"")
+        buildConfigField("boolean", "TV_PAIR_LOCAL_TEST", "false")
         // Require Cloudflare in every normal APK. Library authority still controls each account's cutover.
         fun productionSyncUrl(property: String): String {
             val url = providers.gradleProperty(property).orElse("").get().trim()
@@ -113,9 +114,12 @@ android {
         }
         debug {
             isDebuggable = true
+            buildConfigField("boolean", "TV_PAIR_LOCAL_TEST",
+                (providers.gradleProperty("tv.pair.localTest").orNull == "true").toString())
         }
         create("syncPilot") {
             initWith(getByName("debug"))
+            buildConfigField("boolean", "TV_PAIR_LOCAL_TEST", "false")
             applicationIdSuffix = ".syncpilot"
             versionNameSuffix = "-sync-pilot"
             matchingFallbacks += listOf("debug")
@@ -226,6 +230,7 @@ dependencies {
 
     // Networking & Async
     implementation(libs.okhttp)
+    implementation("com.google.zxing:core:3.5.3")
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

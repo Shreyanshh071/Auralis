@@ -1,0 +1,15 @@
+Direct USB audio
+ReChord https://github.com/4urie/ReChord/tree/5c30c5564f4560a022151e7f1d7b5fa919035fd2
+Copyright 2026 BitChord Project. Based on Mornye, copyright 2026 zarzet.
+LGPL-3.0-only. Auralis adaptations include JNI names, build integration, and a PCM-only format policy.
+See usb-lgpl3.txt and the project GPL-3.0 license.
+
+libusb 1.0.30 https://github.com/libusb/libusb/releases/tag/v1.0.30
+Unmodified Android/Linux source subset. See usb-libusb-license.txt.
+
+Audio transports, volume controls, gapless PCM staging, conversion and DSD playback
+adapted from the same ReChord revision for Auralis Media3, routing and JNI.
+See source headers for Apache-2.0 and LGPL-3.0-only components.
+DST sources and licensing are described in dsd-notice.txt and dsd-lgpl.txt.
+Oboe 1.11.0 https://github.com/google/oboe/tree/1.11.0
+Android source subset, Apache-2.0. See usb-oboe-license.txt.

@@ -1,5 +1,7 @@
 package com.auralis.music.data.service
 
+import com.auralis.music.data.service.usb.DirectUsb
+import com.auralis.music.data.service.usb.DirectUsbSink
 import com.auralis.music.studio.SoundStudio
 import com.auralis.music.studio.StudioProcessor
 import android.content.Context
@@ -22,6 +24,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.mapper.toEntity
 import com.auralis.music.data.network.AudioStreamResolver
+import com.auralis.music.data.datastore.LosslessSourcesManager
 import com.auralis.music.data.network.JioSaavnAudio
 import com.auralis.music.domain.model.AudioQuality
 import com.auralis.music.domain.model.Track
@@ -58,13 +61,46 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private var settingsLoaded = false
     private var runtimeSettings = com.auralis.music.domain.model.PlayerSettings()
     private val queuePersistenceMutex = Mutex()
+    private var savedSnapshot: Pair<com.auralis.music.domain.model.QueueState, String>? = null
+    private val awaitingAutoAdvance = MutableStateFlow(false)
     private var queueRestoreComplete = false
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
     internal val output = AudioOutput(appContext, audioManager)
+    internal val directUsb = DirectUsb(appContext, ::restartForUsb)
+
+    private fun restartForUsb(enabled: Boolean) {
+        transitionController?.cancel(resetAttempt = true)
+        output.usb(null)
+        val player = exoPlayer
+        if (!enabled) syncWantsPlay = false
+        if (enabled && !isUsingExoPlayer && _currentTrack.value != null) {
+            youTubeEngine.pause()
+            directUsb.disable("Start a native track before enabling exclusive output. Web audio uses Android playback.")
+            return
+        }
+        val resume = enabled && player.playWhenReady && isUsingExoPlayer
+        val position = player.currentPosition
+        player.pause()
+        player.stop()
+        player.setHandleAudioBecomingNoisy(!enabled)
+        if (isUsingExoPlayer && player.currentMediaItem != null) {
+            player.seekTo(position)
+            player.prepare()
+            if (resume) player.play()
+        }
+    }
+
     private var outputMonitor: Job? = null
     private fun refreshOutput() {
         val settings = studio.bank.value.current
-        val bypass = output.update(if (isUsingExoPlayer) exoPlayer else null,
+        val direct = directUsb.target
+        if (direct != null && (settings.curve.gain(settings.volume) != 1f ||
+                exoPlayer.playbackParameters != androidx.media3.common.PlaybackParameters.DEFAULT ||
+                exoPlayer.skipSilenceEnabled)) {
+            directUsb.disable("Exclusive output paused. Check Studio volume, speed, pitch and skip silence.")
+            return
+        }
+        val bypass = output.update(if (isUsingExoPlayer && direct == null) exoPlayer else null,
             settings, transitionController?.isMixing == true)
         if (bypass && transitionController?.isMixing != true && !studioBypass) transitionController?.cancel(resetAttempt = true)
         studioBypass = bypass
@@ -75,6 +111,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private val audioDeviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesAdded(devices: Array<out android.media.AudioDeviceInfo>) {
             studio.refreshOutput(_isSpeakerForced.value)
+            if (directUsb.target == null) directUsb.refresh()
             val newBluetoothOutput = devices.any { device ->
                 device.id !in connectedAudioDevices && device.isSink && device.type in setOf(
                     android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
@@ -93,6 +130,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
         override fun onAudioDevicesRemoved(devices: Array<out android.media.AudioDeviceInfo>) {
             studio.refreshOutput(_isSpeakerForced.value)
+            if (devices.any { it.id == directUsb.target?.android?.id }) directUsb.disable("Audio device disconnected")
             if (devices.any { it.id == output.state.value.usbDevice }) output.usb(null)
             connectedAudioDevices.removeAll(devices.map { it.id }.toSet())
         }
@@ -127,7 +165,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     /** Includes hosting a room; mixing locally would put listeners on a different timeline. */
     var synchronizedPlaybackActive: () -> Boolean = { false }
 
-    private fun transitionsEligible(): Boolean = !studioBypass && isUsingExoPlayer && !stopAtEndOfTrack &&
+    private fun transitionsEligible(): Boolean = directUsb.target == null && !studioBypass && isUsingExoPlayer && !stopAtEndOfTrack &&
         !isGuestListenTogether.value && !roomHoldActive && !synchronizedPlaybackActive() && connectHook?.remote() == null
 
     private var lastPrefetchRetryMs = 0L
@@ -198,6 +236,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     }
 
     private fun commitQueuedTransition(nextTrack: Track, positionMs: Long) {
+        recovery.reset()
         val advancedTrack = queueManager.advanceNext() ?: nextTrack
         _queueState.value = queueManager.state
         _currentTrack.value = com.auralis.music.data.download.DownloadArtworkPolicy.display(advancedTrack,
@@ -336,7 +375,53 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private var signalNetworkKbps: Int? = null
     private var signalUnderruns = 0
         private set
-    private var nativeRetryCount = 0
+    private val recovery = PlaybackRecovery()
+    private var rebufferJob: Job? = null
+    private var playedSinceSeek = false
+
+    private fun watchLosslessRebuffer(player: ExoPlayer) {
+        if (!playedSinceSeek || !player.playWhenReady || !syncWantsPlay) return
+        val track = _currentTrack.value ?: return
+        val item = player.currentMediaItem ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        if (uri.scheme !in listOf("https", "http") ||
+            LosslessSourcesManager.resolvedStreamFor(track.id)?.url != uri.toString()) return
+        val waitMs = recovery.rebufferDelayMs(android.os.SystemClock.elapsedRealtime())
+        val session = currentSessionId.get()
+        rebufferJob = scope.launch {
+            delay(waitMs)
+            fun stillStalled() = currentSessionId.get() == session && isUsingExoPlayer &&
+                player.currentMediaItem == item && player.playWhenReady && syncWantsPlay &&
+                player.playbackState == Player.STATE_BUFFERING && playedSinceSeek
+            if (!stillStalled()) return@launch
+            // Keep the current stream open while looking for a smaller copy. A resumed
+            // connection, pause, seek or track change must win over a late lookup.
+            val url = try {
+                AudioStreamResolver.resolveAudioStream(
+                    videoId = track.id, title = track.title, artist = track.artist,
+                    quality = currentAudioQuality, context = appContext, duration = track.duration,
+                    allowLossless = false, premiumRecordingId = item.mediaId, preparingBackup = true
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("AuralisPlayback", "Backup stream lookup failed: ${e.javaClass.simpleName}")
+                null
+            }
+            if (!isActive || url.isNullOrBlank() || url == uri.toString() || !stillStalled()) return@launch
+            val position = player.currentPosition.coerceAtLeast(0L)
+            Log.i("AuralisPlayback", "Lossless rebuffer at ${position}ms, switching to standard audio")
+            recovery.switchedToStandard()
+            LosslessSourcesManager.recordResolvedStream(track.id, null)
+            transitionController?.cancel()
+            enqueuedNextTrack = null
+            playedSinceSeek = false
+            val backup = item.buildUpon().setUri(url)
+                .setCustomCacheKey(SongCache.keyFor(item.mediaId, url)).build()
+            player.setMediaItem(backup, position)
+            player.prepare()
+        }
+    }
     private var streamResolveJob: Job? = null
     private var nativeStreamPreparation: Deferred<String?>? = null
 
@@ -345,6 +430,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     private var preferredAudioDevice: android.media.AudioDeviceInfo? = null
 
     fun routeAudio(toSpeaker: Boolean) {
+        if (toSpeaker && directUsb.target != null) directUsb.disable()
         transitionController?.cancel()
         _isSpeakerForced.value = toSpeaker
         studio.refreshOutput(toSpeaker)
@@ -399,30 +485,58 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             SongCache.dataSourceFactory(appContext, httpDataSourceFactory)
         )
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
-            .setDataSourceFactory(defaultDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(defaultDataSourceFactory, com.auralis.music.data.service.usb.DsdExtractorsFactory())
 
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
+                /* minBufferMs = */ 35_000,
                 /* maxBufferMs = */ 50_000,
                 /* bufferForPlaybackMs = */ 200,
-                /* bufferForPlaybackAfterRebufferMs = */ 250
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val effects = StudioProcessor(studio.fx) { studioBypass }
         val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(appContext) {
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean, audioSink: androidx.media3.exoplayer.audio.AudioSink,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+                out: ArrayList<androidx.media3.exoplayer.Renderer>
+            ) {
+                out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(
+                    context, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink
+                ) {
+                    override fun getMediaFormat(format: androidx.media3.common.Format, codecMimeType: String,
+                        maxInputSize: Int, codecOperatingRate: Float): android.media.MediaFormat {
+                        val media = super.getMediaFormat(format, codecMimeType, maxInputSize, codecOperatingRate)
+                        if (directUsb.target != null && codecMimeType == androidx.media3.common.MimeTypes.AUDIO_FLAC) {
+                            val depth = format.initializationData.firstNotNullOfOrNull(PlaybackSignals::flacDepth)
+                            if (depth != null && depth in 17..24) media.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING,
+                                android.media.AudioFormat.ENCODING_PCM_FLOAT)
+                            if (depth == 32 && Build.VERSION.SDK_INT >= 31) media.setInteger(
+                                android.media.MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_32BIT)
+                        }
+                        return media
+                    }
+                })
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): androidx.media3.exoplayer.audio.AudioSink? {
-                return output.sink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                val standard = output.sink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(audioLeadingSilenceProcessor, transitionFilter, effects)))
+                return DirectUsbSink(standard, directUsb) {
+                    studio.fx.settings.run { curve.gain(volume) == 1f && tempo.speed == 1f && tempo.pitch == 1f }
+                }
             }
         }
 
@@ -497,7 +611,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                         _isPlaying.value = playing
                         Log.d("AuralisPlayback", "[ExoPlayer Listener] onIsPlayingChanged: $playing")
                         if (playing && isUsingExoPlayer) {
-                            nativeRetryCount = 0
+                            playedSinceSeek = true
                             activeTimingTracker?.let { tracker ->
                                 if (tracker.tFirstAudioMs == 0L) {
                                     tracker.tFirstAudioMs = System.currentTimeMillis()
@@ -515,6 +629,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     ) {
                         if (!isUsingExoPlayer) return
                         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                            rebufferJob?.cancel()
+                            playedSinceSeek = exoPlayer.isPlaying
                             val seekMs = newPosition.positionMs
                             _playbackPositionMs.value = seekMs
                             youTubeEngine.seekTo(seekMs)
@@ -523,10 +639,12 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        rebufferJob?.cancel()
                         if (!isUsingExoPlayer || transitionController?.isHandoff == true) return
                         when (playbackState) {
                             Player.STATE_BUFFERING -> {
                                 _isBuffering.value = true
+                                watchLosslessRebuffer(exoPlayer)
                                 activeTimingTracker?.let { tracker ->
                                     if (tracker.tBufferingMs == 0L) tracker.tBufferingMs = System.currentTimeMillis()
                                 }
@@ -578,6 +696,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        rebufferJob?.cancel()
+                        // Gapless transitions can keep isPlaying true without another callback.
+                        playedSinceSeek = exoPlayer.isPlaying
                         if (!isUsingExoPlayer) return
                         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
                             if (isGuestListenTogether.value) {
@@ -604,7 +725,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = effects.tags.update(tracks)
 
                     override fun onPlayerError(error: PlaybackException) {
+                        if (directUsb.target != null) {
+                            directUsb.disable("Exclusive output stopped · ${error.errorCodeName}")
+                            return
+                        }
                         if (!isUsingExoPlayer) return
+                        if (_currentTrack.value?.id?.startsWith("audio-doc-") == true) {
+                            _playbackError.value = "Local audio error · ${error.errorCodeName}"
+                            _isBuffering.value = false
+                            return
+                        }
                         val cause = error.cause
                         val httpCode = if (cause is HttpDataSource.InvalidResponseCodeException) cause.responseCode else null
                         val failedUri = if (cause is HttpDataSource.HttpDataSourceException) cause.dataSpec.uri.toString() else null
@@ -624,9 +754,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             val savedPos = _playbackPositionMs.value
                             val curTrack = _currentTrack.value
                             if (curTrack == null) return
-                            if (nativeRetryCount < 2) {
-                                nativeRetryCount++
-                                Log.w("AuralisPlayback", "[ExoPlayer Auto-Recovery #$nativeRetryCount] Re-resolving direct audio stream for '${curTrack.title}' at ${savedPos}ms (error=${error.errorCodeName})...")
+                            if (recovery.tryAgain(savedPos)) {
+                                Log.w("AuralisPlayback", "[ExoPlayer Auto-Recovery #${recovery.attempt}] Re-resolving direct audio stream for '${curTrack.title}' at ${savedPos}ms (error=${error.errorCodeName})...")
                                 AudioStreamResolver.invalidateUnavailableMuzoStream(
                                     appContext, curTrack.id, exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString(), httpCode
                                 )
@@ -821,7 +950,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 if (!isUsingExoPlayer) {
                     _isPlaying.value = playing
                     if (playing) {
-                        nativeRetryCount = 0
+                        recovery.reset()
                         _playbackError.value = null
                         activeTimingTracker?.let { tracker ->
                             if (tracker.tFirstAudioMs == 0L) {
@@ -842,7 +971,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     val now = System.currentTimeMillis()
                     if (now - lastYtPersistTickMs >= 3000L && _isPlaying.value) {
                         lastYtPersistTickMs = now
-                        persistQueue()
+                        checkpointPosition()
                     }
                 }
             }
@@ -871,12 +1000,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         youTubeEngine.setOnRendererGoneCallback {
             val curTrack = _currentTrack.value
             if (!isUsingExoPlayer && curTrack != null && syncWantsPlay) {
-                if (nativeRetryCount < 2) {
-                    nativeRetryCount++
-                    Log.w("AuralisPlayback", "[WebView Auto-Recovery #$nativeRetryCount] Restarting '${curTrack.title}' after the renderer was lost")
+                if (recovery.tryAgain(_playbackPositionMs.value)) {
+                    Log.w("AuralisPlayback", "[WebView Auto-Recovery #${recovery.attempt}] Restarting '${curTrack.title}' after the renderer was lost")
                     restartFailedPlayback(curTrack, _playbackPositionMs.value)
                 } else {
-                    nativeRetryCount = 0
+                    recovery.reset()
                     syncWantsPlay = false
                     _isBuffering.value = false
                     _playbackError.value = "Couldn't play '${curTrack.title}'. Try again in a moment."
@@ -890,10 +1018,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             var lastPersistTickMs = System.currentTimeMillis()
             while (isActive) {
                 delay(100)
-                // Paused with nothing pending: sleep instead of waking 10 times a second, but
-                // resume the instant playback starts (checking once a second as a safety net).
+                // Both playback and pending radio advancement can wake an idle player.
                 if (!_isPlaying.value && !advanceAfterAutoLoad && !(isUsingExoPlayer && exoPlayer.isPlaying)) {
-                    kotlinx.coroutines.withTimeoutOrNull(1_000L) { _isPlaying.first { it } }
+                    combine(_isPlaying, awaitingAutoAdvance) { playing, pending -> playing || pending }.first { it }
                     continue
                 }
                 pauseIfMediaMuted()
@@ -915,7 +1042,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     val now = System.currentTimeMillis()
                     if (now - lastPersistTickMs >= 3000L) {
                         lastPersistTickMs = now
-                        persistQueue()
+                        checkpointPosition()
                     }
                 }
             }
@@ -1014,6 +1141,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     }
 
     private fun startWebPlayback(track: Track, positionMs: Long, requestId: Long): Boolean {
+        if (directUsb.target != null) {
+            _playbackError.value = "Exclusive output needs a native audio stream. Web playback is unavailable in this mode."
+            _isBuffering.value = false
+            return false
+        }
         val videoId = webPlaybackVideoId(track.id, AudioStreamResolver.getMatchedVideoId(track.id))
         if (videoId == null) {
             Log.w("AuralisPlayback", "[Audio Engine] No playable YouTube recording for '${track.title}' (${track.id})")
@@ -1030,6 +1162,29 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         return true
     }
 
+    private val localAudio by lazy { appContext.getSharedPreferences("local.dac.audio", Context.MODE_PRIVATE) }
+
+    fun playAudioDocument(uri: Uri) {
+        if (uri.scheme != "content" || isGuestListenTogether.value) return
+        scope.launch {
+            val title = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                }.getOrNull()
+            }
+            // Keep content provider URIs local, including when queue metadata is synced.
+            val id = "audio-doc-" + java.util.UUID.nameUUIDFromBytes(uri.toString().toByteArray())
+            localAudio.edit().putString(id, uri.toString()).apply()
+            val track = Track(id = id, title = title ?: "Local audio", artist = "On this device",
+                source = com.auralis.music.domain.model.TrackSource.LOCAL)
+            playTrack(track, listOf(track), isUserQueue = true, allowAutoplay = false)
+        }
+    }
+
     private fun startPlayback(
         track: Track,
         initialSeekMs: Long,
@@ -1040,7 +1195,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             !com.auralis.music.data.download.AuralisDownloadManager.isDownloadedCoverHidden(track.id)) track.copy(thumbnail = "") else track
         transitionController?.cancel()
         if (!recovering) {
-            nativeRetryCount = 0
+            recovery.reset()
             syncWantsPlay = true
             roomHoldActive = false
         }
@@ -1101,15 +1256,22 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             // Check for offline downloaded track first for instant playback
             val isExplicitlyDownloaded = com.auralis.music.data.download.AuralisDownloadManager.isDownloaded(track.id)
             val localDownloadedFile = if (isExplicitlyDownloaded) com.auralis.music.data.download.AuralisDownloadManager.getDownloadedFile(track.id) else null
-            if (localDownloadedFile != null && localDownloadedFile.exists()) {
+            val document = track.id.startsWith("audio-doc-") &&
+                track.source == com.auralis.music.domain.model.TrackSource.LOCAL
+            if (document) {
+                directUrl = localAudio.getString(track.id, null)
+            } else if (localDownloadedFile != null && localDownloadedFile.exists()) {
                 directUrl = Uri.fromFile(localDownloadedFile).toString()
                 Log.d("AuralisPlayback", "[Offline Engine] Playing '${track.title}' from local storage: $directUrl")
             } else {
                 try {
                     val quality = currentAudioQuality
-                    val losslessActive = quality != AudioQuality.LOW && AudioStreamResolver.canRequestLossless(appContext, track.title)
+                    // Give a transient interruption one reconnect, then try a different source.
+                    // Both the complete file and the persisted URL can otherwise win every retry.
+                    val bypassLossless = recovering && recovery.avoidLossless
+                    val losslessActive = !bypassLossless && quality != AudioQuality.LOW && AudioStreamResolver.canRequestLossless(appContext, track.title)
                     val preferJioSaavn = !losslessActive && quality == AudioQuality.HIGH && JioSaavnAudio.canVerify320(track, quality)
-                    val cachedLossless = if (quality != AudioQuality.LOW) {
+                    val cachedLossless = if (!bypassLossless && quality != AudioQuality.LOW) {
                         withContext(Dispatchers.IO) { AudioStreamResolver.completeLosslessStream(appContext, track.id) }
                     } else null
                     if (cachedLossless != null) {
@@ -1135,9 +1297,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             try {
                                 resolvePlaybackStream(
                                     track, recordingId, quality,
-                                    allowLossless = !preferJioSaavn,
+                                    allowLossless = !bypassLossless && !preferJioSaavn,
                                     retryFailedExtraction = recovering,
-                                    allowJioSaavn = !preferJioSaavn,
+                                    allowJioSaavn = bypassLossless || !preferJioSaavn,
                                     onLosslessLookup = { active ->
                                         lookupSession.update { previous ->
                                             when {
@@ -1160,7 +1322,8 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             AudioStreamResolver.prefersPremium(quality) -> 3_000L
                             else -> 250L
                         }
-                        directUrl = withTimeoutOrNull(startupWait) { preparation.await() }
+                        directUrl = if (directUsb.target != null) preparation.await()
+                            else withTimeoutOrNull(startupWait) { preparation.await() }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -1182,6 +1345,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
                     val localArtFile = com.auralis.music.data.download.AuralisDownloadManager.getDownloadedArtworkFile(track.id)
                     val effectiveThumb = when {
+                        document -> ""
                         com.auralis.music.data.download.AuralisDownloadManager.isDownloadedCoverHidden(track.id) -> ""
                         localArtFile != null && localArtFile.exists() && localArtFile.length() > 500 -> {
                             Uri.fromFile(localArtFile).toString()
@@ -1199,7 +1363,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                     val isRedundantAlbum = com.auralis.music.data.network.AlbumMetadataResolver.isRedundantOrSingle(track.album, track.title)
                     val displayAlbum = if (isRedundantAlbum) null else track.album
 
-                    val cacheKey = withContext(Dispatchers.IO) {
+                    val cacheKey = if (document) track.id else withContext(Dispatchers.IO) {
                         AudioStreamResolver.completeLosslessKey(appContext, url, track.id, effectiveMediaId)
                     } ?: SongCache.keyFor(effectiveMediaId, url)
                     val mediaItem = MediaItem.Builder()
@@ -1253,6 +1417,11 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
             if (!directUrl.isNullOrBlank() && startNativePlayback(directUrl)) return@launch
 
+            if (document) {
+                _playbackError.value = "Unable to open local audio. Select the file again."
+                _isBuffering.value = false
+                return@launch
+            }
             // Fallback to hardened YouTube web engine
             if (!isActive || currentSessionId.get() != requestId) {
                 Log.d("AuralisPlayback", "[Stale fallback dropped] reqId=$requestId vs active=${currentSessionId.get()}")
@@ -1419,7 +1588,9 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
     private val queueGenerationId = java.util.concurrent.atomic.AtomicLong(0L)
     private var autoQueueJob: Job? = null
-    private var advanceAfterAutoLoad = false
+    private var advanceAfterAutoLoad: Boolean
+        get() = awaitingAutoAdvance.value
+        set(value) { awaitingAutoAdvance.value = value }
     private val radioClient by lazy { com.auralis.music.data.network.InnerTubeClient() }
 
     // Queue extension belongs to the existing player so it survives Activity/task removal.
@@ -1494,7 +1665,14 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
 
     private var persistJob: Job? = null
 
-    fun persistQueue() {
+    fun persistQueue() = persistQueue(positionOnly = false)
+
+    private fun checkpointPosition() {
+        if (settingsLoaded && !runtimeSettings.persistentQueue) return
+        persistQueue(positionOnly = true)
+    }
+
+    private fun persistQueue(positionOnly: Boolean) {
         if (!queueRestoreComplete) return
         val qState = queueManager.state
         val pos = _playbackPositionMs.value
@@ -1504,8 +1682,16 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                 // Serialize save/clear operations and re-read the preference inside the lock so
                 // an older save can never resurrect a queue after persistence is disabled.
                 queuePersistenceMutex.withLock {
+                    // Queue changes replace the immutable QueueState. If a full save was
+                    // cancelled or failed, the next checkpoint must write a full snapshot.
+                    val saved = savedSnapshot
+                    if (positionOnly && saved != null && saved.first === qState) {
+                        queueDataStore.savePosition(saved.second, pos)
+                        return@withLock
+                    }
+                    savedSnapshot = null
                     if (settingsDataStore.settingsFlow.first().persistentQueue) {
-                        queueDataStore.saveQueue(
+                        val revision = queueDataStore.saveQueue(
                             tracks = qState.queue,
                             currentIndex = qState.currentIndex,
                             positionMs = pos,
@@ -1516,6 +1702,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
                             originalOrderIds = if (qState.isShuffled) queueManager.originalOrder.map { it.id } else emptyList(),
                             allowAutoplay = qState.allowAutoplay
                         )
+                        savedSnapshot = qState to revision
                     } else {
                         queueDataStore.clearPersistedQueue()
                     }
@@ -1713,7 +1900,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
     /** The held song is loaded and can start the instant it's released (not still fetching or buffering). */
     fun isReadyToStart(): Boolean {
         if (streamResolveJob?.isActive == true || _isBuffering.value) return false
-        return if (isUsingExoPlayer) exoPlayer.playbackState == Player.STATE_READY else youTubeEngine.hasActiveStream()
+        return if (isUsingExoPlayer) exoPlayer.playbackState == Player.STATE_READY else canResumeWebStream()
     }
 
     /** Starts a song held by [holdStartForRoom]; does nothing if the host paused or moved on meanwhile. */
@@ -1799,6 +1986,12 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         _queueState.value = queueManager.setQueue(q, currentIndex.coerceIn(0, q.lastIndex), preserveOrderIfSame = false, isUserQueue = true, keepShuffle = false)
     }
 
+    // A video ID and a WebView do not mean the fallback ever produced audio.
+    // Until its first playing callback clears the error, Play must resolve a fresh stream.
+    private fun canResumeWebStream() =
+        !isUsingExoPlayer && (exoPlayer.playerError == null || _playbackError.value == null) &&
+            youTubeEngine.hasActiveStream()
+
     fun syncResume() {
         Log.d("AuralisPlayback", "[AuralisAudioPlayer] syncResume from host")
         syncWantsPlay = true
@@ -1816,7 +2009,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             exoPlayer.play()
             _isPlaying.value = true
             publishDiscordPresenceNow()
-        } else if (!isUsingExoPlayer && youTubeEngine.hasActiveStream()) {
+        } else if (canResumeWebStream()) {
             youTubeEngine.play()
             _isPlaying.value = true
             publishDiscordPresenceNow()
@@ -1963,7 +2156,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
             exoPlayer.play()
             _isPlaying.value = true
             publishDiscordPresenceNow()
-        } else if (!isUsingExoPlayer && youTubeEngine.hasActiveStream()) {
+        } else if (canResumeWebStream()) {
             youTubeEngine.play()
             _isPlaying.value = true
             publishDiscordPresenceNow()
@@ -2433,22 +2626,28 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         val durationMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val fileBytes = uri?.takeIf { it.scheme == "file" }?.path?.let { java.io.File(it).length() }
             ?: item?.localConfiguration?.customCacheKey?.let(SongCache::knownContentLength)
+        val direct = directUsb.state.value
+        val dsd = format?.codecs?.takeIf { it.startsWith("dsd") }
         return PlaybackSignal(
             source = source,
             sourceLabel = lossless?.sourceName?.takeIf { format?.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_FLAC },
             mediaId = item?.mediaId,
             itag = if (source == SignalSource.YOUTUBE) PlaybackSignals.itagOf(url) else null,
-            codec = PlaybackSignals.codecName(format?.sampleMimeType),
-            sourceBits = format?.initializationData?.firstNotNullOfOrNull(PlaybackSignals::flacDepth),
+            codec = dsd?.uppercase() ?: PlaybackSignals.codecName(format?.sampleMimeType),
+            sourceBits = if (dsd != null) 1 else format?.initializationData?.firstNotNullOfOrNull(PlaybackSignals::flacDepth)
+                ?: format?.takeIf { it.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_RAW &&
+                    it.pcmEncoding != C.ENCODING_PCM_FLOAT }?.let {
+                    com.auralis.music.data.service.usb.BitPerfectPcm.sourceBits(it.pcmEncoding)
+                },
             kbps = PlaybackSignals.bitrateOf(url, durationMs, fileBytes, format?.bitrate ?: -1),
-            sampleRateHz = format?.sampleRate?.takeIf { it > 0 },
+            sampleRateHz = dsd?.drop(3)?.toIntOrNull()?.times(44100) ?: format?.sampleRate?.takeIf { it > 0 },
             channels = format?.channelCount?.takeIf { it > 0 },
-            decoder = signalDecoder.takeIf { format != null },
-            outputBits = signalOutputBits.takeIf { format != null },
-            outputDevice = output.state.value.device,
+            decoder = if (dsd != null) "DSD to PCM · FIR" else signalDecoder.takeIf { format != null },
+            outputBits = if (direct.selected != null) direct.wire?.let { "${it.bits}-bit" } else signalOutputBits.takeIf { format != null },
+            outputDevice = direct.selected?.name ?: output.state.value.device,
             bufferedMs = item?.let { exoPlayer.totalBufferedDuration.takeIf { duration -> duration >= 0L } },
             networkKbps = if (source == SignalSource.DOWNLOAD) null else signalNetworkKbps,
-            underruns = signalUnderruns,
+            underruns = if (direct.selected?.device != null) direct.underruns else signalUnderruns,
             speed = exoPlayer.playbackParameters.speed
         )
     }
@@ -2464,6 +2663,7 @@ class AuralisAudioPlayer private constructor(context: Context) : PlaybackClockSo
         audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         appContext.contentResolver.unregisterContentObserver(mediaVolumeObserver)
         output.clearMixer()
+        directUsb.release()
         scope.cancel()
         currentSessionId.incrementAndGet()
         streamResolveJob?.cancel()

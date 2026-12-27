@@ -2,12 +2,25 @@ package com.auralis.music
 
 import com.auralis.music.data.datastore.PersistedQueue
 import com.auralis.music.data.datastore.QueueDataStore
+import androidx.datastore.preferences.core.preferencesOf
 import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.model.TrackSource
 import org.junit.Assert.*
 import org.junit.Test
 
 class QueueDataStoreTest {
+
+    @Test fun positionCheckpointOnlyAppliesToItsOwnQueueSnapshot() {
+        val revision = QueueDataStore.REVISION
+        val position = QueueDataStore.LAST_POSITION_MS
+        val snapshot = preferencesOf(revision to "a", position to 1_000L)
+        val progress = preferencesOf(revision to "a", position to 28_000L)
+        assertEquals(28_000L, QueueDataStore.restoredPosition(snapshot, progress))
+        assertEquals(1_000L, QueueDataStore.restoredPosition(snapshot, preferencesOf()))
+        assertEquals(0L, QueueDataStore.restoredPosition(preferencesOf(revision to "b"), progress))
+        assertEquals(0L, QueueDataStore.restoredPosition(preferencesOf(), progress))
+        assertEquals(900L, QueueDataStore.restoredPosition(preferencesOf(position to 900L), progress))
+    }
 
     @Test
     fun `serializeTracks and deserializeTracks correctly round-trips track list`() {

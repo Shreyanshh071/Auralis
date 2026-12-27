@@ -1,6 +1,9 @@
 package com.auralis.music.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.auralis.music.data.service.usb.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -294,33 +297,110 @@ private fun StudioOutput() {
     val player = remember(context) { com.auralis.music.data.service.AuralisAudioPlayer.getInstance(context) }
     val output = player.output
     val state by output.state.collectAsState()
+    val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(player::playAudioDocument) }
+    val usb = player.directUsb
+    val direct by usb.state.collectAsState()
+    val depths = listOf(null, 24, 32)
+    var convert by remember { mutableStateOf(false) }
+    var wired by remember { mutableStateOf(false) }
+    var options by remember(direct.setup) { mutableStateOf(direct.setup?.let(usb::options) ?: DacOptions()) }
+    val dac = direct.setup
+    LaunchedEffect(player) { usb.refresh() }
     var confirm by remember { mutableStateOf<Int?>(null) }
     var pipeline by remember { mutableStateOf(false) }
     StudioPanel {
         StudioTitle("Audio output") { StudioAction("Pipeline  →") { pipeline = true } }
-        StudioHint(listOfNotNull(state.device, state.status).joinToString(" · "))
+        StudioAction("Play a local audio file") { filePicker.launch(arrayOf("*/*")) }
+        StudioHint("FLAC, WAV and other supported audio files. DSF and DFF are decoded to 176.4 kHz PCM.")
+        if (direct.selected == null) StudioHint(listOfNotNull(state.device, state.status).joinToString(" · "))
         HorizontalDivider()
         StudioSwitch("Wired headphone bypass", state.wired, output::wired)
         StudioHint("Skip Studio effects, normalization and transitions on the headphone jack. Android may still mix audio.")
         HorizontalDivider()
-        if (state.usbDevice != null || (state.usb && android.os.Build.VERSION.SDK_INT >= 34)) {
-            StudioSwitch("USB bit-perfect", state.usbDevice != null) { enabled ->
-                if (enabled) confirm = state.routeId else output.usb(null)
+        val active = direct.selected
+        StudioTitle(if (active == null) "Direct USB" else "Exclusive output")
+        direct.message?.let { StudioHint(it) }
+        if (active != null) {
+            StudioHint(listOfNotNull(active.name, direct.wire?.description).joinToString(" · "))
+            direct.level?.let { level ->
+                val hardware = direct.status.selectedVolumeMode == UsbVolumeMode.HARDWARE
+                StudioSlider(if (hardware) "DAC volume" else "Software volume", level, change = usb::volume)
             }
-        } else StudioTitle("USB bit-perfect")
-        StudioHint(when {
-            android.os.Build.VERSION.SDK_INT < 34 -> "Requires Android 14 or later and a compatible USB DAC."
-            state.usbDevice != null -> "Enabled for this connection. Check Pipeline for the current format and mixer status."
-            else -> "Play a track through a USB DAC to enable this mode. It bypasses Studio effects and transitions and requests an exact format match."
-        })
+            StudioAction("Disconnect and pause") { usb.disable() }
+        } else if (direct.pending) {
+            StudioAction("Cancel") { usb.disable() }
+        } else {
+            StudioHint("Connect a USB DAC for direct 16, 24 or 32-bit PCM. Android mixing and Studio effects are bypassed.")
+            direct.devices.forEach { device ->
+                StudioAction("Set up " + (device.productName ?: "USB DAC #${device.deviceId}")) {
+                    usb.setup(device)
+                }
+            }
+            HorizontalDivider()
+            StudioTitle("Android and wired outputs")
+            StudioHint("Play through a wired output to check compatibility. Auralis tries AAudio exclusive for headphones or Android 14+ bit-perfect mixing for USB, then direct PCM when supported.")
+            StudioSwitch("Convert unsupported formats", convert) { convert = it }
+            StudioHint("Conversion changes the sample rate or depth only when an exact format is unavailable.")
+            val route = usb.audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.id == state.routeId }
+            if (route != null && ((state.usb && android.os.Build.VERSION.SDK_INT >= 29) ||
+                (ExclusiveTransport.isWiredHiResDevice(route) && android.os.Build.VERSION.SDK_INT >= 27))) {
+                StudioAction(if (state.usb) "Use Android USB" else "Use exclusive wired output") {
+                    wired = !state.usb
+                    confirm = route.id
+                }
+            }
+        }
+    }
+    dac?.let { device ->
+        AlertDialog(
+            onDismissRequest = { usb.dismissSetup() },
+            title = { Text(device.productName ?: "Direct USB") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("PCM depth")
+                    StudioChoices(listOf("Auto", "24-bit", "32-bit"), depths.indexOf(options.bits)) {
+                        options = options.copy(bits = depths[it])
+                    }
+                    Text("Volume control")
+                    StudioChoices(listOf("DAC", "Software", "Fixed"), options.volume.ordinal) {
+                        options = options.copy(volume = UsbVolumeMode.entries[it])
+                    }
+                    Text(when (options.volume) {
+                        UsbVolumeMode.HARDWARE -> "Uses hardware volume where available. Software volume takes over if the DAC cannot confirm the setting."
+                        UsbVolumeMode.SOFTWARE -> "Digital gain changes the samples below full volume."
+                        UsbVolumeMode.FIXED -> "Full output level. Only use with a physical volume control."
+                    })
+                    StudioSwitch("Convert unsupported formats", options.convert) { options = options.copy(convert = it) }
+                    StudioHint("Conversion changes the samples. Leave off for exact formats only.")
+                    Text("Silence before playback")
+                    val delays = listOf(0, 250, 500, 1000)
+                    StudioChoices(listOf("Off", "250 ms", "500 ms", "1 s"), delays.indexOf(options.lead)) {
+                        options = options.copy(lead = delays[it])
+                    }
+                    StudioSwitch("Reopen on rate changes", options.reconnect) { options = options.copy(reconnect = it) }
+                    if (options.volume != UsbVolumeMode.FIXED) {
+                        StudioSwitch("Reconnect this session", options.autoReconnect) { options = options.copy(autoReconnect = it) }
+                    }
+                    Text("Lower the DAC’s own volume first. Phone volume buttons may have no effect.")
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                usb.dismissSetup()
+                usb.request(device, options)
+            }) { Text(if (options.volume == UsbVolumeMode.FIXED) "Enable fixed volume" else "Enable direct USB") } },
+            dismissButton = { TextButton(onClick = { usb.dismissSetup() }) { Text("Cancel") } }
+        )
     }
     if (pipeline) com.auralis.music.ui.player.PlaybackStatsSheet { pipeline = false }
     confirm?.let { id ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("Enable USB bit-perfect?") },
+            title = { Text("Enable exclusive output?") },
             text = { Text("Your phone’s volume buttons may stop working and the DAC may play at full volume. Lower the DAC’s own volume before enabling. Leave this off if it has no volume control.") },
-            confirmButton = { TextButton(onClick = { output.usb(id); confirm = null }) { Text("Enable for this DAC") } },
+            confirmButton = { TextButton(onClick = { usb.requestAndroid(id, wired, convert); confirm = null }) { Text("Enable") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
         )
     }

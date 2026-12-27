@@ -1,7 +1,8 @@
 package com.auralis.music
 
+import com.auralis.music.data.service.OutputState
 import com.auralis.music.data.service.PcmSpec
-import com.auralis.music.data.service.outputBlocker
+import com.auralis.music.data.service.outputChanges
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -9,7 +10,25 @@ class AudioOutputPolicyTest {
     private val pcm = PcmSpec(44100, 2, 2)
     private fun reason(input: PcmSpec? = pcm, out: PcmSpec = pcm, bits: Int? = 16,
                        unity: Boolean = true, tempo: Boolean = true, skip: Boolean = false) =
-        outputBlocker(input, out, 44100, bits, 2, unity, tempo, skip)
+        outputChanges(input, out, 44100, bits, 2, unity, if (tempo) 1f else 1.25f, 1f, skip, false).firstOrNull()
+
+    @Test fun matchingPcmDoesNotHideALostUsbPreference() {
+        val wired = OutputState(decoded = pcm, sink = pcm, bypass = true)
+        assertEquals("PCM format preserved to AudioTrack", wired.pipelineSummary)
+        val lost = wired.copy(usb = true, usbDevice = 42, routeId = 42, bypass = false,
+            status = "USB preference lost")
+        assertEquals(lost.status, lost.pipelineSummary)
+        assertEquals("USB preference confirmed", lost.copy(usbConfirmed = true).pipelineSummary)
+        assertEquals("Waiting for playback", OutputState(usbDevice = 42).pipelineSummary)
+    }
+
+    @Test fun reportsConcurrentChangesEvenWhenStudioIsBypassed() {
+        val changes = outputChanges(pcm, pcm.copy(rate = 48000), 44100, 24, 2,
+            false, 1.25f, .9f, true, true)
+        assertEquals(7, changes.size)
+        assertTrue(changes.contains("Sample rate changed"))
+        assertTrue(changes.contains("PCM depth conversion"))
+    }
 
     @Test fun matchingPcmCanRequestMixer() {
         assertNull(reason())

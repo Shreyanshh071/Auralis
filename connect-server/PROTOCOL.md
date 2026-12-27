@@ -117,3 +117,11 @@ Operations: `fav.put`/`alb.put`/`art.put` `{ id, v }`, `fav.del`/`alb.del`/`art.
 Admin actions: `status`, `verify`, `export`, `begin`, `import`, `commit`, `abort`,
 `rollback-begin`, `rollback-abort`, `rollback-commit`. Use `tools/library-migrate.mjs`, which runs
 them in the right order with the Firestore fence.
+
+## Auralis TV sign-in
+
+The TV starts a five-minute pairing session at `POST /v1/tv-pair/start`. Its QR code opens `/tv` with the display code in the URL fragment. Users can also open `/tv` and type the code manually. The approval page supports Firebase Google and email sign-in. On Android it can open Auralis so a signed-in user can approve in the app.
+
+`POST /v1/tv-pair/approve` requires the approver’s Firebase ID token. The TV keeps a separate secret for `POST /v1/tv-pair/poll` and `POST /v1/tv-pair/cancel`. A successful poll consumes the session and returns a short-lived Firebase custom token for the approved UID.
+
+The Worker enables these routes when `TV_PAIR_WEB_API_KEY` and `TV_PAIR_SIGNER` are configured. Use a Firebase web API key for the project's Auth service that also allows the Worker's account lookup. Add the approval host to Firebase Auth's authorized domains for Google sign-in. Store the dedicated Firebase custom-token signer JSON as a Worker secret with no unrelated project roles. Use a separate Firebase project for staging deployments that enable pairing.

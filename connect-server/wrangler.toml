@@ -118,6 +118,19 @@ class_name = "LibraryLegacyBudget"
 tag = "v4"
 new_sqlite_classes = ["LibraryLegacyBudget"]
 
+[[durable_objects.bindings]]
+name = "TV_PAIRING"
+class_name = "TvPairing"
+
+[[ratelimits]]
+name = "TV_PAIR_REQUESTS"
+namespace_id = "10407"
+simple = { limit = 60, period = 60 }
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["TvPairing"]
+
 [[env.staging.durable_objects.bindings]]
 name = "LIBRARY_LEGACY_BUDGET"
 class_name = "LibraryLegacyBudget"
@@ -125,3 +138,16 @@ class_name = "LibraryLegacyBudget"
 [[env.staging.migrations]]
 tag = "v4"
 new_sqlite_classes = ["LibraryLegacyBudget"]
+
+[[env.staging.durable_objects.bindings]]
+name = "TV_PAIRING"
+class_name = "TvPairing"
+
+[[env.staging.ratelimits]]
+name = "TV_PAIR_REQUESTS"
+namespace_id = "10408"
+simple = { limit = 60, period = 60 }
+
+[[env.staging.migrations]]
+tag = "v5"
+new_sqlite_classes = ["TvPairing"]

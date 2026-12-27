@@ -13,7 +13,7 @@ import com.auralis.music.domain.model.Track
 import com.auralis.music.domain.model.TrackSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -41,10 +41,15 @@ data class PersistedQueue(
     val allowAutoplay: Boolean = true
 )
 
+private val Context.queueProgress by preferencesDataStore(
+    name = "auralis_queue_progress",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
+
 class QueueDataStore(private val context: Context) {
     private val dataStore = context.queueDataStore
 
-    val persistedQueueFlow: Flow<PersistedQueue> = dataStore.data
+    private val snapshots = dataStore.data
         .catch { exception ->
             if (exception is IOException) {
                 emit(emptyPreferences())
@@ -52,25 +57,29 @@ class QueueDataStore(private val context: Context) {
                 throw exception
             }
         }
-        .map { prefs ->
-            val json = prefs[QUEUE_JSON] ?: "[]"
-            val index = prefs[CURRENT_INDEX] ?: -1
-            val pos = prefs[LAST_POSITION_MS] ?: 0L
-            val isUser = prefs[IS_USER_QUEUE] ?: false
-            val shuffled = prefs[IS_SHUFFLED] ?: false
-            val repeat = prefs[REPEAT_MODE] ?: "OFF"
-            PersistedQueue(
-                tracks = deserializeTracks(json),
-                currentIndex = index,
-                lastPositionMs = pos,
-                isUserQueue = isUser,
-                isShuffled = shuffled,
-                repeatMode = repeat,
-                listenedIndices = prefs[LISTENED_INDICES].orEmpty().split(',').mapNotNull { it.toIntOrNull() }.toSet(),
-                originalOrderIds = prefs[ORIGINAL_ORDER].orEmpty().split('\n').filter { it.isNotBlank() },
-                allowAutoplay = prefs[ALLOW_AUTOPLAY] ?: true
-            )
-        }
+    private val progress = context.queueProgress.data.catch { error ->
+        if (error is IOException) emit(emptyPreferences()) else throw error
+    }
+
+    val persistedQueueFlow: Flow<PersistedQueue> = snapshots.combine(progress) { prefs, checkpoint ->
+        val json = prefs[QUEUE_JSON] ?: "[]"
+        val index = prefs[CURRENT_INDEX] ?: -1
+        val pos = restoredPosition(prefs, checkpoint)
+        val isUser = prefs[IS_USER_QUEUE] ?: false
+        val shuffled = prefs[IS_SHUFFLED] ?: false
+        val repeat = prefs[REPEAT_MODE] ?: "OFF"
+        PersistedQueue(
+            tracks = deserializeTracks(json),
+            currentIndex = index,
+            lastPositionMs = pos,
+            isUserQueue = isUser,
+            isShuffled = shuffled,
+            repeatMode = repeat,
+            listenedIndices = prefs[LISTENED_INDICES].orEmpty().split(',').mapNotNull { it.toIntOrNull() }.toSet(),
+            originalOrderIds = prefs[ORIGINAL_ORDER].orEmpty().split('\n').filter { it.isNotBlank() },
+            allowAutoplay = prefs[ALLOW_AUTOPLAY] ?: true
+        )
+    }
 
     suspend fun saveQueue(
         tracks: List<Track>,
@@ -82,9 +91,13 @@ class QueueDataStore(private val context: Context) {
         listenedIndices: Set<Int> = emptySet(),
         originalOrderIds: List<String> = emptyList(),
         allowAutoplay: Boolean = true
-    ) {
+    ): String {
+        // A new revision invalidates older checkpoints even if a song occurs twice
+        // or the process exits between writing the snapshot and its next checkpoint.
+        val revision = java.util.UUID.randomUUID().toString()
         val json = serializeTracks(tracks)
         dataStore.edit { prefs ->
+            prefs[REVISION] = revision
             prefs[QUEUE_JSON] = json
             prefs[CURRENT_INDEX] = currentIndex
             prefs[LAST_POSITION_MS] = positionMs
@@ -95,10 +108,19 @@ class QueueDataStore(private val context: Context) {
             prefs[LISTENED_INDICES] = listenedIndices.sorted().joinToString(",")
             prefs[ORIGINAL_ORDER] = originalOrderIds.joinToString("\n")
         }
+        return revision
+    }
+
+    suspend fun savePosition(revision: String, positionMs: Long) {
+        context.queueProgress.edit { prefs ->
+            prefs[REVISION] = revision
+            prefs[LAST_POSITION_MS] = positionMs
+        }
     }
 
     suspend fun clearPersistedQueue() {
         dataStore.edit { prefs ->
+            prefs.remove(REVISION)
             prefs.remove(QUEUE_JSON)
             prefs.remove(CURRENT_INDEX)
             prefs.remove(LAST_POSITION_MS)
@@ -109,13 +131,22 @@ class QueueDataStore(private val context: Context) {
             prefs.remove(LISTENED_INDICES)
             prefs.remove(ORIGINAL_ORDER)
         }
+        context.queueProgress.edit { it.clear() }
     }
 
     companion object {
+        internal val REVISION = stringPreferencesKey("queue_revision")
+        internal fun restoredPosition(snapshot: Preferences, progress: Preferences): Long {
+            val revision = snapshot[REVISION]
+            if (revision != null && revision == progress[REVISION]) {
+                progress[LAST_POSITION_MS]?.let { return it }
+            }
+            return snapshot[LAST_POSITION_MS] ?: 0L
+        }
         private val QUEUE_JSON = stringPreferencesKey("persisted_queue_json")
         private val CURRENT_INDEX = intPreferencesKey("persisted_current_index")
         private val LISTENED_INDICES = stringPreferencesKey("persisted_listened_indices")
-        private val LAST_POSITION_MS = longPreferencesKey("persisted_position_ms")
+        internal val LAST_POSITION_MS = longPreferencesKey("persisted_position_ms")
         private val IS_USER_QUEUE = booleanPreferencesKey("persisted_is_user_queue")
         private val ALLOW_AUTOPLAY = booleanPreferencesKey("persisted_allow_autoplay")
         private val IS_SHUFFLED = booleanPreferencesKey("persisted_is_shuffled")

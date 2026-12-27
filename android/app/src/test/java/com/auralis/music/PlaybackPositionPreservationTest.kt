@@ -1,6 +1,9 @@
 package com.auralis.music
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import com.auralis.music.data.network.InnerTubeClient
 import com.auralis.music.domain.model.*
 import com.auralis.music.domain.repository.HistoryRepository
@@ -108,6 +111,8 @@ class PlaybackPositionPreservationTest {
         override suspend fun setPlaybackRate(rate: Float) {}
     }
 
+    private lateinit var player: PlayerViewModel
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
@@ -115,7 +120,14 @@ class PlaybackPositionPreservationTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        try {
+            // Finish lyrics work on IO before replacing its Main dispatcher.
+            if (::player.isInitialized) runTest(testDispatcher) {
+                player.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
@@ -127,7 +139,7 @@ class PlaybackPositionPreservationTest {
             settingsRepository = MockSettingsRepo(),
             audioPlayer = null,
             innerTubeClient = MockInnerTubeClient()
-        )
+        ).also { player = it }
 
         val track = sampleTrack("t1", "Track One")
         viewModel.playTrack(track)
@@ -159,7 +171,7 @@ class PlaybackPositionPreservationTest {
             settingsRepository = MockSettingsRepo(),
             audioPlayer = null,
             innerTubeClient = MockInnerTubeClient()
-        )
+        ).also { player = it }
 
         val track = sampleTrack("t1", "Track One")
         viewModel.playTrack(track)
@@ -184,7 +196,7 @@ class PlaybackPositionPreservationTest {
             settingsRepository = MockSettingsRepo(),
             audioPlayer = null,
             innerTubeClient = MockInnerTubeClient()
-        )
+        ).also { player = it }
 
         val track = sampleTrack("t1", "Track One")
         viewModel.playTrack(track)

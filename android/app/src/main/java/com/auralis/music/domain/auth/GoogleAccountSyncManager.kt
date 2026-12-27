@@ -279,21 +279,7 @@ class GoogleAccountSyncManager(
             val auth = FirebaseAuth.getInstance()
             val result = auth.signInWithEmailAndPassword(email.trim(), password).await()
             val user = result.user ?: throw RuntimeException("Authentication returned empty user.")
-            com.auralis.music.data.datastore.OnboardingStore.onAuthenticated(user.uid, newlyCreated = false)
-            val name = user.displayName ?: email.substringBefore("@")
-
-            val updated = _userProfile.value.copy(
-                uid = user.uid,
-                displayName = name,
-                email = user.email ?: email.trim(),
-                avatarUrl = user.photoUrl?.toString()
-                    ?: user.providerData.firstNotNullOfOrNull { it.photoUrl?.toString() },
-                isGoogleConnected = true
-            )
-            _userProfile.value = updated
-            persistProfile(updated)
-            _syncMessage.value = "Welcome back, $name!"
-            restoreLibraryFromCloud()
+            completeExistingAccountSignIn(user, email)
         } catch (e: Exception) {
             val msg = e.localizedMessage ?: "Failed to sign in"
             _syncMessage.value = msg
@@ -301,6 +287,34 @@ class GoogleAccountSyncManager(
         } finally {
             _isSyncing.value = false
         }
+    }
+
+    suspend fun signInWithTvToken(token: String) = withContext(Dispatchers.IO) {
+        _isSyncing.value = true
+        try {
+            val user = FirebaseAuth.getInstance().signInWithCustomToken(token).await().user
+                ?: error("Authentication returned empty user.")
+            completeExistingAccountSignIn(user, user.email.orEmpty())
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+
+    private suspend fun completeExistingAccountSignIn(user: com.google.firebase.auth.FirebaseUser, fallbackEmail: String) {
+        com.auralis.music.data.datastore.OnboardingStore.onAuthenticated(user.uid, newlyCreated = false)
+        val name = user.displayName ?: fallbackEmail.substringBefore("@")
+        val updated = _userProfile.value.copy(
+            uid = user.uid,
+            displayName = name,
+            email = user.email ?: fallbackEmail.trim(),
+            avatarUrl = user.photoUrl?.toString()
+                ?: user.providerData.firstNotNullOfOrNull { it.photoUrl?.toString() },
+            isGoogleConnected = true
+        )
+        _userProfile.value = updated
+        persistProfile(updated)
+        _syncMessage.value = "Welcome back, $name!"
+        restoreLibraryFromCloud()
     }
 
     /**
