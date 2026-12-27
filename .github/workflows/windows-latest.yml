@@ -1,0 +1,36 @@
+name: Mark new Windows releases as latest
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    if: startsWith(github.event.release.tag_name, 'windows-v') && !github.event.release.prerelease && !github.event.release.draft
+    runs-on: ubuntu-latest
+    steps:
+      - name: Promote only the newest stable publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+
+          # A delayed run or manual retry must not replace a newer platform release.
+          endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/releases"
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp", f"{endpoint}?per_page=100"
+          ]))
+          stable = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
+          newest = max(stable, key=lambda r: (r["published_at"], r["id"]), default=None)
+          if newest and str(newest["id"]) == os.environ["RELEASE_ID"]:
+              subprocess.run([
+                  "gh", "api", "--method", "PATCH", f"{endpoint}/{newest['id']}",
+                  "-f", "make_latest=true", "--silent"
+              ], check=True)
