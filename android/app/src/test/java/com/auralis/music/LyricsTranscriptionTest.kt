@@ -87,7 +87,46 @@ class LyricsTranscriptionTest {
         }
     }
 
-    private suspend fun withServer(reply: String, action: suspend (String, List<String>) -> Unit) {
+    @Test fun customTranslationRestoresPausesAndSurvivesPlaybackRealignment() = runBlocking {
+        val source = lyrics().copy(lines = listOf(
+            LyricLine(0, "♪", isInstrumental = true), LyricLine(100, "Morning"),
+            LyricLine(500, ""), LyricLine(900, "Evening")
+        ))
+        withServer("<think>analysis</think>\n```text\r\nPagi\r\n\r\nMalam\r\n```\n") { base, requests ->
+            val result = AiLyricsTranslator.translateLyrics("custom-id", source,
+                AiTranslationSettings(provider = "Custom", apiKey = "test", customBaseUrl = base,
+                    targetLanguage = "Indonesian"))!!
+            assertEquals("Morning\nEvening", JSONObject(requests.single()).getJSONArray("messages")
+                .getJSONObject(1).getString("content"))
+            assertEquals(listOf(null, "Pagi", null, "Malam"), result.lines.map { it.translatedText })
+            val shifted = source.copy(lines = source.lines.map { it.copy(time = it.time + 40) })
+            val shown = AiLyricsTranslator.applyTranslation(shifted, result)!!
+            assertEquals(940L, shown.lines.last().time)
+            assertEquals("Malam", shown.lines.last().translatedText)
+            assertNull(AiLyricsTranslator.applyTranslation(source.copy(lines = source.lines.reversed()), result))
+        }
+    }
+
+    @Test fun alignedPronunciationOnlySuppressesDuplicateTranscription() {
+        assertTrue(com.auralis.music.ui.lyrics.showLyricSubtitle(true, false))
+        assertTrue(com.auralis.music.ui.lyrics.showLyricSubtitle(false, false))
+        assertFalse(com.auralis.music.ui.lyrics.showLyricSubtitle(true, true))
+    }
+
+    @Test fun customProviderAcceptsTextParts() = runBlocking {
+        val parts = JSONArray()
+        for (word in listOf("Satu", "Dua", "Tiga")) {
+            parts.put(JSONObject().put("type", "text").put("text", word))
+        }
+        withServer(parts) { base, _ ->
+            val result = AiLyricsTranslator.translateLyrics("custom-parts", lyrics(),
+                AiTranslationSettings(provider = "Custom", apiKey = "test", customBaseUrl = base,
+                    targetLanguage = "Indonesian"))
+            assertEquals("Satu\nDua\nTiga", result?.translatedPlainLyrics)
+        }
+    }
+
+    private suspend fun withServer(reply: Any, action: suspend (String, List<String>) -> Unit) {
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val worker = thread(isDaemon = true, name = "lyrics-api-fixture") {

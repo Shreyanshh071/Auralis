@@ -398,7 +398,7 @@ fun ViviMusicLyricsLine(
         }
 
         // ── Translated text ───────────────────────────────────────────────────
-        if (showTranslated && showLyricSubtitle(showRomanized, hasAlignedReadings, containsTranscription)) {
+        if (showTranslated && showLyricSubtitle(hasAlignedReadings, containsTranscription)) {
             val translatedText by entry.translatedTextFlow.collectAsState()
             translatedText?.let { translated ->
                 Text(

@@ -825,7 +825,7 @@ private fun ViviListLine(
         }
 
         if (hasActiveTranslations &&
-            showLyricSubtitle(showRomanized, hasAlignedReadings, LocalLyricsContainTranscription.current)) {
+            showLyricSubtitle(hasAlignedReadings, LocalLyricsContainTranscription.current)) {
             val translatedText by item.translatedTextFlow.collectAsState()
             translatedText?.let { translated ->
                 Text(

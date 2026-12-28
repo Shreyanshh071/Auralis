@@ -1,7 +1,6 @@
 package com.auralis.music.ui.lyrics
 
 import androidx.compose.runtime.collectAsState
-import com.auralis.music.data.datastore.ContentSettingsStore
 
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.auralis.music.R
@@ -1702,9 +1701,8 @@ internal fun ExperimentalLyricsLine(
                 )
 
                 val containsTranscription = LocalLyricsContainTranscription.current
-                val settings by ContentSettingsStore.current.collectAsState()
                 line.translatedText?.takeIf {
-                    showLyricSubtitle(settings.romanizationEnabled, japaneseReadings.isNotEmpty(), containsTranscription)
+                    showLyricSubtitle(japaneseReadings.isNotEmpty(), containsTranscription)
                 }?.let { trans ->
                     Text(
                         text = trans,

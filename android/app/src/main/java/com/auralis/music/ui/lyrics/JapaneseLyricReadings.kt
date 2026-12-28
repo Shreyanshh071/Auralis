@@ -33,10 +33,9 @@ import kotlinx.coroutines.withContext
 internal val LocalLyricsContainTranscription = staticCompositionLocalOf { false }
 
 internal fun showLyricSubtitle(
-    showRomanized: Boolean,
     hasAlignedReadings: Boolean,
     containsTranscription: Boolean
-): Boolean = if (containsTranscription) !hasAlignedReadings else !showRomanized
+): Boolean = !containsTranscription || !hasAlignedReadings
 
 @Composable
 internal fun rememberJapaneseLyricReadings(text: String): List<LyricsRomanizer.JapaneseReading> {

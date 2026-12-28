@@ -128,6 +128,7 @@ fun SettingsScreen(
                             Toast.makeText(context, str(R.string.unable_to_open_system_settings), Toast.LENGTH_SHORT).show()
                         }
                     }
+                    SettingsNavRow(Icons.Default.BugReport, "Diagnostics", "Copy Logcat", destination = sectionPush) { activeDialog = SettingsDialogType.DIAGNOSTICS }
                     SettingsNavRow(Icons.Default.Info, str(R.string.about), str(R.string.settings_hint_about), destination = sectionPush) { activeDialog = SettingsDialogType.ABOUT }
                 }
             }
@@ -137,6 +138,7 @@ fun SettingsScreen(
         AuralisPushedPage(page = pagedSection, parent = sectionPush) { section ->
             androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSection provides sectionStyle(section)) {
                 when (section) {
+                    SettingsDialogType.DIAGNOSTICS -> DiagnosticsScreen { activeDialog = null }
                     SettingsDialogType.APPEARANCE -> AppearanceScreen(onDismiss = { activeDialog = null })
 
                     SettingsDialogType.PLAYER_AUDIO -> {
@@ -314,6 +316,7 @@ fun SettingsScreen(
 }
 
 private enum class SettingsDialogType {
+    DIAGNOSTICS,
     APPEARANCE,
     ANDROID_AUTO,
     CONTENT,
@@ -329,6 +332,7 @@ private enum class SettingsDialogType {
 
 @Composable
 private fun sectionStyle(section: SettingsDialogType): SettingsSection = when (section) {
+    SettingsDialogType.DIAGNOSTICS -> SettingsSection(Icons.Default.BugReport, "Recent logs from this Auralis session")
     SettingsDialogType.APPEARANCE -> SettingsSection(Icons.Default.Palette, str(R.string.settings_hint_appearance))
     SettingsDialogType.ANDROID_AUTO -> SettingsSection(Icons.Default.DirectionsCar, "Driving playlists and playback")
     SettingsDialogType.CONTENT -> SettingsSection(Icons.Default.LibraryMusic, str(R.string.settings_hint_content))

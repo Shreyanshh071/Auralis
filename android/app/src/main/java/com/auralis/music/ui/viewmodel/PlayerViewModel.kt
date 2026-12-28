@@ -1,6 +1,7 @@
 package com.auralis.music.ui.viewmodel
 
 import com.auralis.music.data.network.LyricsClient
+import com.auralis.music.data.network.AiLyricsTranslator
 import com.auralis.music.domain.model.withInlineLyrics
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -260,6 +261,7 @@ class PlayerViewModel(
     private var lyricsLookupDurationMs: Long = 0L
     private val lyricsLookupGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var translationJob: Job? = null
+    private var translationInput: Pair<Long, LyricsData>? = null
 
     /**
      * Tracks whose cached line-synced lyrics have already been given one chance to
@@ -1575,7 +1577,7 @@ class PlayerViewModel(
                     }
                     if (enriched != null && isActive()) {
                         _uiState.update { it.copy(lyrics = selectSettledLyrics(null, it.lyrics, enriched), isLoadingLyrics = false) }
-                        triggerAiTranslation(track, enriched, requestId)
+                        triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                     }
                 }
                 return@launch
@@ -1593,15 +1595,18 @@ class PlayerViewModel(
                     it.copy(lyrics = visible, isLoadingLyrics = visible == null)
                 }
                 if (showCached) {
-                    triggerAiTranslation(track, cached, requestId)
+                    triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                 }
             }
 
             val trackKey = (effectiveVideoId.takeIf { it.isNotBlank() } ?: "${track.title}::${track.artist}::$effectiveDurationSec").lowercase()
             if (cachedIsUsable && !lyricsUpgradeAttempted.add(trackKey)) {
                 awaitSpicyPriorityWindow()
-                if (isActive()) _uiState.update {
-                    it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false)
+                if (isActive()) {
+                    _uiState.update {
+                        it.copy(lyrics = selectSettledLyrics(cached, it.lyrics, null), isLoadingLyrics = false)
+                    }
+                    if (!showCached) triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                 }
                 return@launch
             }
@@ -1670,8 +1675,8 @@ class PlayerViewModel(
                             isLoadingLyrics = false
                         )
                     }
-                    if (data != null && _uiState.value.lyrics === data) {
-                        triggerAiTranslation(track, data, requestId)
+                    if (data != null || !showCached) {
+                        triggerAiTranslation(track, _uiState.value.lyrics, requestId)
                     }
                 }
                 if (data == null || lyricsTier(data) <= lyricsTier(cached)) {
@@ -1700,9 +1705,14 @@ class PlayerViewModel(
         }
     }
 
+    @Synchronized
     private fun triggerAiTranslation(track: Track, lyricsData: LyricsData?, requestId: Long) {
-        if (lyricsData == null || lyricsData.lines.isEmpty()) return
+        if (lyricsData == null || lyricsData.lines.isEmpty() || requestId != currentPlaybackRequestId.get()) return
+        val previous = translationInput
+        if (translationJob?.isActive == true && previous?.first == requestId &&
+            AiLyricsTranslator.sameTranslationInput(lyricsData, previous.second)) return
         translationJob?.cancel()
+        translationInput = requestId to lyricsData
         translationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = context?.let { ctx ->
@@ -1710,18 +1720,18 @@ class PlayerViewModel(
                     dataStore.settingsFlow.first()
                 } ?: com.auralis.music.domain.model.AiTranslationSettings()
 
-                val translated = com.auralis.music.data.network.AiLyricsTranslator.translateLyrics(
+                val translated = AiLyricsTranslator.translateLyrics(
                     trackId = track.id,
                     lyrics = lyricsData,
                     settings = settings
                 )
                 if (translated != null && requestId == currentPlaybackRequestId.get()) {
                     _uiState.update { current ->
-                        if (current.currentTrack?.id == track.id && current.lyrics === lyricsData) {
-                            current.copy(lyrics = translated)
-                        } else {
-                            current
-                        }
+                        if (current.currentTrack?.id != track.id) return@update current
+                        val visible = current.lyrics ?: return@update current
+                        val result = AiLyricsTranslator
+                            .applyTranslation(visible, translated) ?: return@update current
+                        current.copy(lyrics = result)
                     }
                 }
             } catch (_: Exception) {}

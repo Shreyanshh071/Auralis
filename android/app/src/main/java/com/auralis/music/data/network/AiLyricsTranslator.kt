@@ -50,18 +50,16 @@ object AiLyricsTranslator {
         // upgrade). Reuse the cached translation only for the same line texts, and always put
         // it onto the lyrics being translated now, never return the earlier lyrics themselves.
         translationCache[cacheKey]?.let { cached ->
-            if (cached.lines.size == source.lines.size && cached.lines.indices.all { cached.lines[it].text == source.lines[it].text }) {
-                return@withContext source.copy(
-                    lines = source.lines.mapIndexed { i, line -> line.copy(translatedText = cached.lines[i].translatedText) },
-                    translatedPlainLyrics = cached.translatedPlainLyrics,
-                    translatedLanguage = cached.translatedLanguage
-                )
-            }
+            applyTranslation(source, cached)?.let { return@withContext it }
         }
 
         try {
             val originalLines = source.lines
-            val linesText = originalLines.joinToString("\n") { it.text }
+            val vocalIndices = originalLines.indices.filter {
+                !originalLines[it].isInstrumental && originalLines[it].text.isNotBlank()
+            }
+            if (vocalIndices.isEmpty()) return@withContext null
+            val linesText = vocalIndices.joinToString("\n") { originalLines[it].text.replace(Regex("[\\r\\n]+"), " ") }
 
             val transcription = isTranscriptionMode(settings.translationMode)
             val effectivePrompt = if (transcription) "You are an expert music phonetic transcription and romanization engine. Transliterate and transcribe the following song lyrics line-by-line into clean, natural Latin phonetic script (e.g. Hinglish for Hindi/Bhojpuri/Punjabi, Romaji for Japanese, Pinyin for Chinese, Revised Romanization for Korean). DO NOT translate the meaning into English words. Output ONLY the phonetic singing lyrics written in English letters so users can easily sing along. Maintain the exact same line count and line-by-line correspondence. Do not include markdown, explanations, or notes." else {
@@ -142,7 +140,21 @@ object AiLyricsTranslator {
                 }
             }
 
-            // Reject shifted AI responses rather than attaching their text to the wrong timestamps.
+            // Chat models often omit pauses, add stanza breaks or wrap the answer in Markdown.
+            // Only restore the skipped slots when every vocal line has a matching response.
+            if (settings.provider != "Google Translate" && settings.provider != "DeepL") {
+                val vocals = translatedText?.trim()?.removePrefix("\uFEFF")
+                    ?.replaceFirst(Regex("(?is)^<think>.*?</think>"), "")?.trim()
+                    ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                val rows = if (vocals.size >= 2 && vocals.first().startsWith("```") && vocals.last() == "```") {
+                    vocals.subList(1, vocals.lastIndex)
+                } else vocals
+                translatedText = if (rows.size == vocalIndices.size) {
+                    val aligned = MutableList(originalLines.size) { "" }
+                    vocalIndices.forEachIndexed { i, index -> aligned[index] = rows[i] }
+                    aligned.joinToString("\n")
+                } else null
+            }
             if (translatedText?.lines()?.size != originalLines.size) translatedText = null
             if (translatedText.isNullOrBlank() && transcription) {
                 translatedText = withContext(Dispatchers.Default) {
@@ -184,6 +196,23 @@ object AiLyricsTranslator {
             Log.e(TAG, "Translation error for provider ${settings.provider}: ${e.message}", e)
             null
         }
+    }
+
+    internal fun sameTranslationInput(source: LyricsData, other: LyricsData): Boolean =
+        source.lines.size == other.lines.size && source.lines.indices.all { i ->
+            val line = source.lines[i]
+            val candidate = other.lines[i]
+            line.text == candidate.text && line.isInstrumental == candidate.isInstrumental
+        }
+
+    // Playback can realign the same lyrics while a provider request is in flight.
+    internal fun applyTranslation(source: LyricsData, translated: LyricsData): LyricsData? {
+        if (!sameTranslationInput(source, translated)) return null
+        return source.copy(
+            lines = source.lines.mapIndexed { i, line -> line.copy(translatedText = translated.lines[i].translatedText) },
+            translatedPlainLyrics = translated.translatedPlainLyrics,
+            translatedLanguage = translated.translatedLanguage
+        )
     }
 
     internal fun isTranscriptionMode(mode: String): Boolean =
@@ -316,7 +345,8 @@ object AiLyricsTranslator {
 
         val response = client.newCall(request).execute()
         if (!response.isSuccessful) {
-            Log.w(TAG, "HTTP ${response.code} from $endpoint: ${response.body?.string()}")
+            Log.w(TAG, "Translation HTTP ${response.code}")
+            response.close()
             return null
         }
 
@@ -326,7 +356,13 @@ object AiLyricsTranslator {
         if (choices.length() == 0) return null
 
         val message = choices.getJSONObject(0).optJSONObject("message")
-        return message?.optString("content")
+        return when (val content = message?.opt("content")) {
+            is String -> content
+            is JSONArray -> (0 until content.length()).mapNotNull { i ->
+                content.optJSONObject(i)?.optString("text")?.takeIf { it.isNotBlank() }
+            }.joinToString("\n")
+            else -> null
+        }
     }
 
     private fun callClaudeApi(
