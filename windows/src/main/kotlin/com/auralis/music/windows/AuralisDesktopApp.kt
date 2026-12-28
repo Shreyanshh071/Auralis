@@ -180,7 +180,13 @@ fun AuralisDesktopApp(
             portraits::musicArtists, portraits::localPhoto)
     }
     val searchState = remember {
+        val radio = com.auralis.music.data.network.InnerTubeClient()
         com.auralis.music.windows.search.DesktopSearchState(musicSearch, scope,
+            relatedSongs = { seed ->
+                val songs = com.auralis.music.data.network.UserSearchRequest.run { radio.searchRecommendations(seed.id) }
+                com.auralis.music.data.network.YouTubeShortsFilter.filterCached(songs)
+                    .filterNot { com.auralis.music.desktop.library.DesktopBlockedArtists.blocksTrack(it) }
+            },
             lookupPortrait = { name, publish -> artistLookup.resolve(name, publish) },
             mayRecordHistory = { !stores.privacy.settingsFlow.first().pauseSearchHistory })
     }

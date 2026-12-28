@@ -62,7 +62,8 @@ internal fun GlassDropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, 
                         .heightIn(max = with(density) { (window.height - margin * 2).coerceAtLeast(1).toDp() }),
                     tint = if (frosted) Color(0xFF242428).copy(alpha = .62f) else liquidGlassTint(false),
                     frosted = frosted,
-                    captureBackdrop = targetVisible
+                    captureBackdrop = targetVisible,
+                    fallbackTintAlpha = .18f
                 ) {
                     CompositionLocalProvider(LocalContentColor provides Color.White) {
                         MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = .72f))) {

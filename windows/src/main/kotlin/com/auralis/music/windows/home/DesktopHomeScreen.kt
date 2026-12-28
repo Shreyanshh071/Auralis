@@ -174,6 +174,8 @@ internal fun DesktopHomeScreen(
             maxWidth >= 600.dp -> 2
             else -> 1
         }
+        val quickPickWidth = maxWidth - 32.dp
+        val quickPickColumns = ((quickPickWidth + QuickPickGap) / (360.dp + QuickPickGap)).toInt().coerceIn(1, 3)
         // Fit full columns, including their action buttons, after reserving the gaps.
         val columnWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
             val gaps = RecentColumnGap.roundToPx() * (recentColumns - 1)
@@ -232,7 +234,8 @@ internal fun DesktopHomeScreen(
                 }
             } else if (visiblePicks.isNotEmpty()) item("most-played") {
                 HomeFeedReveal("most-played", revealedSections, Modifier.animateItem(fadeInSpec = null), 1) {
-                QuickPicksGrid(visiblePicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu, onToggleFavorite, onAddToQueue)
+                QuickPicksGrid(visiblePicks, currentTrackId, isPlaying, favoriteIds, onPlay, onMenu,
+                    onToggleFavorite, onAddToQueue, maxColumns = quickPickColumns)
                 }
             }
             if (serviceLoading && shelves.isEmpty()) item("loading") {
@@ -404,22 +407,35 @@ internal fun HomeGreeting(name: String?, palette: com.auralis.music.ui.theme.Art
         })
 }
 
-/** Quick picks: a numbered three-column grid of the most-played songs, with like and options. */
+private val QuickPickGap = 20.dp
+
+/** Distribute ranked songs down the columns, giving any extra rows to the first columns. */
 @Composable
 private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlaying: Boolean, favoriteIds: Set<String>,
     onPlay: (Track, List<Track>) -> Unit, onMenu: (Track) -> Unit, onToggleFavorite: (Track) -> Unit,
-    onAddToQueue: ((Track) -> Unit)?) {
+    onAddToQueue: ((Track) -> Unit)?, maxColumns: Int) {
     val colors = MaterialTheme.colorScheme
+    val count = tracks.size.coerceAtMost(12)
+    val columns = when {
+        count < 4 -> 1
+        count <= 8 -> minOf(2, maxColumns)
+        else -> maxColumns
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HomeHeading(desktopText("Quick picks"), null, trailing = {
             TextButton(onClick = { tracks.firstOrNull()?.let { onPlay(it, tracks) } }) {
                 Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(desktopText("Play all"))
             }
         })
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            tracks.take(12).chunked(4).forEachIndexed { column, chunk ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QuickPickGap)) {
+            val rows = count / columns
+            val extra = count % columns
+            repeat(columns) { column ->
+                val start = column * rows + minOf(column, extra)
+                val end = start + rows + if (column < extra) 1 else 0
                 Column(Modifier.weight(1f)) {
-                    chunk.forEachIndexed { row, track ->
+                    for (index in start until end) {
+                        val track = tracks[index]
                         val active = track.id == currentTrackId && isPlaying
                         val liked = track.id in favoriteIds
                         val hover = remember(track.id) { MutableInteractionSource() }
@@ -429,7 +445,7 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                                 .hoverable(hover, enabled = onAddToQueue != null)
                                 .clickable { onPlay(track, tracks) }.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("${column * 4 + row + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
+                                Text("${index + 1}", Modifier.width(18.dp), style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant)
                                 HomeArtwork(track.thumbnail, Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)), track.id, sizePx = HOME_ROW_PX)
                                 Column(Modifier.weight(1f)) {
@@ -454,8 +470,6 @@ private fun QuickPicksGrid(tracks: List<Track>, currentTrackId: String?, isPlayi
                     }
                 }
             }
-            // Keep columns the same width when there are fewer than twelve picks.
-            repeat(3 - (tracks.take(12).size + 3) / 4) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

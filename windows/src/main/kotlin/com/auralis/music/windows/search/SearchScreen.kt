@@ -62,12 +62,15 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -125,7 +128,31 @@ fun FindMusicDropdown(
     var fieldFocused by remember { androidx.compose.runtime.mutableStateOf(false) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun dismiss() { expanded = false; onTypingChange(false) }
+    val choices = state.suggestions.take(3)
+    var selected by remember(expanded, state.query, choices) { mutableIntStateOf(-1) }
+    val preview = choices.getOrNull(selected)
+    val fieldText = preview ?: state.query
+    var editor by remember { androidx.compose.runtime.mutableStateOf(TextFieldValue()) }
+    val fieldValue = if (editor.text == fieldText) editor else TextFieldValue(fieldText, TextRange(fieldText.length))
+    fun edit(value: TextFieldValue) {
+        editor = value
+        if (value.text == fieldText) return
+        selected = -1
+        state.onQueryChange(value.text)
+        expanded = true
+    }
+    fun navigate(key: Key): Boolean {
+        if (!expanded || choices.isEmpty() || state.query.isBlank()) return false
+        selected = when (key) {
+            Key.DirectionDown -> if (selected == choices.lastIndex) -1 else selected + 1
+            Key.DirectionUp -> if (selected == -1) choices.lastIndex else selected - 1
+            else -> return false
+        }
+        val text = choices.getOrNull(selected) ?: state.query
+        editor = TextFieldValue(text, TextRange(text.length))
+        return true
+    }
+    fun dismiss() { selected = -1; expanded = false; onTypingChange(false) }
     fun submit(text: String) {
         if (text.isNotBlank()) { dismiss(); if (bar) focusManager.clearFocus(); onSearch(text) }
     }
@@ -160,8 +187,8 @@ fun FindMusicDropdown(
                 Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color(0xFFBDB7C5))
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
                     BasicTextField(
-                        value = state.query,
-                        onValueChange = { state.onQueryChange(it); if (!expanded) open() },
+                        value = fieldValue,
+                        onValueChange = ::edit,
                         singleLine = true,
                         textStyle = fieldStyle,
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color(0xFFE8E4EB)),
@@ -175,7 +202,8 @@ fun FindMusicDropdown(
                             .onPreviewKeyEvent { event ->
                                 if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) false
                                 else when (event.key) {
-                                    androidx.compose.ui.input.key.Key.Enter, androidx.compose.ui.input.key.Key.NumPadEnter -> { submit(state.query); true }
+                                    Key.Enter, Key.NumPadEnter -> { submit(fieldText); true }
+                                    Key.DirectionUp, Key.DirectionDown -> navigate(event.key)
                                     androidx.compose.ui.input.key.Key.Escape -> { dismiss(); focusManager.clearFocus(); true }
                                     else -> false
                                 }
@@ -193,7 +221,7 @@ fun FindMusicDropdown(
                     )
                 }
                 if (state.query.isNotEmpty()) Icon(Icons.Default.Close, desktopText("Clear search"), Modifier.size(16.dp)
-                    .clickable { state.clear(); focus.requestFocus() }, tint = androidx.compose.ui.graphics.Color(0xFFBDB7C5))
+                    .clickable { state.onQueryChange(""); focus.requestFocus() }, tint = androidx.compose.ui.graphics.Color(0xFFBDB7C5))
             }
         } else
         if (compact) com.auralis.music.ui.components.IconButton(onClick = {
@@ -263,7 +291,8 @@ fun FindMusicDropdown(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (bar) .5f else 1f, 0f)
                     })) {
                     Column(Modifier.fillMaxWidth().padding(top = if (bar) 8.dp else 4.dp)) {
-                        if (!bar) SearchBar(state.query, state::onQueryChange, { submit(state.query) }, state::clear,
+                        if (!bar) SearchBar(fieldValue, ::edit, { submit(fieldText) }, { state.onQueryChange("") },
+                            ::navigate,
                             ::dismiss, focus, Modifier.fillMaxWidth().padding(12.dp))
                         Box(Modifier.fillMaxWidth()) {
                             SuggestionsOrRecent(state, currentTrackId, isPlaying,
@@ -271,6 +300,7 @@ fun FindMusicDropdown(
                                 onPlayNext = onPlayNext, onAddToQueue = onAddToQueue,
                                 onMenuClick = { dismiss(); onMenuClick(it) }, onSearch = ::submit,
                                 fillAvailableHeight = false,
+                                selectedSuggestion = preview,
                                 onOpenArtist = onOpenArtist?.let { openArtist ->
                                     { artist -> dismiss(); if (bar) focusManager.clearFocus(); openArtist(artist) }
                                 })
@@ -342,9 +372,9 @@ fun SearchScreen(
             val results = state.results
             val searchPhase = when {
                 state.isSearching && results.isEmpty() -> "loading"
-                state.hasSubmitted && results.isNotEmpty() -> "results"
-                state.hasSubmitted && state.searchFailed -> "error"
-                state.hasSubmitted -> "empty"
+                state.submittedQuery != null && results.isNotEmpty() -> "results"
+                state.submittedQuery != null && state.searchFailed -> "error"
+                state.submittedQuery != null -> "empty"
                 else -> "recent"
             }
             PageHost(
@@ -364,9 +394,9 @@ fun SearchScreen(
                         SearchResultsList(
                             results = results,
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                            query = state.query,
+                            query = state.submittedQuery.orEmpty(),
                             searchFailed = state.searchFailed,
-                            onRetry = { state.search() },
+                            onRetry = { state.submittedQuery?.let { state.search(it) } },
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             onTrackClick = { track, list ->
@@ -379,8 +409,10 @@ fun SearchScreen(
                             onPlaylistClick = onOpenAlbum
                         )
                     }
-                    "error" -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") { state.search() }
-                    "empty" -> CenteredMessage("No results for “${state.query}”")
+                    "error" -> CenteredMessage("Couldn't reach YouTube Music.", action = "Retry") {
+                        state.submittedQuery?.let { state.search(it) }
+                    }
+                    "empty" -> CenteredMessage("No results for “${state.submittedQuery}”")
                     else -> SuggestionsOrRecent(
                         state = state,
                         currentTrackId = currentTrackId,
@@ -402,10 +434,11 @@ fun SearchScreen(
 /** The phone's minimal search row: icon, borderless field with "Search Auralis", clear button. */
 @Composable
 private fun SearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
+    query: TextFieldValue,
+    onQueryChange: (TextFieldValue) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
+    navigate: (Key) -> Boolean,
     onDismiss: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
@@ -415,7 +448,7 @@ private fun SearchBar(
             Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
             Spacer(Modifier.width(12.dp))
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
+                if (query.text.isEmpty()) {
                     Text(
                         text = desktopText("Search Auralis"),
                         style = TextStyle(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.50f), fontSize = 16.sp)
@@ -437,13 +470,14 @@ private fun SearchBar(
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.Enter, Key.NumPadEnter -> { onSearch(); true }
+                                Key.DirectionUp, Key.DirectionDown -> navigate(event.key)
                                 Key.Escape -> { onDismiss(); true }
                                 else -> false
                             }
                         }
                 )
             }
-            if (query.isNotEmpty()) {
+            if (query.text.isNotEmpty()) {
                 IconButton(onClick = onClear, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.Close,
@@ -468,6 +502,7 @@ private fun SuggestionsOrRecent(
     onAddToQueue: (com.auralis.music.domain.model.Track) -> Unit,
     onMenuClick: (com.auralis.music.domain.model.Track) -> Unit,
     onSearch: (String) -> Unit = { state.search(it) },
+    selectedSuggestion: String? = null,
     fillAvailableHeight: Boolean = true,
     onOpenArtist: ((Artist) -> Unit)? = null
 ) {
@@ -488,6 +523,7 @@ private fun SuggestionsOrRecent(
         com.auralis.music.ui.search.SearchSuggestionsList(
             query = state.query,
             suggestions = state.suggestions,
+            selectedSuggestion = selectedSuggestion,
             liveSongs = state.liveSongs,
             liveArtists = state.liveArtists,
             artistPortrait = { artist, modifier ->

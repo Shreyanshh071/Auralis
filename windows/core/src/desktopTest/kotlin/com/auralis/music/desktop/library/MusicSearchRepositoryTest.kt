@@ -32,9 +32,20 @@ class MusicSearchRepositoryTest {
             override suspend fun clearSearchHistory() {}
         }
         val filter: (List<Track>) -> List<Track> = { tracks -> tracks.filterNot { it.id == short.id } }
-        val repository = MusicSearchRepository(source, filter = { filter(it) }, cachedFilter = filter)
+        var metadataChecks = 0
+        val repository = MusicSearchRepository(source, filter = {
+            metadataChecks++
+            filter(it)
+        }, cachedFilter = filter)
         val observed = mutableListOf<SearchResults>()
-        observed += repository.search("query") { observed += it }
+        val final = repository.search("query") { preview ->
+            assertEquals(0, metadataChecks, "The preview must arrive before metadata checks")
+            assertFalse(preview.isComplete)
+            observed += preview
+        }
+        assertEquals(1, observed.size)
+        assertEquals(1, metadataChecks)
+        observed += final
         observed += assertNotNull(repository.cachedSearch("query"))
         for (result in observed) {
             assertNull(result.topResult); assertNull(result.runnerUp)

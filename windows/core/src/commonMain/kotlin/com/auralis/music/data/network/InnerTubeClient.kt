@@ -136,15 +136,23 @@ open class InnerTubeClient(
         }
     }
 
-    /** Both official hosts serve public search. Retry a rejected Music route once, without login. */
-    private suspend fun publicSearchBody(request: Request): String = try {
-        client.searchBody(request, 15_000L)
-    } catch (e: java.io.IOException) {
-        kotlin.coroutines.coroutineContext.ensureActive()
-        if (kotlin.coroutines.coroutineContext[UserSearchRequest] == null ||
-            !Regex("Search HTTP (403|429|5[0-9]{2})").containsMatchIn(e.message.orEmpty())) throw e
+    /** Leave time for the alternate public route and ranking within the desktop search deadline. */
+    private suspend fun publicSearchBody(request: Request): String {
+        if (kotlin.coroutines.coroutineContext[UserSearchRequest] == null) {
+            return client.searchBody(request, 15_000L)
+        }
+        try {
+            return client.searchBody(request, 5_000L)
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+        } catch (e: java.io.IOException) {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            val message = e.message.orEmpty()
+            if (message.startsWith("Search HTTP") &&
+                !Regex("Search HTTP (403|429|5[0-9]{2})").containsMatchIn(message)) throw e
+        }
         val alternate = request.newBuilder().url(request.url.newBuilder().host("www.youtube.com").build()).build()
-        client.searchBody(alternate, 12_000L)
+        return client.searchBody(alternate, 5_000L)
     }
 
     /** Playback matching shares the streaming cooldown and its intent's request allowance. */
@@ -636,6 +644,30 @@ open class InnerTubeClient(
         return result
     }
 
+    private suspend fun radioRequest(videoId: String): Request {
+        val requestBody = JSONObject().apply {
+            put("videoId", videoId)
+            put("playlistId", "RDAMVM$videoId")
+            put("enablePersistentPlaylistPanel", true)
+            put("isAudioOnly", true)
+            put("context", createClientContext())
+        }
+
+        return Request.Builder()
+            .url("$YT_MUSIC_API/next?prettyPrint=false")
+            .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("Referer", "https://music.youtube.com/")
+            .header("Origin", "https://music.youtube.com")
+            .build()
+    }
+
+    /** Search needs only the first radio page and cancels it when the query changes. */
+    suspend fun searchRecommendations(videoId: String): List<Track> = withContext(Dispatchers.IO) {
+        if (!videoId.matches(Regex("[A-Za-z0-9_-]{11}"))) return@withContext emptyList()
+        val body = client.searchBody(radioRequest(videoId), 3_000L)
+        parseRadioFromNextResponse(JSONObject(body), videoId)
+    }
+
     /**
      * Fetches smart radio / autoplay tracks for a given seed track.
      * Generates a curated, genre-matching radio queue with:
@@ -668,21 +700,7 @@ open class InnerTubeClient(
             if (hasValidYouTubeId) {
                 launch(Dispatchers.IO) {
                     try {
-                        val requestBody = JSONObject().apply {
-                            put("videoId", effectiveVideoId)
-                            put("playlistId", "RDAMVM$effectiveVideoId")
-                            put("enablePersistentPlaylistPanel", true)
-                            put("isAudioOnly", true)
-                            put("context", createClientContext())
-                        }
-
-                        val request = Request.Builder()
-                            .url("$YT_MUSIC_API/next?prettyPrint=false")
-                            .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
-                            .header("Referer", "https://music.youtube.com/")
-                            .header("Origin", "https://music.youtube.com")
-                            .build()
-
+                        val request = radioRequest(effectiveVideoId)
                         val response = client.newCall(request).execute()
                         if (response.isSuccessful) {
                             val body = response.body?.string()
@@ -2086,9 +2104,7 @@ open class InnerTubeClient(
         return JSONObject().apply {
             put("query", query)
             if (!params.isNullOrBlank()) put("params", params)
-            put("context", createClientContext().apply {
-                getJSONObject("client").put("hl", "en").put("gl", "US")
-            })
+            put("context", createClientContext(localizedLabels = true))
         }
     }
 

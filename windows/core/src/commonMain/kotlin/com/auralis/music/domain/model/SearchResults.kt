@@ -8,7 +8,7 @@ sealed interface SearchTopResult {
 
 data class SearchResults(
     val topResult: SearchTopResult? = null,
-    val recommendations: List<Track> = emptyList(), // Maximum 3 supplementary recommendations
+    val recommendations: List<Track> = emptyList(),
     val songs: List<Track> = emptyList(),          // Actual query-matched songs ranked by relevance
     val albums: List<PlaylistResult> = emptyList(), // Actual query-matched albums ranked by relevance
     val artists: List<Artist> = emptyList(),

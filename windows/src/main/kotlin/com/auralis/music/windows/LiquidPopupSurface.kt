@@ -157,11 +157,12 @@ internal fun LiquidPopupSurface(modifier: Modifier = Modifier,
     rimFalloff: Float = 1.8f,
     clipRimInside: Boolean = true,
     captureBackdrop: Boolean = true,
+    fallbackTintAlpha: Float = .68f,
     content: @Composable () -> Unit) {
     Box(modifier.liquidPopupGlass(
         tint, frosted, cornerRadius, blurDp, lensHeightDp, lensAmountDp, lensBand, chromaticAberration,
         shadowElevation, glassScale, backdropBase, underlay, underlayTint, rimAlpha, rimFalloff,
-        clipRimInside, captureBackdrop
+        clipRimInside, captureBackdrop, fallbackTintAlpha = fallbackTintAlpha
     )) { content() }
 }
 

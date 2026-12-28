@@ -204,6 +204,8 @@ fun findStandaloneMacJdk21(): File? {
 compose.desktop {
     application {
         mainClass = "com.auralis.music.windows.MainKt"
+        // Follow the OS address order on dual-stack networks instead of forcing IPv4 first.
+        jvmArgs("-Djava.net.preferIPv6Addresses=system")
         if (osName.contains("mac")) {
             val currentJdk = File(javaHome)
             val fontmanager = File(currentJdk, "lib/libfontmanager.dylib")

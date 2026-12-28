@@ -84,8 +84,6 @@ class SearchRepositoryImpl(
         const val CORE_GRACE_MS = 800L
         /** How long the ranked result may wait for its release card's lookups (album / Single). */
         const val RELEASE_CARD_WAIT_MS = 400L
-        /** Partial results are shown only if the ranked result is not ready this long after the first answer. */
-        const val PREVIEW_AFTER_MS = 600L
         const val FINISHED_SEARCH_TTL_MS = 30 * 60_000L
     }
 
@@ -111,7 +109,7 @@ class SearchRepositoryImpl(
             val responses = kotlinx.coroutines.channels.Channel<SearchResults>(4)
             suspend fun fetch(params: String?): SearchResults {
                 val result = try { innerTubeClient.search(trimmed, params) }
-                catch (e: Exception) { kotlin.coroutines.coroutineContext.ensureActive(); SearchResults() }
+                catch (e: Exception) { kotlin.coroutines.coroutineContext.ensureActive(); SearchResults(requestFailed = true) }
                 timings[InnerTubeClient.searchFilterName(params)] = "${elapsedMs()}ms" + if (result.requestFailed) " FAILED" else ""
                 responses.send(result)
                 return result
@@ -170,12 +168,6 @@ class SearchRepositoryImpl(
             val received = mutableListOf<SearchResults>()
             var coreDeadlineNs = startedNs + CORE_WAIT_MS * 1_000_000
             var mainAnswered = false
-            // Partial results only appear when ranking is slow: shown at once, they were replaced and
-            // reordered a moment later by the ranked result.
-            var firstUsefulNs = 0L
-            var previewsShown = false
-            fun previewDueMs() = if (previewsShown || firstUsefulNs == 0L) Long.MAX_VALUE
-                else (firstUsefulNs - System.nanoTime()) / 1_000_000 + PREVIEW_AFTER_MS
             while (received.size < coreRequests.size) {
                 // Once songs and general results are in (they decide the top result and the song list),
                 // or any three have answered, the rest get a short grace period, not the full wait.
@@ -188,20 +180,13 @@ class SearchRepositoryImpl(
                 val next = when {
                     received.none { it.isNotEmpty() } -> responses.receive()
                     waitMs <= 0 -> null
-                    else -> withTimeoutOrNull(minOf(waitMs, previewDueMs().coerceAtLeast(1L))) { responses.receive() }
-                }
-                if (next == null) {
-                    if (waitMs > 0 && previewDueMs() <= 0) {
-                        previewsShown = true
-                        searchPreview(trimmed, received).takeIf { it.isNotEmpty() }?.let(emit)
-                        continue
-                    }
-                    break
-                }
+                    else -> withTimeoutOrNull(waitMs) { responses.receive() }
+                } ?: break
                 received += next
+                if (cached == null && next.isNotEmpty()) {
+                    searchPreview(trimmed, received).takeIf { it.isNotEmpty() }?.let(emit)
+                }
                 startEarlyReleaseLookup()
-                if (firstUsefulNs == 0L && next.isNotEmpty()) firstUsefulNs = System.nanoTime()
-                if (previewsShown) searchPreview(trimmed, received).takeIf { it.isNotEmpty() }?.let(emit)
             }
             if (received.size == coreRequests.size && received.all { it.isEmpty() } && received.any { it.requestFailed }) {
                 throw IOException("Search could not reach the music service")
@@ -559,9 +544,10 @@ class SearchRepositoryImpl(
                     val wholeAct = (enrichedArtists + officialArtists).find { it.name.equals(fullCredit, ignoreCase = true) }
                     val songArtist = if (wholeAct != null) fullCredit else com.auralis.music.domain.recommendations.SimilarSeedPlanner
                         .splitArtistCredit(fullCredit).firstOrNull() ?: fullCredit
-                    if (songArtist.isNotBlank() && !songArtist.equals("Unknown Artist", ignoreCase = true) && !songArtist.equals("YouTube Artist", ignoreCase = true)) {
+                    val linked = resolvedTopResult.track.linkedLeadArtist(officialArtists + generalResults.artists)
+                    if (linked != null) linked
+                    else if (songArtist.isNotBlank() && !songArtist.equals("Unknown Artist", ignoreCase = true) && !songArtist.equals("YouTube Artist", ignoreCase = true)) {
                         enrichedArtists.find { it.name.equals(songArtist, ignoreCase = true) }
-                            ?: enrichedArtists.find { songArtist.contains(it.name, ignoreCase = true) }
                             ?: officialArtists.find { it.name.equals(songArtist, ignoreCase = true) }
                             ?: Artist(
                                 id = "yt:$songArtist",
@@ -593,14 +579,15 @@ class SearchRepositoryImpl(
             val artistNeedingPhoto = primaryArtist?.takeIf { it.thumbnail.isNullOrBlank() || it.thumbnail!!.contains("i.ytimg.com/vi/") }
             val artistPhotoDeferred = async { timed("artistPhoto") {
                 val artistName = artistNeedingPhoto?.name ?: return@timed null
-                officialArtists.find { it.name.equals(artistName, ignoreCase = true) }
-                    ?: generalResults.artists.find { it.name.equals(artistName, ignoreCase = true) }
-                    ?: try {
-                        val artistSearch = withTimeoutOrNull(3_000L) { innerTubeClient.search(artistName, InnerTubeClient.FILTER_ARTISTS).artists } ?: emptyList()
-                        val norm = SearchQueryMatcher.normalize(artistName)
-                        artistSearch.firstOrNull { it.id.startsWith("UC") && SearchQueryMatcher.normalize(it.name) == norm }
-                            ?: artistSearch.firstOrNull { it.name.contains(artistName, ignoreCase = true) }
-                    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                val channel = artistNeedingPhoto.id.takeIf { it.startsWith("UC") }
+                try {
+                    val artistSearch = withTimeoutOrNull(3_000L) {
+                        innerTubeClient.search(artistName, InnerTubeClient.FILTER_ARTISTS).artists
+                    }.orEmpty()
+                    val norm = SearchQueryMatcher.normalize(artistName)
+                    if (channel != null) artistSearch.firstOrNull { it.id == channel }
+                    else artistSearch.firstOrNull { it.id.startsWith("UC") && SearchQueryMatcher.normalize(it.name) == norm }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             } }
             // Songs that arrived without their album (general results leave it out) get it from
             // YouTube Music's own record of each upload, in one batched request.
@@ -662,10 +649,7 @@ class SearchRepositoryImpl(
             var primaryArtist = rankedPrimaryArtist
             var resolvedTopResult = rankedTopResult
             if (primaryArtist != null && realArtist != null && !realArtist.thumbnail.isNullOrBlank() && artistNeedingPhoto != null) {
-                primaryArtist = primaryArtist.copy(
-                    id = if (realArtist.id.startsWith("UC")) realArtist.id else primaryArtist.id,
-                    thumbnail = realArtist.thumbnail
-                )
+                primaryArtist = realArtist
             }
 
             // Set when the album service confirmed a full album, e.g. "After Hours" by The Weeknd:
@@ -886,11 +870,13 @@ class SearchRepositoryImpl(
             // Missing responses count as empty until they land. The spelling-suggestion songs get the
             // same deadline as the core requests; if they are still not back they are left out rather
             // than reshuffling the songs later.
-            val core = coreRequests.map { if (it.isCompleted) it.await() else SearchResults() }
+            val snapshot = coreRequests.map { if (it.isCompleted) it.await() else null }
+            val core = snapshot.map { it ?: SearchResults() }
             val suggestionWaitMs = ((coreDeadlineNs - System.nanoTime()) / 1_000_000).coerceAtLeast(0L)
             val suggestionSongs = withTimeoutOrNull(suggestionWaitMs) { topSuggestionDeferred.await() } ?: emptyList()
             val first = rank(core, suggestionSongs, core.any { it.requestFailed }, emitRanked = true)
-            if (coreRequests.all { it.isCompleted && !it.await().requestFailed }) return@coroutineScope first
+            // A response finishing during rank() still needs to be merged into the final page.
+            if (snapshot.all { it != null && !it.requestFailed }) return@coroutineScope first
 
             // A late or failed core request: show the first result with its details, then wait for
             // the straggler (retrying a failed request once) and rank again with everything.

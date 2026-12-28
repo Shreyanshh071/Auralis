@@ -82,7 +82,8 @@ fun SearchSuggestionsList(
     artistPortrait: @Composable (Artist, Modifier) -> Unit = { artist, modifier ->
         LocalSearchUi.current.artwork(artist.thumbnail, modifier, 20.dp, null)
     },
-    onOpenArtist: ((Artist) -> Unit)? = null
+    onOpenArtist: ((Artist) -> Unit)? = null,
+    selectedSuggestion: String? = null
 ) {
     // The compact popup already animates its enclosing surface. A second placement
     // spring makes rows chase the resizing panel and feels like input lag.
@@ -103,6 +104,8 @@ fun SearchSuggestionsList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (animateItems) Modifier.animateItem() else Modifier)
+                        .background(if (selectedSuggestion == suggestion) Color.White.copy(alpha = .14f) else Color.Transparent,
+                            RoundedCornerShape(10.dp))
                         .suggestionHighlight(interaction)
                         .hoverable(interaction)
                         .clickable(interactionSource = interaction, indication = null) { onSearch(suggestion) }

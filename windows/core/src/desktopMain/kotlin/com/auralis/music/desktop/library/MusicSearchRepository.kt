@@ -27,23 +27,30 @@ class MusicSearchRepository(
     }
 
     private suspend fun filtered(results: SearchResults) = project(results, filter(tracks(results)))
-    override fun cachedSearch(query: String) = source.cachedSearch(query)?.let { project(it, cachedFilter(tracks(it))) }
+    private fun preview(page: SearchResults) = project(page, cachedFilter(tracks(page)))
+    override fun cachedSearch(query: String) = source.cachedSearch(query)?.let(::preview)
     override suspend fun search(query: String) = filtered(source.search(query))
 
-    override suspend fun search(query: String, onResults: (SearchResults) -> Unit): SearchResults = coroutineScope {
-        val pages = Channel<SearchResults>(Channel.UNLIMITED)
-        val publisher = launch { for (page in pages) onResults(filtered(page)) }
-        try {
-            val final = source.search(query) { pages.trySend(it) }
-            pages.close(); publisher.join()
-            filtered(final)
-        } finally { pages.cancel(); publisher.cancel() }
+    override suspend fun search(query: String, onResults: (SearchResults) -> Unit): SearchResults {
+        // Intermediate pages overlap. Only the final ranking needs fresh video metadata.
+        val final = source.search(query) { page ->
+            val ready = preview(page)
+            if (ready.isNotEmpty()) onResults(ready.copy(isComplete = false))
+        }
+        return filtered(final)
     }
 
     override suspend fun searchSongs(query: String) = filter(source.searchSongs(query))
     override suspend fun searchLiveSongs(query: String, onResults: (List<Track>) -> Unit) = coroutineScope {
-        val pages = Channel<List<Track>>(Channel.UNLIMITED)
-        val publisher = launch { for (page in pages) onResults(filter(page)) }
+        val pages = Channel<List<Track>>(Channel.CONFLATED)
+        val publisher = launch {
+            for (page in pages) {
+                val ready = cachedFilter(page)
+                if (ready.isNotEmpty()) onResults(ready)
+                val checked = filter(page)
+                if (checked != ready) onResults(checked)
+            }
+        }
         try {
             source.searchLiveSongs(query) { pages.trySend(it) }
             pages.close(); publisher.join()

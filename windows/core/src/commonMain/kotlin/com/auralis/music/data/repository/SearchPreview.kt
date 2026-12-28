@@ -5,6 +5,13 @@ import com.auralis.music.domain.model.*
 import com.auralis.music.domain.recommendations.SimilarSeedPlanner
 import com.auralis.music.domain.search.SearchQueryMatcher
 
+/** A linked recording credit identifies the channel even when another artist shares its name. */
+internal fun Track.linkedLeadArtist(candidates: List<Artist>): Artist? {
+    val lead = artists.firstOrNull() ?: return null
+    val channel = lead.channelId?.takeIf { it.startsWith("UC") } ?: return null
+    return candidates.firstOrNull { it.id == channel } ?: Artist(channel, lead.name)
+}
+
 /** Rank only metadata already received. Extra lookups must never delay the first visible result. */
 fun searchPreview(query: String, sources: List<SearchResults>): SearchResults {
     val candidates = sources.flatMap { it.songs + listOfNotNull((it.topResult as? SearchTopResult.SongResult)?.track) }
@@ -32,10 +39,10 @@ fun searchPreview(query: String, sources: List<SearchResults>): SearchResults {
         is SearchTopResult.ArtistResult -> top.artist.name
         else -> null
     }
-    val artist = (top as? SearchTopResult.ArtistResult)?.artist ?: credit?.takeIf { it.isNotBlank() }?.let { name ->
+    val track = (top as? SearchTopResult.SongResult)?.track
+    val artist = track?.linkedLeadArtist(artists) ?: (top as? SearchTopResult.ArtistResult)?.artist ?: credit?.takeIf { it.isNotBlank() }?.let { name ->
         artists.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: Artist("yt:$name", name)
     }
-    val track = (top as? SearchTopResult.SongResult)?.track
     val album = (top as? SearchTopResult.AlbumResult)?.album ?: track?.takeIf {
         !it.albumId.isNullOrBlank() && !AlbumMetadataResolver.needsResolving(it.album, it.title)
     }?.let { PlaylistResult(it.albumId!!, it.album!!, thumbnail = it.thumbnail.ifBlank { null }, author = it.artist) }

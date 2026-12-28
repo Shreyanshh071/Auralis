@@ -152,7 +152,7 @@ class AppearanceSettingsDataStore(private val dataStore: DataStore<Preferences>)
                 miniPlayerSwipeSensitivity = preferences[MINI_PLAYER_SWIPE_SENSITIVITY] ?: 73,
 
                 experimentalLyrics = legacyExpLyrics,
-                lyricsTextPosition = preferences[LYRICS_TEXT_POSITION] ?: "Centre",
+                lyricsTextPosition = preferences[LYRICS_TEXT_POSITION] ?: "Left",
                 respectAgentPositioning = preferences[RESPECT_AGENT_POSITIONING] ?: true,
                 changeLyricsOnTap = preferences[CHANGE_LYRICS_ON_TAP] ?: true,
                 autoScrollLyrics = preferences[AUTO_SCROLL_LYRICS] ?: true,

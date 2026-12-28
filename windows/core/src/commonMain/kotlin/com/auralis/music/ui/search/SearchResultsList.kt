@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,8 +106,10 @@ fun SearchResultsList(
 
     // Songs already shown as Top result / Also matching are not listed again below.
     val songsBelowFeatured = results.songsBelowFeatured()
+    val expandedSongs = remember(query) { mutableStateOf(false) }
+    val canExpand = songsBelowFeatured.size > 4 && results.recommendations.isNotEmpty()
+    val visibleSongs = if (canExpand && !expandedSongs.value) songsBelowFeatured.take(4) else songsBelowFeatured
 
-    Box(modifier = Modifier.fillMaxSize()) {
     val resultsList = androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(
         state = resultsList,
@@ -451,19 +454,28 @@ fun SearchResultsList(
         // ====================================================================
         // STEP 3 — ACTUAL SEARCH RESULTS (REAL QUERY-MATCHED SONGS)
         // ====================================================================
-        item(key = "header_matching_songs") {
-            Text(
-                text = if (isArtistSearch) "Top Songs" else "Songs",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-            )
-        }
-
         if (songsBelowFeatured.isNotEmpty()) {
+            item(key = "header_matching_songs") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isArtistSearch) "Top Songs" else "Songs",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (canExpand) {
+                        TextButton(onClick = { expandedSongs.value = !expandedSongs.value }) {
+                            Text(if (expandedSongs.value) "Show less" else "Show all (${songsBelowFeatured.size})")
+                        }
+                    }
+                }
+            }
             items(
-                items = songsBelowFeatured,
+                items = visibleSongs,
                 key = { "match_${it.id}" },
                 contentType = { "song" }
             ) { track ->
@@ -480,36 +492,9 @@ fun SearchResultsList(
                     onMenuClick = onMenuClick
                 )
             }
-        } else {
-            item(key = "empty_matching_songs") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No matching songs found",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (query.isNotBlank()) "No songs match \"$query\". Check spelling or try searching another artist or title."
-                        else "No songs found for this search.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                }
-            }
         }
 
-        // ====================================================================
-        // STEP 4 — RECOMMENDATIONS (EXACTLY 3 MAXIMUM, SUPPLEMENTARY)
-        // ====================================================================
-        val recommendations = results.recommendations.take(3)
+        val recommendations = results.recommendations
         if (recommendations.isNotEmpty()) {
             item(key = "header_recommendations") {
                 Row(
@@ -543,7 +528,7 @@ fun SearchResultsList(
                     track = track,
                     isCurrent = isCurrent,
                     isPlaying = isPlaying,
-                    playlist = listOf(track),
+                    playlist = recommendations,
                     onTrackClick = onTrackClick,
                     onPlayNext = onPlayNext,
                     onAddToQueue = onAddToQueue,
@@ -551,14 +536,6 @@ fun SearchResultsList(
                 )
             }
         }
-    }
-    // While the ranked results are still on their way (partial results on screen), a thin line at
-    // the top says so without moving anything.
-    if (!results.isComplete && !searchFailed) {
-        androidx.compose.material3.LinearProgressIndicator(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp)
-        )
-    }
     }
 }
 

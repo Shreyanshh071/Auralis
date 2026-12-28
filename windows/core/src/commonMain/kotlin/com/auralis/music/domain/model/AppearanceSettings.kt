@@ -31,7 +31,7 @@ data class AppearanceSettings(
 
     // ── Lyrics ──
     val experimentalLyrics: Boolean = false,
-    val lyricsTextPosition: String = "Centre",
+    val lyricsTextPosition: String = "Left",
     val respectAgentPositioning: Boolean = true,
     val changeLyricsOnTap: Boolean = true,
     val autoScrollLyrics: Boolean = true,
