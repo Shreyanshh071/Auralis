@@ -25,7 +25,7 @@ class LocalStreamRelayTest {
 
     @BeforeTest
     fun startUpstream() {
-        upstream = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        upstream = HttpServer.create(InetSocketAddress(LocalStreamRelay.LOOPBACK_IPV4, 0), 0)
         upstream.createContext("/") { ex ->
             val limited = ex.requestURI.path == "/limited"
             val range = ex.requestHeaders.getFirst("Range")!!.removePrefix("bytes=")
@@ -185,10 +185,48 @@ class LocalStreamRelayTest {
     }
 
     @Test
+    fun relayAlwaysBindsToIpv4LoopbackEvenWhenSystemPrefersIpv6() {
+        val address = LocalStreamRelay.bindAddress
+        assertTrue(address.address is java.net.Inet4Address, "expected IPv4 loopback, got ${address.address}")
+        assertEquals("127.0.0.1", address.address.hostAddress)
+
+        // Windows 1.0.7 launches with -Djava.net.preferIPv6Addresses=system, which makes
+        // InetAddress.getLoopbackAddress() return ::1 on Windows while libVLC connects to 127.0.0.1.
+        val javaBin = ProcessHandle.current().info().command().orElse(
+            java.io.File(System.getProperty("java.home"), "bin/java").absolutePath
+        )
+        val process = ProcessBuilder(
+            javaBin,
+            "-Djava.net.preferIPv6Addresses=system",
+            "-cp",
+            System.getProperty("java.class.path"),
+            Ipv6LoopbackRelayCheck::class.java.name
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "Subprocess failed under preferIPv6Addresses=system:\n$output")
+    }
+
+    @Test
     fun neverSplicesInADifferentFile() {
         val local = LocalStreamRelay.register("$base/limited?clen=$size", refresh = { "$base/full?clen=999" })
         val (_, body) = read(local, "bytes=0-")
         assertTrue(body.size < size, "a refresh to another file must end the stream, not continue it")
         assertContentEquals(data.copyOfRange(0, body.size), body)
+    }
+}
+
+private object Ipv6LoopbackRelayCheck {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val bound = LocalStreamRelay.bindAddress
+        check(bound.address is java.net.Inet4Address && bound.address.hostAddress == "127.0.0.1") {
+            "Expected relay bound to 127.0.0.1, got ${bound.address} (system loopback=${InetAddress.getLoopbackAddress()})"
+        }
+        val conn = URL("http://127.0.0.1:${bound.port}/s/missing").openConnection() as HttpURLConnection
+        conn.connectTimeout = 2_000
+        conn.readTimeout = 2_000
+        val code = conn.responseCode
+        check(code == 404) { "Expected HTTP 404 over 127.0.0.1:${bound.port}, got $code" }
+        kotlin.system.exitProcess(0)
     }
 }

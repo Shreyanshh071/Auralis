@@ -20,7 +20,8 @@ fun main(rawArgs: Array<String>) {
 private suspend fun probeStall(rawArgs: Array<String>) = coroutineScope {
     val args = rawArgs.flatMap { it.split("::") }.filter { it.isNotBlank() }
     val (vlcDir, id) = args
-    val silent = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0).apply {
+    val loopbackIpv4 = java.net.InetAddress.getByAddress("127.0.0.1", byteArrayOf(127, 0, 0, 1))
+    val silent = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(loopbackIpv4, 0), 0).apply {
         executor = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r).apply { isDaemon = true } }
         createContext("/") { Thread.sleep(120_000) }
         start()

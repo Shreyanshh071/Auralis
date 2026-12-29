@@ -81,14 +81,19 @@ object LocalStreamRelay {
             .build()
     }
 
+    /** Explicit IPv4 loopback so -Djava.net.preferIPv6Addresses=system never binds the relay to ::1. */
+    internal val LOOPBACK_IPV4: InetAddress = InetAddress.getByAddress("127.0.0.1", byteArrayOf(127, 0, 0, 1))
+
     private val server: HttpServer by lazy {
-        HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+        HttpServer.create(InetSocketAddress(LOOPBACK_IPV4, 0), 0).apply {
             executor = Executors.newCachedThreadPool { r -> Thread(r, "stream-relay").apply { isDaemon = true } }
             createContext("/s/") { exchange -> runCatching { serve(exchange) }; exchange.close() }
             start()
-            Log.i(TAG, "Listening on 127.0.0.1:${address.port}")
+            Log.i(TAG, "Listening on ${address.address.hostAddress}:${address.port}")
         }
     }
+
+    internal val bindAddress: InetSocketAddress get() = server.address
 
     /** The size of the first piece the resolver's stream check fetches and hands over. */
     const val FIRST_BLOCK_BYTES = CHUNK_BYTES
